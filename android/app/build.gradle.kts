@@ -1,6 +1,4 @@
 import java.util.Properties
-import org.gradle.process.ExecOperations
-import javax.inject.Inject
 
 plugins {
     id("com.android.application")
@@ -82,56 +80,56 @@ cargo {
 }
 
 // Generate Kotlin bindings from the compiled Rust library.
-// This task runs cargo run --bin uniffi-bindgen to generate Kotlin code
-// from the compiled .so file. The generated code is placed in
-// build/generated/uniffi-bindings/ and added to the source set.
-abstract class GenerateUniFFIBindings : DefaultTask() {
-    @get:Inject
-    abstract val execOps: ExecOperations
+// Uses the built-in Exec task type (a custom task class declared in a build
+// script compiles as a non-static inner class and cannot be instantiated by
+// Gradle). The task runs `cargo run --bin uniffi-bindgen -- generate <lib.so>`
+// and writes the Kotlin bindings into build/generated/uniffi-bindings/, which
+// is added to the main source set below.
+val rustCoreDir = projectDir.resolve("../../core")
+val generatedBindingsDir = layout.buildDirectory.dir("generated/uniffi-bindings")
 
-    @TaskAction
-    fun generate() {
-        val outDir = layout.buildDirectory.dir("generated/uniffi-bindings")
-        outDir.get().asFile.mkdirs()
+val generateUniFFIBindings =
+    tasks.register<Exec>("generateUniFFIBindings") {
+        // Depend on cargoBuild so the .so file exists before generation.
+        dependsOn("cargoBuild")
 
-        // Build the Rust library first to get the .so file.
-        // The cargo plugin will have already built it by the time this task runs.
-        val libPath = layout.buildDirectory
-            .file("rustJniLibs/android/arm64-v8a/libroy_core.so")
-            .get()
-            .asFile
+        // uniffi-bindgen auto-detects library mode from the .so file extension.
+        // workingDir is the Rust crate root: projectDir is android/app, so
+        // ../../core resolves to <repo>/core.
+        workingDir = rustCoreDir
+        inputs.file(rustCoreDir.resolve("uniffi.toml"))
+        inputs.file(rustCoreDir.resolve("Cargo.toml"))
+        outputs.dir(generatedBindingsDir)
 
-        if (!libPath.exists()) {
-            throw GradleException("Rust library not found: ${libPath.absolutePath}. " +
-                "Run cargoBuild first.")
+        doFirst {
+            generatedBindingsDir.get().asFile.mkdirs()
+            val libPath = layout.buildDirectory
+                .file("rustJniLibs/android/arm64-v8a/libroy_core.so")
+                .get()
+                .asFile
+            if (!libPath.exists()) {
+                throw GradleException(
+                    "Rust library not found: ${libPath.absolutePath}. Run cargoBuild first."
+                )
+            }
         }
 
-        // Generate bindings from the .so file.
-        // uniffi-bindgen auto-detects library mode from the file extension.
-        // workingDir must be the Rust crate root: projectDir is android/app,
-        // so ../../core resolves to <repo>/core.
-        execOps.exec {
-            workingDir = projectDir.resolve("../../core")
-            commandLine(
-                "cargo", "run", "--bin", "uniffi-bindgen", "--",
-                "generate",
-                libPath.absolutePath,
-                "--language", "kotlin",
-                "--out-dir", outDir.get().asFile.absolutePath,
-                "--no-format"
-            )
-        }
+        commandLine(
+            "cargo", "run", "--bin", "uniffi-bindgen", "--",
+            "generate",
+            layout.buildDirectory
+                .file("rustJniLibs/android/arm64-v8a/libroy_core.so")
+                .get()
+                .asFile.absolutePath,
+            "--language", "kotlin",
+            "--out-dir", generatedBindingsDir.get().asFile.absolutePath,
+            "--no-format",
+        )
     }
-}
-
-val generateUniFFIBindings = tasks.register<GenerateUniFFIBindings>("generateUniFFIBindings") {
-    // Depend on cargoBuild to ensure the .so file is compiled first.
-    dependsOn("cargoBuild")
-}
 
 // Add generated bindings to the Kotlin source set.
 android {
-    sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/uniffi-bindings"))
+    sourceSets["main"].java.srcDir(generatedBindingsDir)
 }
 
 // Make Kotlin compilation depend on binding generation.
