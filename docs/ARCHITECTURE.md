@@ -3,7 +3,7 @@
 Актуальное состояние проекта. Источник истины по требованиям — [Спецификация v2.1](spec-v2.1.md).
 Правила работы — [AGENTS.md](../AGENTS.md).
 
-Статус: **этап 0 — скелет** (см. дорожную карту в разделе 5).
+Статус: **этап 1 — логика ядра** (см. дорожную карту в разделе 5).
 
 ## 1. Общая схема
 
@@ -25,9 +25,9 @@
 
 ## 2. Rust-ядро `core/`
 
-Пакет `roy-core`, edition 2021. Зависимости: serde, serde_json, thiserror, tokio.
+Пакет `roy-core`, edition 2021. Зависимости: serde, serde_json, thiserror, tokio; dev-зависимость proptest.
 
-Реализовано (этап 0):
+Реализовано (этап 1 — логика ядра):
 
 - `src/types.rs` — контракты данных спецификации:
   - `MessageType` — все типы сообщений из spec §4.1 (контентные, служебные, игровые) с методом `default_priority()`;
@@ -35,17 +35,21 @@
   - `limits` — константы: очередь 500 сообщений / 2 МиБ / 50 на получателя / TTL 7 дней (spec §5.1), TTL релея 72 ч (spec §5.3), группа ≤50 (spec §3), видео ≤1 мин / ≤50 МБ (spec §4.3);
   - `ForwardedFrom` — метаданные межгрупповой пересылки (spec §4.4);
   - псевдонимы `PeerId`, `GroupId`, `MessageId` (единый peer_id для mesh и релея, spec §2.3).
-- Юнит-тесты: соответствие констант и приоритетов спецификации; сериализация `MessageType` с полем `type` (требование spec §8).
+- `src/message.rs` — `Message` (id, sender, recipient, тип, приоритет, payload, size, метаданные пересылки) и `Dedup` — реестр дедупликации по `MessageId` (spec §2.3, §5.2).
+- `src/queue.rs` — `Outbox`: очередь store-and-forward с ограничениями spec §5.1 (500 сообщений / 2 МиБ / 50 на получателя), `drop_oldest` с явными событиями `DropEvent` (молчаливое удаление запрещено), `QueueLimits` (уменьшается пользователем), `next`/`pop_next` — high первым, затем bulk (spec §4.2).
+- `src/routing.rs` — `route()`: выбор транспорта по приоритету и типу (spec §4.2, §4.3): high → BLE; фото/файлы → Wi-Fi Direct, иначе BLE; короткое видео → Wi-Fi Direct → gateway → `VideoBlocked` (диалог отмены).
+- Тесты: юнит-тесты соответствия констант и приоритетов; property-based тесты (proptest) — очередь соблюдает все три ограничения и явно регистрирует каждое удаление; передача забирает high первым, затем bulk (идея контрактного подхода Rattle, spec §2.2).
 
-Планируется (этапы 1–4): controlled-flooding с TTL и дедупликацией, store-and-forward очередь с drop_oldest и уведомлением, криптография (AES-GCM / ChaCha20-Poly1305), хранилище (SQLite), BLE/Wi-Fi Direct транспорты, gateway, публичный релей, uniffi-биндинги для клиента.
+Планируется (этапы 2–4): controlled-flooding с TTL, криптография (AES-GCM / ChaCha20-Poly1305), хранилище (SQLite), BLE/Wi-Fi Direct транспорты, gateway, публичный релей, uniffi-биндинги для клиента.
 
 ## 3. Android-клиент `android/`
 
 - Стек: Kotlin 2.0.21, Jetpack Compose (BOM 2024.11), AGP 8.7.2, Gradle 8.9 (устанавливается CI-экшеном, wrapper в репозитории не нужен), JVM target 17.
 - `minSdk 26`, `targetSdk 35`, `compileSdk 35` (spec §10).
-- `applicationId = roy.messenger` — временный placeholder, будет согласован с пользователем.
+- `applicationId = com.hive.messenger`, пакет `com.hive.messenger`.
 - `AndroidManifest.xml`: права BLE (Android 12+ `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` и legacy до API 30), Wi-Fi Direct/Aware (`NEARBY_WIFI_DEVICES` с `neverForLocation`), INTERNET. Транспорты объявлены `<uses-feature required="false">` — fallback на BLE (spec §10).
 - `MainActivity` + `RoyHome` — экран-заглушка этапа 0.
+- **Подпись**: debug — стандартный debug-ключ Android SDK; release — стабильный PKCS12-keystore из CI-секретов (`KEYSTORE_BASE64` и др.), чтобы APK переустанавливался на телефоне без ошибок подписи. Ключ генерируется скриптом `.signing/gen_key.py` (PKCS12, RSA-2048, CN=roy) и хранится вне репозитория (`.signing/` в `.gitignore`); в репозиторий кладётся только шаблон `github-secrets.txt` для ручного добавления секретов.
 - **i18n**: строки в `res/values/strings.xml` (английский, по умолчанию) и `res/values-ru/strings.xml` (русский). Захардкоженные строки в коде запрещены — все тексты только через ресурсы. Правила — AGENTS.md §2.
 
 ## 4. CI (GitHub Actions)
@@ -58,13 +62,16 @@ Workflow `CI` (`.github/workflows/ci.yml`), срабатывает на push в 
 |---|---|
 | Rust core | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
 | Android debug APK | `gradle assembleDebug`; артефакт `roy-debug-apk` |
+| Android release APK (signed) | `gradle assembleRelease` с подпись из CI-секретов; артефакт `roy-release-apk` (только не-PR) |
 
 Android SDK присутствует в образах ubuntu-latest runner'ов; Gradle устанавливается экшеном `gradle/actions/setup-gradle`. Кэш Rust — `Swatinem/rust-cache`.
+
+Секреты подписи (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) задаются в GitHub → Settings → Secrets and variables → Actions; значения берутся из `.signing/github-secrets.txt`. Без секретов job release-сборки падает с явной ошибкой (fail-fast).
 
 ## 5. Дорожная карта (spec §11)
 
 - [x] Этап 0 — скелет: спецификация, структура репозитория, CI, контракты ядра, i18n-фундамент
-- [ ] Этап 1 (MVP): Rust-ядро + Kotlin UI; текст/голос через BLE; группы до 50; QR + пароль + эпоха; общий чат и DM
+- [~] Этап 1 (MVP): логика ядра (очередь, дедупликация, маршрутизация) — готово; BLE-транспорт, группы, QR + пароль, UI — впереди
 - [ ] Этап 2 — медиа: фото/файлы через Wi-Fi Direct; bulk-очередь; приоритеты
 - [ ] Этап 3 — гибрид: динамический gateway; публичный релей (TTL 72 ч); связь с удалёнными; отмена видео без Wi-Fi Direct/gateway
 - [ ] Этап 4 — видео ≤1 мин / ≤50 МБ через Wi-Fi Direct или релей
@@ -76,6 +83,6 @@ Android SDK присутствует в образах ubuntu-latest runner'ов
 
 ## 6. Открытые вопросы
 
-- Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI и подтверждения порядка работ.
-- Итоговые package/applicationId (`roy.messenger` — временный).
+- Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI.
+- Реализация BLE-транспорта и store-and-forward поверх ядра (этап 1 MVP).
 - Версии экшенов и инструментов фиксируются в CI и обновляются осознанно (deprecation-предупреждения отслеживаются).
