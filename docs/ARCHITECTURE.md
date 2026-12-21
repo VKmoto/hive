@@ -73,6 +73,7 @@
 - `ui/chats/` — список чатов: `ChatsScreen` (карточки чатов из `Storage.list_chats`, кнопка «Создать группу»), `ChatsState`.
 - `ui/chat/` — экран чата: `ChatScreen` (лента `LazyColumn` с пузырями, поле ввода с `imePadding` и haptic), `ChatState` (send → `encodeMessage` → `Storage.insert` + `transport.send`; onIncoming → `decodeMessage` → `Storage.insert` + лента).
 - `ui/create/` — создание группы: `CreateGroupScreen` (название + пароль → `Group` + `createInvite` + `generateInviteQr`), `QrCodeView` (QR-матрица на Canvas, row-major булев массив), `CreateGroupState`.
+- `ui/join/` — вход по QR (spec §3): `JoinGroupScreen` (CameraX PreviewView + ImageAnalysis → ZXing-декодер → `parseInviteQr` → ввод пароля → `Group.join`), `InviteQr` (парсинг JSON-содержимого QR), `JoinGroupState`. TODO: синхронизация состояния группы между устройствами (этап 2).
 - **Подпись**: debug — стандартный debug-ключ Android SDK; release — стабильный PKCS12-keystore из CI-секретов (`KEYSTORE_BASE64` и др.), чтобы APK переустанавливался на телефоне без ошибок подписи. Ключ генерируется скриптом `.signing/gen_key.py` (PKCS12, RSA-2048, CN=roy) и хранится вне репозитория (`.signing/` в `.gitignore`); в репозиторий кладётся только шаблон `github-secrets.txt` для ручного добавления секретов.
 - **i18n**: строки в `res/values/strings.xml` (английский, по умолчанию) и `res/values-ru/strings.xml` (русский). Захардкоженные строки в коде запрещены — все тексты только через ресурсы. Правила — AGENTS.md §2.
 
