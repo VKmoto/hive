@@ -91,7 +91,10 @@ mod tests {
     fn high_priority_goes_via_ble() {
         let availability = TransportAvailability::default();
         assert_eq!(route(&msg(MessageType::Text), &availability), Route::Ble);
-        assert_eq!(route(&msg(MessageType::GameMove), &availability), Route::Ble);
+        assert_eq!(
+            route(&msg(MessageType::GameMove), &availability),
+            Route::Ble
+        );
     }
 
     #[test]

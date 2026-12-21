@@ -51,3 +51,42 @@ jobs:
         with:
           name: roy-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+
+  android-release:
+    name: Android release APK (signed)
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+      - name: Restore signing keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 is not set. Add secrets from roy/.signing/github-secrets.txt to the repository."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
+          {
+            echo "storeFile=keystore.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/keystore.properties
+      - name: Assemble release APK
+        run: gradle -p android assembleRelease --no-daemon
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: roy-release-apk
+          path: android/app/build/outputs/apk/release/*.apk

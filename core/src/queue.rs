@@ -83,7 +83,10 @@ impl Outbox {
     pub fn push(&mut self, message: Message) -> Vec<DropEvent> {
         let mut dropped = Vec::new();
         self.total_bytes += message.size_bytes;
-        *self.per_recipient.entry(message.recipient.clone()).or_insert(0) += 1;
+        *self
+            .per_recipient
+            .entry(message.recipient.clone())
+            .or_insert(0) += 1;
         self.messages.push_back(message);
         self.enforce(&mut dropped);
         dropped
@@ -96,7 +99,7 @@ impl Outbox {
             .iter()
             .find(|m| m.priority == Priority::High)
             .or_else(|| self.messages.iter().next())
-        }
+    }
 
     /// Забирает следующее сообщение для передачи и удаляет его из очереди.
     /// Порядок тот же, что у [`Outbox::next`].
@@ -149,11 +152,7 @@ impl Outbox {
             .map(|(peer, _)| peer.clone())
             .collect();
         for peer in over_limit {
-            while self
-                .per_recipient
-                .get(&peer)
-                .copied()
-                .unwrap_or(0)
+            while self.per_recipient.get(&peer).copied().unwrap_or(0)
                 > self.limits.max_per_recipient
             {
                 if !self.drop_oldest_for(&peer, dropped, DropReason::PerRecipient) {
@@ -190,12 +189,7 @@ impl Outbox {
     }
 
     /// Учитывает удаление: байты, счётчик получателя и событие для UI.
-    fn record_drop(
-        &mut self,
-        message: Message,
-        reason: DropReason,
-        dropped: &mut Vec<DropEvent>,
-    ) {
+    fn record_drop(&mut self, message: Message, reason: DropReason, dropped: &mut Vec<DropEvent>) {
         self.total_bytes = self.total_bytes.saturating_sub(message.size_bytes);
         self.decrement_recipient(&message.recipient);
         dropped.push(DropEvent {
@@ -423,7 +417,13 @@ mod proptests {
     }
 
     fn text(id: String, recipient: &str, bytes: usize) -> Message {
-        Message::new(id, "alice".into(), recipient.into(), MessageType::Text, vec![0u8; bytes])
+        Message::new(
+            id,
+            "alice".into(),
+            recipient.into(),
+            MessageType::Text,
+            vec![0u8; bytes],
+        )
     }
 
     fn with_priority(message: Message, priority: Priority) -> Message {

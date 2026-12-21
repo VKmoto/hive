@@ -14,5 +14,5 @@ pub mod types;
 
 pub use message::{Dedup, Message};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
-pub use routing::{Route, TransportAvailability, VideoBlockedReason, route};
+pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
 pub use types::{ForwardedFrom, GroupId, MessageId, MessageType, PeerId, Priority};

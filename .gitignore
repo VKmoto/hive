@@ -6,8 +6,13 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/keystore.jks
+android/keystore.properties
 *.keystore
 *.jks
+
+# Приватные ключи подписи — никогда в репозиторий
+.signing/
 
 # IDE / ОС
 .idea/
