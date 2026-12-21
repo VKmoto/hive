@@ -11,7 +11,7 @@ use crate::types::{ForwardedFrom, MessageId, MessageType, PeerId, Priority};
 /// [`MessageId`] заполняется отправителем и используется для дедупликации
 /// в mesh (раздел 2.3) и на gateway (раздел 5.2). [`size_bytes`] — размер
 /// в байтах; он учитывается при ограничениях очереди (раздел 5.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct Message {
     pub id: MessageId,
     pub sender: PeerId,

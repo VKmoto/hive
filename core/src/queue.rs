@@ -12,33 +12,34 @@
 //! непереданные high; внутри приоритета сообщения идут в порядке добавления.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::message::Message;
 use crate::types::{limits, PeerId, Priority};
 
 /// Ограничения очереди. Пользователь может уменьшить значения в настройках;
 /// увеличение сверх значений спецификации не предусмотрено.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueueLimits {
-    pub max_messages: usize,
+    pub max_messages: u64,
     pub max_bytes: u64,
-    pub max_per_recipient: usize,
+    pub max_per_recipient: u64,
 }
 
 impl Default for QueueLimits {
     fn default() -> Self {
         Self {
-            max_messages: limits::MAX_MESSAGES_PER_DEVICE,
+            max_messages: limits::MAX_MESSAGES_PER_DEVICE as u64,
             max_bytes: limits::MAX_BYTES_PER_DEVICE,
-            max_per_recipient: limits::MAX_MESSAGES_PER_RECIPIENT,
+            max_per_recipient: limits::MAX_MESSAGES_PER_RECIPIENT as u64,
         }
     }
 }
 
 /// Событие явного удаления из очереди (раздел 5.1). Каждое удаление
 /// должно быть показано в UI — молчаливое удаление запрещено.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DropEvent {
     pub message_id: String,
     pub recipient: PeerId,
@@ -46,7 +47,7 @@ pub struct DropEvent {
 }
 
 /// Причина удаления сообщения из очереди.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum DropReason {
     /// Превышен общий лимит сообщений на устройство.
     MaxMessages,
@@ -60,7 +61,7 @@ pub enum DropReason {
 
 /// Очередь отправителя с ограничением по числу сообщений, байтам и
 /// сообщениям на получателя.
-#[derive(Debug)]
+#[derive(Debug, uniffi::Object)]
 pub struct Outbox {
     limits: QueueLimits,
     messages: VecDeque<(Instant, Message)>,
@@ -68,15 +69,17 @@ pub struct Outbox {
     per_recipient: HashMap<PeerId, usize>,
 }
 
+#[uniffi::export]
 impl Outbox {
     /// Создаёт очередь с заданными ограничениями.
-    pub fn new(limits: QueueLimits) -> Self {
-        Self {
+    #[uniffi::constructor]
+    pub fn new(limits: QueueLimits) -> Arc<Self> {
+        Arc::new(Self {
             limits,
             messages: VecDeque::new(),
             total_bytes: 0,
             per_recipient: HashMap::new(),
-        }
+        })
     }
 
     /// Добавляет сообщение в конец очереди.
@@ -97,12 +100,12 @@ impl Outbox {
 
     /// Следующее сообщение для передачи (peek): сначала high, затем bulk;
     /// внутри приоритета — в порядке добавления (раздел 4.2).
-    pub fn next_to_send(&self) -> Option<&Message> {
+    pub fn next_to_send(&self) -> Option<Message> {
         self.messages
             .iter()
             .find(|(_, m)| m.priority == Priority::High)
             .or_else(|| self.messages.iter().next())
-            .map(|(_, m)| m)
+            .map(|(_, m)| m.clone())
     }
 
     /// Забирает следующее сообщение для передачи и удаляет его из очереди.
@@ -120,8 +123,8 @@ impl Outbox {
     }
 
     /// Количество сообщений в очереди.
-    pub fn len(&self) -> usize {
-        self.messages.len()
+    pub fn len(&self) -> u64 {
+        self.messages.len() as u64
     }
 
     pub fn is_empty(&self) -> bool {
@@ -133,15 +136,35 @@ impl Outbox {
         self.total_bytes
     }
 
-    /// Сообщения в порядке добавления.
-    pub fn iter(&self) -> impl Iterator<Item = &Message> {
-        self.messages.iter().map(|(_, m)| m)
+    /// Сообщения в порядке добавления (копия — для uniffi-границы).
+    pub fn messages(&self) -> Vec<Message> {
+        self.messages.iter().map(|(_, m)| m.clone()).collect()
+    }
+
+    /// Удаляет сообщения с истёкшим TTL, принимая [`Duration`] (универсальный
+    /// тип uniffi). Молчаливое удаление запрещено: каждое удаление — событие.
+    pub fn drop_expired(&mut self, elapsed: Duration) -> Vec<DropEvent> {
+        self.drop_expired_at(Instant::now() - elapsed)
+    }
+}
+
+impl Outbox {
+    /// Тестовый конструктор без uniffi-обёртки: возвращает `Self` (не `Arc`),
+    /// чтобы unit-тесты и proptest работали с обычным владением.
+    #[cfg(test)]
+    fn new_for_test(limits: QueueLimits) -> Self {
+        Self {
+            limits,
+            messages: VecDeque::new(),
+            total_bytes: 0,
+            per_recipient: HashMap::new(),
+        }
     }
 
     /// Приводит очередь к допустимому состоянию, удаляя самые старые
     /// сообщения и собирая события для UI.
     fn enforce(&mut self, dropped: &mut Vec<DropEvent>) {
-        while self.messages.len() > self.limits.max_messages {
+        while (self.messages.len() as u64) > self.limits.max_messages {
             self.drop_oldest(dropped, DropReason::MaxMessages);
         }
         while self.total_bytes > self.limits.max_bytes {
@@ -152,12 +175,12 @@ impl Outbox {
         let over_limit: Vec<PeerId> = self
             .per_recipient
             .iter()
-            .filter(|(_, count)| **count > self.limits.max_per_recipient)
+            .filter(|(_, count)| (*count as u64) > self.limits.max_per_recipient)
             .map(|(peer, _)| peer.clone())
             .collect();
         for peer in over_limit {
             while self.per_recipient.get(&peer).copied().unwrap_or(0)
-                > self.limits.max_per_recipient
+                > self.limits.max_per_recipient as usize
             {
                 if !self.drop_oldest_for(&peer, dropped, DropReason::PerRecipient) {
                     break;
@@ -166,9 +189,9 @@ impl Outbox {
         }
     }
 
-    /// Удаляет сообщения с истёкшим TTL (раздел 5.1: 7 дней). Каждое
-    /// удаление — явное событие для UI; молчаливое удаление запрещено.
-    pub fn drop_expired(&mut self, now: Instant) -> Vec<DropEvent> {
+    /// Удаляет сообщения с истёкшим TTL (раздел 5.1: 7 дней) по абсолютному
+    /// времени. Используется внутренне и в тестах с [`Instant`].
+    fn drop_expired_at(&mut self, now: Instant) -> Vec<DropEvent> {
         let mut dropped = Vec::new();
         while let Some((queued_at, _)) = self.messages.front() {
             if now.duration_since(*queued_at) <= limits::SENDER_QUEUE_TTL {
@@ -229,7 +252,12 @@ impl Outbox {
 
 impl Default for Outbox {
     fn default() -> Self {
-        Self::new(QueueLimits::default())
+        Self {
+            limits: QueueLimits::default(),
+            messages: VecDeque::new(),
+            total_bytes: 0,
+            per_recipient: HashMap::new(),
+        }
     }
 }
 
@@ -271,9 +299,9 @@ mod tests {
         let limits = QueueLimits {
             max_messages: 2,
             max_bytes: u64::MAX,
-            max_per_recipient: usize::MAX,
+            max_per_recipient: u64::MAX,
         };
-        let mut outbox = Outbox::new(limits);
+        let mut outbox = Outbox::new_for_test(limits);
         outbox.push(text("m1", "bob", 1));
         outbox.push(text("m2", "bob", 1));
         let dropped = outbox.push(text("m3", "bob", 1));
@@ -286,12 +314,12 @@ mod tests {
     #[test]
     fn drop_oldest_when_max_bytes_exceeded() {
         let limits = QueueLimits {
-            max_messages: usize::MAX,
+            max_messages: u64::MAX,
             max_bytes: 15,
-            max_per_recipient: usize::MAX,
+            max_per_recipient: u64::MAX,
         };
-        let mut outbox = Outbox::new(limits);
-        outbox.push(text("m1", "bob", 10));
+        let mut outbox = Outbox::new_for_test(limits);
+        outbox.push(text("m1", "bob", 1));
         // Лимит 15 байт: при добавлении m2 (ещё 10 байт) сумма 20 > 15 —
         // очередь удаляет самое старое сообщение m1.
         let dropped = outbox.push(text("m2", "bob", 10));
@@ -305,11 +333,11 @@ mod tests {
     #[test]
     fn drop_oldest_when_per_recipient_exceeded() {
         let limits = QueueLimits {
-            max_messages: usize::MAX,
+            max_messages: u64::MAX,
             max_bytes: u64::MAX,
             max_per_recipient: 1,
         };
-        let mut outbox = Outbox::new(limits);
+        let mut outbox = Outbox::new_for_test(limits);
         outbox.push(text("m1", "bob", 1));
         outbox.push(text("m2", "carol", 1));
         let dropped = outbox.push(text("m3", "bob", 1));
@@ -335,11 +363,11 @@ mod tests {
     #[test]
     fn message_larger_than_byte_limit_is_dropped_with_event() {
         let limits = QueueLimits {
-            max_messages: usize::MAX,
+            max_messages: u64::MAX,
             max_bytes: 5,
-            max_per_recipient: usize::MAX,
+            max_per_recipient: u64::MAX,
         };
-        let mut outbox = Outbox::new(limits);
+        let mut outbox = Outbox::new_for_test(limits);
         let dropped = outbox.push(text("big", "bob", 100));
         assert_eq!(dropped.len(), 1);
         assert_eq!(dropped[0].message_id, "big");
@@ -352,12 +380,11 @@ mod tests {
         outbox.push(text("m1", "bob", 1));
         outbox.push(text("m2", "bob", 1));
         // TTL ещё не истёк — удалений нет.
-        assert!(outbox.drop_expired(Instant::now()).is_empty());
+        assert!(outbox.drop_expired(Duration::ZERO).is_empty());
         assert_eq!(outbox.len(), 2);
         // Через 8 дней очередь считается просроченной: оба сообщения
         // удалены с явными событиями (молчаливое удаление запрещено).
-        let later = Instant::now() + Duration::from_secs(8 * 24 * 3600);
-        let dropped = outbox.drop_expired(later);
+        let dropped = outbox.drop_expired(Duration::from_secs(8 * 24 * 3600));
         assert_eq!(dropped.len(), 2);
         assert!(dropped.iter().all(|d| d.reason == DropReason::Expired));
         assert!(outbox.is_empty());
@@ -368,8 +395,7 @@ mod tests {
         let mut outbox = Outbox::default();
         outbox.push(text("m1", "bob", 1));
         // Небольшой сдвиг времени — сообщения ещё свежее TTL.
-        let later = Instant::now() + Duration::from_secs(60);
-        let dropped = outbox.drop_expired(later);
+        let dropped = outbox.drop_expired(Duration::from_secs(60));
         assert!(dropped.is_empty());
         assert_eq!(outbox.len(), 1);
     }
@@ -387,9 +413,9 @@ mod proptests {
         /// а каждое удаление явно учтено (молчаливое удаление запрещено).
         #[test]
         fn outbox_respects_limits_and_reports_drops(
-            max_messages in 1..60usize,
+            max_messages in 1..60u64,
             max_bytes in 1..20_000u64,
-            max_per_recipient in 1..30usize,
+            max_per_recipient in 1..30u64,
             pushes in proptest::collection::vec(
                 ("[a-f0-9]{4,10}", "[a-f0-9]{2,6}", 1..800usize),
                 0..250,
@@ -400,8 +426,8 @@ mod proptests {
                 max_bytes,
                 max_per_recipient,
             };
-            let mut outbox = Outbox::new(limits.clone());
-            let mut dropped = 0usize;
+            let mut outbox = Outbox::new_for_test(limits.clone());
+            let mut dropped = 0u64;
             let total = pushes.len();
 
             for (id, recipient, bytes) in pushes {
@@ -420,7 +446,7 @@ mod proptests {
 
                 let mut per_recipient: std::collections::HashMap<String, usize> =
                     std::collections::HashMap::new();
-                for message in outbox.iter() {
+                for message in outbox.messages() {
                     *per_recipient.entry(message.recipient.clone()).or_insert(0) += 1;
                 }
                 for (_, count) in per_recipient {
@@ -430,7 +456,7 @@ mod proptests {
 
             // Молчаливое удаление запрещено: после всех push каждое
             // сообщение учтено — либо в очереди, либо в удалениях.
-            prop_assert_eq!(outbox.len() + dropped, total);
+            prop_assert_eq!(outbox.len() + dropped, total as u64);
         }
 
         /// Передача забирает сначала все high, затем bulk; внутри

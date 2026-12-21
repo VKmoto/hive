@@ -40,12 +40,34 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Rust toolchain for cross-compiling the core to Android ABIs.
+      # The rust-android-gradle plugin invokes cargo with the appropriate
+      # target triples and NDK toolchain paths.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
       # Gradle устанавливается action'ом — wrapper в репозитории не требуется.
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
       - name: Assemble debug APK
         run: gradle -p android assembleDebug --no-daemon
+      - name: Verify Rust library in APK
+        run: |
+          # Check that libroy_core.so is present in the APK for all 4 ABIs.
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::APK not found at $APK"
+            exit 1
+          fi
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libroy_core.so" || { echo "::error::Missing arm64-v8a/libroy_core.so"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/armeabi-v7a/libroy_core.so" || { echo "::error::Missing armeabi-v7a/libroy_core.so"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/x86/libroy_core.so" || { echo "::error::Missing x86/libroy_core.so"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/x86_64/libroy_core.so" || { echo "::error::Missing x86_64/libroy_core.so"; exit 1; }
+          echo "All 4 ABIs verified in APK"
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
@@ -62,6 +84,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Rust toolchain for cross-compiling the core to Android ABIs.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'

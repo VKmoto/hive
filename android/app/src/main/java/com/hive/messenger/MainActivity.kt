@@ -6,24 +6,44 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.hive.messenger.ui.theme.RoyTheme
+import com.hive.messenger.core.Outbox
+import com.hive.messenger.core.QueueLimits
 
 /**
  * Точка входа клиента «Рой».
  *
  * Этап 0 — скелет UI (спецификация v2.1, раздел 11): список чатов и групп,
  * игровой фронтенд и менеджер плагинов появятся на этапах 1 и 7.
+ *
+ * Smoke test: загружаем Rust-ядро и вызываем методы Outbox для проверки
+ * связки Kotlin ↔ Rust через uniffi/JNA.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Smoke test: load the Rust core library and call a simple method.
+        // If this fails, the app will crash on startup with a clear error.
+        try {
+            System.loadLibrary("roy_core")
+            val outbox = Outbox(QueueLimits(500uL, 2097152uL, 50uL))
+            android.util.Log.i("RoySmoke", "Outbox created, len=${outbox.len()}")
+        } catch (e: Exception) {
+            android.util.Log.e("RoySmoke", "Failed to load roy_core", e)
+            throw e
+        }
+
         setContent {
             RoyTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -36,6 +56,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RoyHome() {
+    val smokeTestResult = remember {
+        try {
+            val outbox = Outbox(QueueLimits(500uL, 2097152uL, 50uL))
+            "Outbox OK: len=${outbox.len()}"
+        } catch (e: Exception) {
+            "Outbox ERROR: ${e.message}"
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -48,6 +77,11 @@ fun RoyHome() {
         Text(
             text = stringResource(R.string.home_subtitle),
             style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            text = smokeTestResult,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 16.dp),
         )
     }
 }

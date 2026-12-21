@@ -1,5 +1,7 @@
 //! Контракты данных спецификации v2.1.
 
+uniffi::setup_scaffolding!();
+
 use serde::{Deserialize, Serialize};
 
 /// Идентификатор участника: единый для mesh и интернет-релея (раздел 2.3).
@@ -12,7 +14,7 @@ pub type GroupId = String;
 pub type MessageId = String;
 
 /// Приоритеты передачи (раздел 4.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, uniffi::Enum)]
 pub enum Priority {
     /// high: текст, голос, служебные кадры, игровые сообщения.
     High,
@@ -22,7 +24,7 @@ pub enum Priority {
 
 /// Типы сообщений (раздел 4.1). Сериализуется с полем `type` —
 /// требования раздела 8 («payload с полем type»).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MessageType {
     // Контент (content)
@@ -80,7 +82,7 @@ pub mod limits {
 }
 
 /// Метаданные межгрупповой пересылки (раздел 4.4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct ForwardedFrom {
     pub group_id: GroupId,
     pub message_id: MessageId,

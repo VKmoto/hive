@@ -1,0 +1,7 @@
+[bindings.kotlin]
+# Kotlin package for generated bindings (spec: applicationId com.hive.messenger).
+package_name = "com.hive.messenger.core"
+# Name of the native library loaded by Kotlin (System.loadLibrary("roy_core")).
+cdylib_name = "roy_core"
+# minSdk 26 < 28: generate Java-8-compatible bindings (uniffi config docs).
+java_8_compatible = true
