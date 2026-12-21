@@ -10,4 +10,9 @@
     <string name="join_group_title">Войти в группу</string>
     <string name="scan_qr_button">Сканировать QR</string>
     <string name="enter_password_button">Ввести пароль</string>
+    <string name="chats_title">Чаты</string>
+    <string name="chat_empty_hint">Сообщений пока нет</string>
+    <string name="message_input_hint">Сообщение</string>
+    <string name="send_button">Отправить</string>
+    <string name="chat_placeholder_title">Групповой чат</string>
 </resources>

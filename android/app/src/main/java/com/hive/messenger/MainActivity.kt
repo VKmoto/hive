@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +33,9 @@ import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.generateInviteQr
 import com.hive.messenger.core.QrMatrix
 import com.hive.messenger.core.route
+import com.hive.messenger.core.Storage
+import com.hive.messenger.ui.chat.ChatScreen
+import com.hive.messenger.ui.chat.rememberChatState
 import com.hive.messenger.transport.BleFraming
 
 /**
@@ -61,95 +65,109 @@ class MainActivity : ComponentActivity() {
         setContent {
             RoyTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    RoyHome()
+                    RoyApp()
                 }
             }
         }
     }
 }
 
+/**
+ * Корневой экран: smoke-тест ядра (этап 0) + UI чата (этап 1, spec §11).
+ *
+ * Хранилище [Storage] инициализируется один раз; лента чата берётся из
+ * него. Сетевой слой (BleTransport ↔ ядро) подключается в подшаге A.2b.
+ */
 @Composable
-fun RoyHome() {
-    val smokeTestResult = remember {
-        try {
-            val outbox = Outbox(QueueLimits(500uL, 2097152uL, 50uL))
-            val message = Message(
-                id = "smoke-1",
-                sender = "alice",
-                recipient = "bob",
-                messageType = MessageType.TEXT,
-                priority = Priority.HIGH,
-                payload = byteArrayOf(1, 2, 3),
-                sizeBytes = 3uL,
-                forwardedFrom = null,
-            )
-            outbox.push(message)
+fun RoyApp() {
+    val context = LocalContext.current
+    val smokeTestResult = remember { runSmokeTest() }
 
-            // Routing: high priority → BLE (spec §4.2)
-            val availability = TransportAvailability(
-                ble = true,
-                wifiDirect = false,
-                wifiAware = false,
-                gateway = false,
-            )
-            val route = route(message, availability)
-
-            // Group: join with password, check epoch
-            val group = Group("group-1", "secret")
-            group.join("alice", "secret")
-            val rotation = group.rotate()
-
-            // Invite: create and generate QR
-            val invite = createInvite("group-1", group.epoch())
-            val qrPng = try {
-                val qrMatrix = generateInviteQr(invite)
-                "QR OK: ${qrMatrix.width}x${qrMatrix.width}"
-            } catch (e: Exception) {
-                "QR ERROR: ${e.message}"
-            }
-
-            // Dedup: insert idempotent
-            val dedup = Dedup()
-            val isNew1 = dedup.insert("m1")
-            val isDup = dedup.insert("m1")
-
-            // Wire format: encode → BLE frames → decode (spec §2.3)
-            val encoded = encodeMessage(message)
-            val framing = BleFraming()
-            val frames = framing.chunk(encoded, mtu = 23)
-            var decoded: Message? = null
-            for (frame in frames) {
-                val complete = framing.accept(frame)
-                if (complete != null) {
-                    decoded = decodeMessage(complete)
-                }
-            }
-            val wireOk = decoded == message
-
-            "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, " +
-                "dedup=$isNew1/$isDup, wire=$wireOk, $qrPng"
-        } catch (e: Exception) {
-            "Core ERROR: ${e.message}"
-        }
+    // Хранилище сообщений: путь в приватной директории приложения.
+    val storage = remember {
+        val dbPath = context.getDatabasePath("roy.db").absolutePath
+        Storage.open(dbPath)
     }
+    val chatState = rememberChatState(storage, "group-1")
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = stringResource(R.string.app_name),
             style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(16.dp),
         )
-        Text(
-            text = stringResource(R.string.home_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        ChatScreen(chatState)
         Text(
             text = smokeTestResult,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 16.dp),
+            modifier = Modifier.padding(8.dp),
         )
+    }
+}
+
+/**
+ * Smoke-тест связки Kotlin ↔ Rust через uniffi/JNA (этап 0).
+ * Вызывает Outbox, route, Group, Dedup, wire-формат и QR-генерацию.
+ */
+private fun runSmokeTest(): String {
+    return try {
+        val outbox = Outbox(QueueLimits(500uL, 2097152uL, 50uL))
+        val message = Message(
+            id = "smoke-1",
+            sender = "alice",
+            recipient = "bob",
+            messageType = MessageType.TEXT,
+            priority = Priority.HIGH,
+            payload = byteArrayOf(1, 2, 3),
+            sizeBytes = 3uL,
+            forwardedFrom = null,
+        )
+        outbox.push(message)
+
+        // Routing: high priority → BLE (spec §4.2)
+        val availability = TransportAvailability(
+            ble = true,
+            wifiDirect = false,
+            wifiAware = false,
+            gateway = false,
+        )
+        val route = route(message, availability)
+
+        // Group: join with password, check epoch
+        val group = Group("group-1", "secret")
+        group.join("alice", "secret")
+        val rotation = group.rotate()
+
+        // Invite: create and generate QR
+        val invite = createInvite("group-1", group.epoch())
+        val qrPng = try {
+            val qrMatrix = generateInviteQr(invite)
+            "QR OK: ${qrMatrix.width}x${qrMatrix.width}"
+        } catch (e: Exception) {
+            "QR ERROR: ${e.message}"
+        }
+
+        // Dedup: insert idempotent
+        val dedup = Dedup()
+        val isNew1 = dedup.insert("m1")
+        val isDup = dedup.insert("m1")
+
+        // Wire format: encode → BLE frames → decode (spec §2.3)
+        val encoded = encodeMessage(message)
+        val framing = BleFraming()
+        val frames = framing.chunk(encoded, mtu = 23)
+        var decoded: Message? = null
+        for (frame in frames) {
+            val complete = framing.accept(frame)
+            if (complete != null) {
+                decoded = decodeMessage(complete)
+            }
+        }
+        val wireOk = decoded == message
+
+        "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, " +
+            "dedup=$isNew1/$isDup, wire=$wireOk, $qrPng"
+    } catch (e: Exception) {
+        "Core ERROR: ${e.message}"
     }
 }

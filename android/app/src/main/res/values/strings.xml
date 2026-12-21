@@ -10,4 +10,9 @@
     <string name="join_group_title">Join Group</string>
     <string name="scan_qr_button">Scan QR Code</string>
     <string name="enter_password_button">Enter Password</string>
+    <string name="chats_title">Chats</string>
+    <string name="chat_empty_hint">No messages yet</string>
+    <string name="message_input_hint">Message</string>
+    <string name="send_button">Send</string>
+    <string name="chat_placeholder_title">Group chat</string>
 </resources>
