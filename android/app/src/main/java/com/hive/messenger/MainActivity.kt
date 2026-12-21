@@ -30,6 +30,7 @@ import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.generateInviteQr
+import com.hive.messenger.core.QrMatrix
 import com.hive.messenger.core.route
 import com.hive.messenger.transport.BleFraming
 
@@ -101,8 +102,8 @@ fun RoyHome() {
             // Invite: create and generate QR
             val invite = createInvite("group-1", group.epoch())
             val qrPng = try {
-                generateInviteQr(invite)
-                "QR OK"
+                val qrMatrix = generateInviteQr(invite)
+                "QR OK: ${qrMatrix.width}x${qrMatrix.width}"
             } catch (e: Exception) {
                 "QR ERROR: ${e.message}"
             }

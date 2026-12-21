@@ -20,7 +20,8 @@ pub mod types;
 pub mod wire;
 
 pub use groups::{
-    create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinError, KeyRotation,
+    create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinError, KeyRotation, QrError,
+    QrMatrix,
 };
 pub use message::{Dedup, Message};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
