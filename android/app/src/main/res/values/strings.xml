@@ -3,10 +3,6 @@
     <!-- Английский — язык по умолчанию (i18n, AGENTS.md §2). -->
     <string name="app_name">Roy</string>
     <string name="home_subtitle">Mesh messenger · specification v2.1</string>
-    <string name="create_group_title">Create Group</string>
-    <string name="create_group_hint">Group name</string>
-    <string name="create_group_password_hint">Password</string>
-    <string name="create_group_button">Create</string>
     <string name="join_group_title">Join Group</string>
     <string name="scan_qr_button">Scan QR Code</string>
     <string name="enter_password_button">Enter Password</string>
@@ -22,4 +18,7 @@
     <string name="group_name_hint">Group name</string>
     <string name="group_password_hint">Password</string>
     <string name="create_group_confirm">Create</string>
+    <string name="scan_to_join">Scan to join</string>
+    <string name="create_group_fields_required">Name and password are required</string>
+    <string name="create_group_failed">Failed to create group</string>
 </resources>

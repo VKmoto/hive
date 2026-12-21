@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,8 +31,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
@@ -199,7 +205,7 @@ private fun MessageBubble(message: StoredMessage) {
         ) {
             Text(
                 text = message.payload.toString(Charsets.UTF_8),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -212,9 +218,11 @@ private fun MessageInput(
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .imePadding()
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -224,9 +232,17 @@ private fun MessageInput(
             modifier = Modifier.weight(1f),
             placeholder = { Text(stringResource(R.string.message_input_hint)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSend() }),
         )
         Spacer(modifier = Modifier.width(8.dp))
-        Button(onClick = onSend, enabled = value.isNotBlank()) {
+        Button(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSend()
+            },
+            enabled = value.isNotBlank(),
+        ) {
             Icon(
                 Icons.AutoMirrored.Filled.Send,
                 contentDescription = stringResource(R.string.send_button),

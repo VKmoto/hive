@@ -1,16 +1,15 @@
 package com.hive.messenger.ui.create
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -23,11 +22,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
@@ -36,23 +40,32 @@ import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.generateInviteQr
 
 /**
+ * Причина отказа создания группы (для отображения через строковые
+ * ресурсы — i18n, AGENTS.md §2).
+ */
+enum class CreateGroupError {
+    MissingFields,
+    Failed,
+}
+
+/**
  * Состояние экрана создания группы (этап 1, spec §11).
  *
- * Создаёт [Group] с паролем, генерирует [QrMatrix] для входа.
- * QR-матрица рендерится на Canvas (без PNG-кодирования).
+ * Создаёт [Group] с паролем и генерирует [QrMatrix] для входа.
+ * QR-матрица рендерится на Canvas (без PNG-кодирования, DESIGN.md §5).
  */
 class CreateGroupState {
     var groupName by mutableStateOf("")
     var password by mutableStateOf("")
     var qrMatrix by mutableStateOf<QrMatrix?>(null)
-    var error by mutableStateOf<String?>(null)
+    var error by mutableStateOf<CreateGroupError?>(null)
 
     /** Создаёт группу и генерирует QR. */
     fun create() {
         val name = groupName.trim()
         val pwd = password.trim()
         if (name.isEmpty() || pwd.isEmpty()) {
-            error = "Name and password are required"
+            error = CreateGroupError.MissingFields
             return
         }
         try {
@@ -61,15 +74,8 @@ class CreateGroupState {
             qrMatrix = generateInviteQr(invite)
             error = null
         } catch (e: Exception) {
-            error = e.message ?: "Failed to create group"
+            error = CreateGroupError.Failed
         }
-    }
-
-    fun reset() {
-        groupName = ""
-        password = ""
-        qrMatrix = null
-        error = null
     }
 }
 
@@ -80,22 +86,19 @@ fun rememberCreateGroupState(): CreateGroupState {
 
 /**
  * Экран создания группы: поля ввода + кнопка «Создать» + QR-код.
+ * DESIGN.md §5: экран входа / создания группы — QR + пароль.
  */
 @Composable
 fun CreateGroupScreen(state: CreateGroupState) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = stringResource(R.string.create_group_button),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(bottom = 16.dp),
-        )
-
         OutlinedTextField(
             value = state.groupName,
             onValueChange = { state.groupName = it },
@@ -111,11 +114,16 @@ fun CreateGroupScreen(state: CreateGroupState) {
             label = { Text(stringResource(R.string.group_password_hint)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         )
         Spacer(modifier = Modifier.height(16.dp))
 
         Button(
-            onClick = state::create,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                state.create()
+            },
             enabled = state.groupName.isNotBlank() && state.password.isNotBlank(),
         ) {
             Text(stringResource(R.string.create_group_confirm))
@@ -124,9 +132,14 @@ fun CreateGroupScreen(state: CreateGroupState) {
         state.error?.let { err ->
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = err,
+                text = stringResource(
+                    when (err) {
+                        CreateGroupError.MissingFields -> R.string.create_group_fields_required
+                        CreateGroupError.Failed -> R.string.create_group_failed
+                    }
+                ),
                 color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
 
@@ -135,31 +148,30 @@ fun CreateGroupScreen(state: CreateGroupState) {
             QrCodeView(matrix = matrix, size = 200.dp)
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Scan to join",
+                text = stringResource(R.string.scan_to_join),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
 /**
- * Отрисовка QR-матрицы на Canvas: каждый модуль — квадрат.
+ * Отрисовка QR-матрицы на Canvas: каждый модуль — квадрат
+ * (DESIGN.md §5: клиент отрисовывает матрицу на Canvas).
  *
  * [QrMatrix.modules] — булев массив (row-major), true = тёмный модуль.
- * РазмерCanvas = [size] × [size], модуль = size / width.
  */
 @Composable
 fun QrCodeView(
     matrix: QrMatrix,
-    size: androidx.compose.ui.unit.Dp,
+    size: Dp,
 ) {
     val width = matrix.width.toInt()
     if (width <= 0) return
 
     Canvas(
-        modifier = Modifier
-            .size(size)
-            .padding(4.dp),
+        modifier = Modifier.size(size),
     ) {
         val moduleSize = this.size.width / width
         for (row in 0 until width) {
