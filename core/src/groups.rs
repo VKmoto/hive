@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{GroupId, limits, PeerId};
+use crate::types::{limits, GroupId, PeerId};
 
 /// Эпоха ключа группы (раздел 3): увеличивается при каждой ротации.
 pub type Epoch = u32;
