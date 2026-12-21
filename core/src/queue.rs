@@ -109,7 +109,7 @@ impl Outbox {
             .iter()
             .position(|m| m.priority == Priority::High)
             .or_else(|| (!self.messages.is_empty()).then_some(0))?;
-        let message = self.messages.remove(idx);
+        let message = self.messages.remove(idx).expect("idx из позиicionа");
         self.total_bytes = self.total_bytes.saturating_sub(message.size_bytes);
         self.decrement_recipient(&message.recipient);
         Some(message)
@@ -183,7 +183,7 @@ impl Outbox {
         let Some(idx) = self.messages.iter().position(|m| &m.recipient == peer) else {
             return false;
         };
-        let message = self.messages.remove(idx);
+        let message = self.messages.remove(idx).expect("idx из позиicionа");
         self.record_drop(message, reason, dropped);
         true
     }

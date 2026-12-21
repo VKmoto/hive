@@ -80,7 +80,7 @@ pub mod limits {
 }
 
 /// Метаданные межгрупповой пересылки (раздел 4.4).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardedFrom {
     pub group_id: GroupId,
     pub message_id: MessageId,
