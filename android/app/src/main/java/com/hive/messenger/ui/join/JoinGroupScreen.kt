@@ -45,7 +45,6 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
-import com.hive.messenger.core.JoinError
 import java.util.concurrent.Executors
 
 /**
@@ -86,11 +85,15 @@ class JoinGroupState {
             error = null
             return null
         } catch (e: Exception) {
-            error = when (e) {
-                is JoinError -> when (e) {
-                    JoinError.WrongPassword -> JoinErrorKind.WrongPassword
-                    JoinError.GroupFull -> JoinErrorKind.GroupFull
-                }
+            // TODO(A.4): uniffi 0.33 не экспортирует варианты JoinError в Kotlin
+            // как enum — ошибки приходят как исключения. Маппинг по message —
+            // временное решение до появления стабильного API (uniffi ≥0.34 или
+            // изменение Rust-ядра на возврат error-кода).
+            error = when {
+                e.message?.contains("wrong password", ignoreCase = true) == true ->
+                    JoinErrorKind.WrongPassword
+                e.message?.contains("group is full", ignoreCase = true) == true ->
+                    JoinErrorKind.GroupFull
                 else -> JoinErrorKind.Failed
             }
             return error
