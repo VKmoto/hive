@@ -50,7 +50,7 @@ class BleFraming {
             val chunkLen = end - offset
             val hasMore = end < payload.size
             val header =
-                if (hasMore) CONTINUATION_BIT or chunkLen else chunkLen.toByte()
+                if (hasMore) (CONTINUATION_BIT or chunkLen).toByte() else chunkLen.toByte()
             val frame = ByteArray(1 + chunkLen)
             frame[0] = header
             payload.copyInto(frame, destinationOffset = 1, startIndex = offset, endIndex = end)
