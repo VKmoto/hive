@@ -175,7 +175,7 @@ impl Outbox {
         let over_limit: Vec<PeerId> = self
             .per_recipient
             .iter()
-            .filter(|(_, count)| (*count as u64) > self.limits.max_per_recipient)
+            .filter(|(_, count)| **count > self.limits.max_per_recipient as usize)
             .map(|(peer, _)| peer.clone())
             .collect();
         for peer in over_limit {
@@ -439,7 +439,7 @@ mod proptests {
                     vec![0u8; bytes],
                 );
                 let events = outbox.push(message);
-                dropped += events.len();
+                dropped += events.len() as u64;
 
                 prop_assert!(outbox.len() <= limits.max_messages);
                 prop_assert!(outbox.total_bytes() <= limits.max_bytes);
@@ -450,13 +450,13 @@ mod proptests {
                     *per_recipient.entry(message.recipient.clone()).or_insert(0) += 1;
                 }
                 for (_, count) in per_recipient {
-                    prop_assert!(count <= limits.max_per_recipient);
+                    prop_assert!(count <= limits.max_per_recipient as usize);
                 }
             }
 
             // Молчаливое удаление запрещено: после всех push каждое
             // сообщение учтено — либо в очереди, либо в удалениях.
-            prop_assert_eq!(outbox.len() + dropped, total as u64);
+            prop_assert_eq!(outbox.len() as usize + dropped as usize, total);
         }
 
         /// Передача забирает сначала все high, затем bulk; внутри

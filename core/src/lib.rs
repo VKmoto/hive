@@ -8,6 +8,10 @@
 //! Криптография, хранилище и транспортный слой — этапы 2–4 раздела 11
 //! спецификации.
 
+// uniffi: defines the UniFfiTag scaffolding at the crate root, required by
+// all derive macros in this crate (Record, Enum, Object) and #[uniffi::export].
+uniffi::setup_scaffolding!();
+
 pub mod groups;
 pub mod message;
 pub mod queue;

@@ -1,7 +1,5 @@
 //! Контракты данных спецификации v2.1.
 
-uniffi::setup_scaffolding!();
-
 use serde::{Deserialize, Serialize};
 
 /// Идентификатор участника: единый для mesh и интернет-релея (раздел 2.3).
