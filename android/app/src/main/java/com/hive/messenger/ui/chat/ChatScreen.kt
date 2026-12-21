@@ -122,20 +122,25 @@ fun ChatScreen(state: ChatState) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (messages.isEmpty()) {
-            EmptyChatHint()
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(messages, key = { it.id }) { message ->
-                    MessageBubble(message)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 4.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            if (messages.isEmpty()) {
+                EmptyChatHint()
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        MessageBubble(message)
+                    }
                 }
             }
         }
@@ -152,7 +157,6 @@ fun ChatScreen(state: ChatState) {
 private fun EmptyChatHint() {
     Column(
         modifier = Modifier
-            .weight(1f)
             .fillMaxWidth()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
