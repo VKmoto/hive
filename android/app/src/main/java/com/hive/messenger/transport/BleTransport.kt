@@ -169,7 +169,7 @@ class BleTransport(private val context: Context) : Transport {
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build()
-            scanner.startScan(scanCallback, settings, null)
+            scanner.startScan(null, settings, scanCallback)
         } catch (e: SecurityException) {
             onError(e)
         }
