@@ -222,11 +222,7 @@ fn enforce(data: &mut OutboxData, dropped: &mut Vec<DropEvent>) {
         .map(|(peer, _)| peer.clone())
         .collect();
     for peer in over_limit {
-        while data
-            .per_recipient
-            .get(&peer)
-            .copied()
-            .unwrap_or(0)
+        while data.per_recipient.get(&peer).copied().unwrap_or(0)
             > data.limits.max_per_recipient as usize
         {
             if !drop_oldest_for(data, &peer, dropped, DropReason::PerRecipient) {
@@ -254,11 +250,7 @@ fn drop_oldest_for(
     dropped: &mut Vec<DropEvent>,
     reason: DropReason,
 ) -> bool {
-    let Some(idx) = data
-        .messages
-        .iter()
-        .position(|(_, m)| &m.recipient == peer)
-    else {
+    let Some(idx) = data.messages.iter().position(|(_, m)| &m.recipient == peer) else {
         return false;
     };
     let (_, message) = data.messages.remove(idx).expect("idx из позиции");
