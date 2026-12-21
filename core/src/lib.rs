@@ -8,4 +8,4 @@
 
 pub mod types;
 
-pub use types::{GroupId, MessageId, PeerId, Priority, ForwardedFrom, MessageType};
+pub use types::{ForwardedFrom, GroupId, MessageId, MessageType, PeerId, Priority};
