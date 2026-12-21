@@ -54,6 +54,8 @@ import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.ui.create.CreateGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
+import com.hive.messenger.ui.join.JoinGroupScreen
+import com.hive.messenger.ui.join.rememberJoinGroupState
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 
@@ -145,10 +147,31 @@ fun RoyApp() {
     // Навигация: null → список чатов, иначе — id открытого чата.
     var openChatId by remember { mutableStateOf<String?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
+    var showJoinGroup by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage)
     val chatState = rememberChatState(storage, openChatId ?: "group-1", transport)
     val createGroupState = rememberCreateGroupState()
+    val joinGroupState = rememberJoinGroupState()
+
+    // Разрешение на камеру (QR-сканер входа в группу, spec §3).
+    var cameraPermissionGranted by remember { mutableStateOf(false) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        cameraPermissionGranted = granted
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            cameraPermissionGranted = true
+        } else {
+            cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
+        }
+    }
 
     // Запуск транспорта после получения разрешений; входящие → активный чат.
     val currentChatState = rememberUpdatedState(chatState)
@@ -166,7 +189,40 @@ fun RoyApp() {
 
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId
-        if (showCreateGroup) {
+        if (showJoinGroup) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { showJoinGroup = false }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.join_group_button),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            if (cameraPermissionGranted) {
+                JoinGroupScreen(
+                    state = joinGroupState,
+                    onJoined = { groupId ->
+                        showJoinGroup = false
+                        openChatId = groupId
+                    },
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.join_group_scan_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        } else if (showCreateGroup) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -190,6 +246,7 @@ fun RoyApp() {
                 state = chatsState,
                 onOpenChat = { chatId -> openChatId = chatId },
                 onCreateGroup = { showCreateGroup = true },
+                onJoinGroup = { showJoinGroup = true },
             )
         } else {
             Row(

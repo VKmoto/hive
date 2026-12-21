@@ -21,4 +21,12 @@
     <string name="scan_to_join">Отсканируйте, чтобы войти</string>
     <string name="create_group_fields_required">Укажите название и пароль</string>
     <string name="create_group_failed">Не удалось создать группу</string>
+    <string name="join_group_button">Войти по QR</string>
+    <string name="join_group_scan_hint">Наведите камеру на QR-код</string>
+    <string name="join_group_invalid_qr">Неверный QR-код</string>
+    <string name="join_group_no_qr">QR-код не отсканирован</string>
+    <string name="join_group_wrong_password">Неверный пароль</string>
+    <string name="join_group_full">Группа заполнена</string>
+    <string name="join_group_failed">Не удалось войти</string>
+    <string name="join_group_joined">Вы вошли</string>
 </resources>
