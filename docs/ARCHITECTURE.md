@@ -25,7 +25,24 @@
 
 ## 2. Rust-ядро `core/`
 
-Пакет `roy-core`, edition 2021. Зависимости: serde, serde_json, thiserror, tokio; dev-зависимость proptest.
+Пакет `roy-core`, edition 2021. Зависимости: serde, uniffi (proc-macros + CLI); dev-зависимости: proptest, serde_json.
+
+### 2.1 Интеграция с Kotlin через uniffi
+
+Ядро экспортируется в Android через **uniffi 0.33** (proc-macros, не UDL):
+
+- **Rust-типы** аннотированы `#[derive(uniffi::Record/Enum/Object)]` и `#[uniffi::export]`.
+- **Kotlin-биндинги** генерируются из скомпилированной `.so` во время сборки Gradle:
+  - Задача `generateUniFFIBindings` в `android/app/build.gradle.kts` запускает `cargo run --bin uniffi-bindgen -- generate <lib.so> --language kotlin`.
+  - Сгенерированный код кладётся в `build/generated/uniffi-bindings/` и добавляется в source set.
+  - Конфигурация в `core/uniffi.toml`: `package_name = "com.hive.messenger.core"`, `cdylib_name = "roy_core"`, `java_8_compatible = true` (minSdk 26).
+- **Кросс-компиляция** через плагин `rust-android-gradle 0.10.0`:
+  - Блок `cargo { ... }` в `app/build.gradle.kts` настраивает модуль, libname, targets (arm64/arm/x86/x86_64), apiLevel 26, profile release.
+  - Плагин создаёт задачи `cargoBuild{Target}`, которые компилируют Rust и копируют `.so` в `build/rustJniLibs/android/{abi}/`.
+  - AGP автоматически упаковывает `.so` в APK.
+- **Зависимости Kotlin-клиента**: JNA 5.19.1 (FFI мост), kotlinx-coroutines-core 1.6.4 (async support).
+
+### 2.2 Реализовано (этап 1 — логика ядра)
 
 Реализовано (этап 1 — логика ядра):
 
@@ -48,7 +65,7 @@
 - `minSdk 26`, `targetSdk 35`, `compileSdk 35` (spec §10).
 - `applicationId = com.hive.messenger`, пакет `com.hive.messenger`.
 - `AndroidManifest.xml`: права BLE (Android 12+ `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` и legacy до API 30), Wi-Fi Direct/Aware (`NEARBY_WIFI_DEVICES` с `neverForLocation`), INTERNET. Транспорты объявлены `<uses-feature required="false">` — fallback на BLE (spec §10).
-- `MainActivity` + `RoyHome` — экран-заглушка этапа 0.
+- `MainActivity` + `RoyHome` — экран-заглушка этапа 0 с smoke-тестом: загружает `roy_core` и вызывает методы `Outbox` для проверки связки Kotlin ↔ Rust.
 - **Подпись**: debug — стандартный debug-ключ Android SDK; release — стабильный PKCS12-keystore из CI-секретов (`KEYSTORE_BASE64` и др.), чтобы APK переустанавливался на телефоне без ошибок подписи. Ключ генерируется скриптом `.signing/gen_key.py` (PKCS12, RSA-2048, CN=roy) и хранится вне репозитория (`.signing/` в `.gitignore`); в репозиторий кладётся только шаблон `github-secrets.txt` для ручного добавления секретов.
 - **i18n**: строки в `res/values/strings.xml` (английский, по умолчанию) и `res/values-ru/strings.xml` (русский). Захардкоженные строки в коде запрещены — все тексты только через ресурсы. Правила — AGENTS.md §2.
 
@@ -61,8 +78,8 @@ Workflow `CI` (`.github/workflows/ci.yml`), срабатывает на push в 
 | Джоб | Что делает |
 |---|---|
 | Rust core | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
-| Android debug APK | `gradle assembleDebug`; артефакт `roy-debug-apk` |
-| Android release APK (signed) | `gradle assembleRelease` с подпись из CI-секретов; артефакт `roy-release-apk` (только не-PR) |
+| Android debug APK | Rust toolchain с Android targets → `gradle assembleDebug` → проверка наличия `libroy_core.so` для всех 4 ABI в APK; артефакт `roy-debug-apk` |
+| Android release APK (signed) | Аналогично debug + подпись из CI-секретов; артефакт `roy-release-apk` (только не-PR) |
 
 Android SDK присутствует в образах ubuntu-latest runner'ов; Gradle устанавливается экшеном `gradle/actions/setup-gradle`. Кэш Rust — `Swatinem/rust-cache`.
 
@@ -83,6 +100,6 @@ Android SDK присутствует в образах ubuntu-latest runner'ов
 
 ## 6. Открытые вопросы
 
-- Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI.
+- ~~Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI.~~ **Решено**: uniffi proc-macros + rust-android-gradle, генерация биндингов при сборке (см. §2.1).
 - Реализация BLE-транспорта и store-and-forward поверх ядра (этап 1 MVP).
 - Версии экшенов и инструментов фиксируются в CI и обновляются осознанно (deprecation-предупреждения отслеживаются).

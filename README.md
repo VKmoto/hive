@@ -3,7 +3,7 @@
 Офлайн-ориентированный mesh-мессенджер для групп до 50 участников.
 
 - **Платформа:** Android first (minSdk 26); iOS — позднее, без ухудшения Android-версии.
-- **Ядро:** Rust (кросс-компиляция через cargo-ndk, C-ABI через uniffi).
+- **Ядро:** Rust (кросс-компиляция через rust-android-gradle, C-ABI через uniffi 0.33 proc-macros).
 - **Клиент:** Kotlin + Jetpack Compose.
 - **Режим:** гибридный mesh (BLE + Wi-Fi Direct, опционально Wi-Fi Aware) + опциональный интернет-релей; постоянный сервер не требуется.
 - **Спецификация:** [docs/spec-v2.1.md](docs/spec-v2.1.md) — v2.1, финальная версия к передаче в разработку.
@@ -14,7 +14,7 @@
 | Путь | Назначение |
 |---|---|
 | `docs/spec-v2.1.md` | Спецификация v2.1 (итоговая) |
-| `core/` | Rust-ядро: маршрутизация, store-and-forward, очереди, криптография, игровой API |
+| `core/` | Rust-ядро: маршрутизация, store-and-forward, очереди, криптография, игровой API; uniffi-экспорт для Kotlin |
 | `android/` | Kotlin-клиент Android (UI, транспорты, разрешения, игровой фронтенд, менеджер плагинов) |
 | `.github/workflows/ci.yml` | CI: проверка ядра (fmt/clippy/тесты) и сборка APK |
 | `AGENTS.md` | Правила работы: язык, i18n, чистый код, развилки |
@@ -26,26 +26,30 @@
 
 Push в `main` или pull request запускает workflow **CI**:
 
-- `core-rust` — `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` для Rust-ядра;
-- `android` — сборка debug-APK; артефакт `roy-debug-apk` скачивается со страницы запуска workflow.
+- `core` — `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` для Rust-ядра;
+- `android` — Rust toolchain с Android targets → `gradle assembleDebug` → проверка `libroy_core.so` в APK; артефакт `roy-debug-apk`;
+- `android-release` — подписанный release-APK (только не-PR).
 
 Локально не требуется ни Rust, ни Gradle, ни Android SDK.
 
 ## Статус
 
-Этап 0 — скелет проекта. Этапы разработки — раздел 11 спецификации v2.1:
+Этап 1 — логика ядра + интеграция с Kotlin. Этапы разработки — раздел 11 спецификации v2.1:
 
 - [x] Спецификация v2.1 зафиксирована
 - [x] Структура репозитория, CI, Git
-- [ ] Этап 1 (MVP): Rust-ядро + Kotlin UI; текст/голос через BLE; группы до 50; QR + пароль + эпоха; общий чат и DM
+- [x] Rust-ядро: контракты данных, очередь store-and-forward, дедупликация, маршрутизация
+- [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
+- [ ] Этап 1 (MVP) продолжение: BLE-транспорт, группы, QR + пароль + эпоха, UI чата
 - [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 
 ## Ближайшие шаги
 
-1. Подключить Rust-ядро к клиенту: uniffi-биндинги + cargo-ndk (C-ABI), Gradle-плагин для сборки `.so`.
-2. Реализовать MVP-ядро: контракты сообщений, приоритетов (раздел 4), ограничений очереди (раздел 5.1) и ротации ключей группы (раздел 3) уже заложены в `core/`.
-3. BLE-транспорт и store-and-forward в `core/`.
+1. ~~Подключить Rust-ядро к клиенту: uniffi-биндинги + cargo-ndk (C-ABI), Gradle-плагин для сборки `.so`.~~ **Готово**: uniffi 0.33 proc-macros + rust-android-gradle 0.10.0, биндинги генерируются при сборке, smoke-тест в UI.
+2. Реализовать BLE-транспорт и store-and-forward в `core/` (этап 1 MVP).
+3. Группы до 50 участников, QR + пароль + эпоха (spec §3).
+4. UI чата: список чатов, отправка/получение сообщений (spec §11).
 
 ## Пакетные имена
 
-- Android applicationId: `roy.messenger` — placeholder, меняется в `android/app/build.gradle.kts`.
+- Android applicationId: `com.hive.messenger` (см. `android/app/build.gradle.kts`).
