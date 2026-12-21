@@ -58,19 +58,29 @@ def gh(token, url):
             "User-Agent": "roy-ci-watch",
         },
     )
-    try:
-        with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
-            return resp.read()
-    except urllib.error.URLError as e:
-        reason = getattr(e, "reason", None)
-        if isinstance(reason, ssl.SSLCertVerificationError):
-            print(
-                "ERROR: TLS certificate verification failed. The CA bundle "
-                r"(ROY_CA_BUNDLE, default C:\Users\vkmot\Documents\.roy_ca_bundle.pem) "
-                "may be missing or stale. Rebuild it from the Windows root store."
-            )
-            sys.exit(2)
-        raise
+    # Retry on transient network errors (timeouts, resets, 5xx) so a single
+    # flaky GitHub API call does not abort the watcher.
+    last_error = None
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
+                return resp.read()
+        except urllib.error.URLError as e:
+            reason = getattr(e, "reason", None)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                print(
+                    "ERROR: TLS certificate verification failed. The CA bundle "
+                    r"(ROY_CA_BUNDLE, default C:\Users\vkmot\Documents\.roy_ca_bundle.pem) "
+                    "may be missing or stale. Rebuild it from the Windows root store."
+                )
+                sys.exit(2)
+            last_error = e
+        except TimeoutError as e:
+            last_error = e
+        except OSError as e:
+            last_error = e
+        time.sleep(min(2 ** attempt, 16))
+    raise RuntimeError("GitHub API unreachable after retries: " + str(last_error))
 
 
 def get_token():

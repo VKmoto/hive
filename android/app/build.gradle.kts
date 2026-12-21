@@ -56,6 +56,9 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // java.time.* (used by generated uniffi bindings: Duration, Instant)
+        // requires core library desugaring on Android below API 26.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -148,6 +151,10 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     // Kotlinx coroutines for async support in uniffi bindings.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
+
+    // Core library desugaring: java.time.* used by generated uniffi bindings
+    // (Duration, Instant) is not available on Android below API 26 without it.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
