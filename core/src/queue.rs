@@ -12,6 +12,7 @@
 //! непереданные high; внутри приоритета сообщения идут в порядке добавления.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use crate::message::Message;
 use crate::types::{limits, PeerId, Priority};
@@ -53,6 +54,8 @@ pub enum DropReason {
     MaxBytes,
     /// Превышен лимит сообщений на одного получателя.
     PerRecipient,
+    /// Истёк TTL очереди отправителя (раздел 5.1: 7 дней).
+    Expired,
 }
 
 /// Очередь отправителя с ограничением по числу сообщений, байтам и
@@ -60,7 +63,7 @@ pub enum DropReason {
 #[derive(Debug)]
 pub struct Outbox {
     limits: QueueLimits,
-    messages: VecDeque<Message>,
+    messages: VecDeque<(Instant, Message)>,
     total_bytes: u64,
     per_recipient: HashMap<PeerId, usize>,
 }
@@ -87,7 +90,7 @@ impl Outbox {
             .per_recipient
             .entry(message.recipient.clone())
             .or_insert(0) += 1;
-        self.messages.push_back(message);
+        self.messages.push_back((Instant::now(), message));
         self.enforce(&mut dropped);
         dropped
     }
@@ -97,8 +100,9 @@ impl Outbox {
     pub fn next_to_send(&self) -> Option<&Message> {
         self.messages
             .iter()
-            .find(|m| m.priority == Priority::High)
+            .find(|(_, m)| m.priority == Priority::High)
             .or_else(|| self.messages.iter().next())
+            .map(|(_, m)| m)
     }
 
     /// Забирает следующее сообщение для передачи и удаляет его из очереди.
@@ -107,9 +111,9 @@ impl Outbox {
         let idx = self
             .messages
             .iter()
-            .position(|m| m.priority == Priority::High)
+            .position(|(_, m)| m.priority == Priority::High)
             .or_else(|| (!self.messages.is_empty()).then_some(0))?;
-        let message = self.messages.remove(idx).expect("idx из позиции");
+        let (_, message) = self.messages.remove(idx).expect("idx из позиции");
         self.total_bytes = self.total_bytes.saturating_sub(message.size_bytes);
         self.decrement_recipient(&message.recipient);
         Some(message)
@@ -131,7 +135,7 @@ impl Outbox {
 
     /// Сообщения в порядке добавления.
     pub fn iter(&self) -> impl Iterator<Item = &Message> {
-        self.messages.iter()
+        self.messages.iter().map(|(_, m)| m)
     }
 
     /// Приводит очередь к допустимому состоянию, удаляя самые старые
@@ -162,11 +166,25 @@ impl Outbox {
         }
     }
 
+    /// Удаляет сообщения с истёкшим TTL (раздел 5.1: 7 дней). Каждое
+    /// удаление — явное событие для UI; молчаливое удаление запрещено.
+    pub fn drop_expired(&mut self, now: Instant) -> Vec<DropEvent> {
+        let mut dropped = Vec::new();
+        while let Some((queued_at, _)) = self.messages.front() {
+            if now.duration_since(*queued_at) <= limits::SENDER_QUEUE_TTL {
+                break;
+            }
+            let (_, message) = self.messages.pop_front().expect("проверено front");
+            self.record_drop(message, DropReason::Expired, &mut dropped);
+        }
+        dropped
+    }
+
     /// Удаляет самое старое сообщение очереди (глобально).
     fn drop_oldest(&mut self, dropped: &mut Vec<DropEvent>, reason: DropReason) -> bool {
         match self.messages.pop_front() {
             None => false,
-            Some(message) => {
+            Some((_, message)) => {
                 self.record_drop(message, reason, dropped);
                 true
             }
@@ -180,10 +198,10 @@ impl Outbox {
         dropped: &mut Vec<DropEvent>,
         reason: DropReason,
     ) -> bool {
-        let Some(idx) = self.messages.iter().position(|m| &m.recipient == peer) else {
+        let Some(idx) = self.messages.iter().position(|(_, m)| &m.recipient == peer) else {
             return false;
         };
-        let message = self.messages.remove(idx).expect("idx из позиции");
+        let (_, message) = self.messages.remove(idx).expect("idx из позиции");
         self.record_drop(message, reason, dropped);
         true
     }
@@ -324,6 +342,34 @@ mod tests {
         assert_eq!(dropped.len(), 1);
         assert_eq!(dropped[0].message_id, "big");
         assert!(outbox.is_empty());
+    }
+
+    #[test]
+    fn expired_messages_are_dropped_with_event() {
+        let mut outbox = Outbox::default();
+        outbox.push(text("m1", "bob", 1));
+        outbox.push(text("m2", "bob", 1));
+        // TTL ещё не истёк — удалений нет.
+        assert!(outbox.drop_expired(Instant::now()).is_empty());
+        assert_eq!(outbox.len(), 2);
+        // Через 8 дней очередь считается просроченной: оба сообщения
+        // удалены с явными событиями (молчаливое удаление запрещено).
+        let later = Instant::now() + Duration::from_secs(8 * 24 * 3600);
+        let dropped = outbox.drop_expired(later);
+        assert_eq!(dropped.len(), 2);
+        assert!(dropped.iter().all(|d| d.reason == DropReason::Expired));
+        assert!(outbox.is_empty());
+    }
+
+    #[test]
+    fn drop_expired_keeps_fresh_messages() {
+        let mut outbox = Outbox::default();
+        outbox.push(text("m1", "bob", 1));
+        // Небольшой сдвиг времени — сообщения ещё свежее TTL.
+        let later = Instant::now() + Duration::from_secs(60);
+        let dropped = outbox.drop_expired(later);
+        assert!(dropped.is_empty());
+        assert_eq!(outbox.len(), 1);
     }
 }
 
