@@ -220,12 +220,7 @@ pub fn generate_invite_qr(invite: &GroupInvite) -> Result<QrMatrix, QrError> {
     let payload = serde_json::to_string(invite).map_err(|_| QrError::Serialize)?;
     let code = qrcode::QrCode::new(payload.as_bytes()).map_err(|_| QrError::TooLong)?;
     let width = code.width() as u32;
-    let mut modules = Vec::with_capacity((width as usize) * (width as usize));
-    for y in 0..code.height() {
-        for x in 0..code.width() {
-            modules.push(code.get(x, y));
-        }
-    }
+    let modules = code.to_colors().iter().map(|c| *c == qrcode::types::Color::Dark).collect();
     Ok(QrMatrix { width, modules })
 }
 
