@@ -12,7 +12,7 @@ use crate::message::Message;
 use crate::types::{MessageType, Priority};
 
 /// Available transports for a device (spec section 2.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
 pub struct TransportAvailability {
     pub ble: bool,
     pub wifi_direct: bool,
@@ -23,7 +23,7 @@ pub struct TransportAvailability {
 }
 
 /// Reason why a video cannot be sent (spec section 4.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum VideoBlockedReason {
     /// Neither Wi-Fi Direct nor a gateway is available — offer cancellation
     /// instead of queueing indefinitely.
@@ -31,7 +31,7 @@ pub enum VideoBlockedReason {
 }
 
 /// The result of routing a message to a transport.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum Route {
     /// BLE: text, voice, service frames, DM addressing (spec section 2.1).
     Ble,
@@ -51,6 +51,7 @@ pub enum Route {
 /// - photo/video → Wi-Fi Direct, then gateway, otherwise [`Route::VideoBlocked`];
 /// - other bulk (photo, video, plugin APK) → Wi-Fi Direct, else BLE
 ///   fallback (spec section 12.1: "photo/files — correct fallback/queue");
+#[uniffi::export]
 pub fn route(message: &Message, availability: &TransportAvailability) -> Route {
     match message.priority {
         Priority::High => Route::Ble,

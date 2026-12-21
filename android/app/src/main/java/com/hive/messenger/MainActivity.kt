@@ -17,11 +17,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.ui.theme.RoyTheme
+import com.hive.messenger.core.Dedup
+import com.hive.messenger.core.Group
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
 import com.hive.messenger.core.Outbox
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.QueueLimits
+import com.hive.messenger.core.Route
+import com.hive.messenger.core.TransportAvailability
+import com.hive.messenger.core.route
 
 /**
  * Точка входа клиента «Рой».
@@ -73,9 +78,29 @@ fun RoyHome() {
                 forwardedFrom = null,
             )
             outbox.push(message)
-            "Outbox OK: len=${outbox.len()}, next=${outbox.nextToSend()?.id}"
+
+            // Routing: high priority → BLE (spec §4.2)
+            val availability = TransportAvailability(
+                ble = true,
+                wifiDirect = false,
+                wifiAware = false,
+                gateway = false,
+            )
+            val route = route(message, availability)
+
+            // Group: join with password, check epoch
+            val group = Group("group-1", "secret")
+            group.join("alice", "secret")
+            val rotation = group.rotate()
+
+            // Dedup: insert idempotent
+            val dedup = Dedup()
+            val isNew1 = dedup.insert("m1")
+            val isDup = dedup.insert("m1")
+
+            "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, dedup=$isNew1/$isDup"
         } catch (e: Exception) {
-            "Outbox ERROR: ${e.message}"
+            "Core ERROR: ${e.message}"
         }
     }
 

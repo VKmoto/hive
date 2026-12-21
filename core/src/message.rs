@@ -1,6 +1,7 @@
 //! Модель сообщения и дедупликация (спецификация v2.1, разделы 2.3, 4, 5.2).
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -59,25 +60,37 @@ impl Message {
 ///
 /// Хранит уже известные идентификаторы; `insert` возвращает `false`,
 /// если идентификатор уже встречался (дубликат).
-#[derive(Debug, Default)]
+///
+/// Экспортируется в Kotlin как uniffi-объект: реестр под `Mutex`
+/// (uniffi-объекты передаются через `Arc` — паттерн [`crate::queue::Outbox`]).
+#[derive(Debug, Default, uniffi::Object)]
 pub struct Dedup {
-    seen: HashSet<MessageId>,
+    seen: Mutex<HashSet<MessageId>>,
 }
 
+#[uniffi::export]
 impl Dedup {
-    pub fn new() -> Self {
-        Self::default()
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
     }
 
     /// Регистрирует идентификатор. Возвращает `true`, если сообщение новое,
     /// и `false`, если это дубликат.
-    pub fn insert(&mut self, id: &str) -> bool {
-        self.seen.insert(id.to_owned())
+    pub fn insert(&self, id: &str) -> bool {
+        self.lock().insert(id.to_owned())
     }
 
     /// Проверяет, встречался ли идентификатор, без регистрации.
     pub fn contains(&self, id: &str) -> bool {
-        self.seen.contains(id)
+        self.lock().contains(id)
+    }
+}
+
+impl Dedup {
+    /// Берёт блокировку реестра; паника только при отравленном мьютексе.
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<MessageId>> {
+        self.seen.lock().expect("mutex не отравлен")
     }
 }
 
@@ -114,7 +127,7 @@ mod tests {
 
     #[test]
     fn dedup_insert_is_idempotent() {
-        let mut dedup = Dedup::new();
+        let dedup = Dedup::new();
         assert!(dedup.insert("m1"));
         assert!(!dedup.insert("m1"));
         assert!(dedup.contains("m1"));
