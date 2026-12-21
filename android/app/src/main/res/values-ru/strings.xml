@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Русский (i18n, AGENTS.md §2). -->
+    <string name="app_name">Рой</string>
+    <string name="home_subtitle">Mesh-мессенджер · спецификация v2.1</string>
+</resources>

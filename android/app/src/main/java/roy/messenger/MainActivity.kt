@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 
 /**
  * Точка входа клиента «Рой».
@@ -39,9 +40,12 @@ fun RoyHome() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(text = "Рой", style = MaterialTheme.typography.headlineMedium)
         Text(
-            text = "Mesh-мессенджер · спецификация v2.1",
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        Text(
+            text = stringResource(R.string.home_subtitle),
             style = MaterialTheme.typography.bodyMedium,
         )
     }

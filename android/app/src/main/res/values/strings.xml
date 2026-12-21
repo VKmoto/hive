@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Рой</string>
+    <!-- Английский — язык по умолчанию (i18n, AGENTS.md §2). -->
+    <string name="app_name">Roy</string>
+    <string name="home_subtitle">Mesh messenger · specification v2.1</string>
 </resources>
