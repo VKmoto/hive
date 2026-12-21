@@ -94,7 +94,7 @@ impl Outbox {
 
     /// Следующее сообщение для передачи (peek): сначала high, затем bulk;
     /// внутри приоритета — в порядке добавления (раздел 4.2).
-    pub fn next(&self) -> Option<&Message> {
+    pub fn next_to_send(&self) -> Option<&Message> {
         self.messages
             .iter()
             .find(|m| m.priority == Priority::High)
@@ -102,7 +102,7 @@ impl Outbox {
     }
 
     /// Забирает следующее сообщение для передачи и удаляет его из очереди.
-    /// Порядок тот же, что у [`Outbox::next`].
+    /// Порядок тот же, что у [`Outbox::next_to_send`].
     pub fn pop_next(&mut self) -> Option<Message> {
         let idx = self
             .messages
@@ -419,7 +419,13 @@ mod proptests {
     }
 
     fn text(id: String, recipient: &str, bytes: usize) -> Message {
-        Message::new(id, "alice".into(), recipient.into(), MessageType::Text, vec![0u8; bytes])
+        Message::new(
+            id,
+            "alice".into(),
+            recipient.into(),
+            MessageType::Text,
+            vec![0u8; bytes],
+        )
     }
 
     fn with_priority(message: Message, priority: Priority) -> Message {
