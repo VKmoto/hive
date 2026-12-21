@@ -1,4 +1,4 @@
-package roy.messenger
+package com.hive.messenger
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import com.hive.messenger.R
 
 /**
  * Точка входа клиента «Рой».
