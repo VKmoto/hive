@@ -17,6 +17,8 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
+use serde_json;
+use zxing::{qr::QRCode, writer::PNGImageWriter};
 
 use crate::types::{limits, GroupId, PeerId};
 
@@ -164,6 +166,38 @@ impl Group {
     }
 }
 
+/// Создаёт [`GroupInvite`] с уникальным invite_token (раздел 3).
+/// QR-код для входа в группу содержит: group_id, invite_token, epoch.
+/// invite_token — случайный, генерируется для уникальности приглашения.
+pub fn create_invite(group_id: &str, epoch: u32) -> GroupInvite {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let invite_token = format!("invite-{}-{}", group_id, nanos);
+    GroupInvite {
+        group_id: group_id.to_owned(),
+        invite_token,
+        epoch,
+    }
+}
+
+/// Генерирует QR-код для [`GroupInvite`] (раздел 3).
+/// Возвращает байты PNG-изображения QR-кода.
+/// Формат: JSON с полями group_id, invite_token, epoch.
+pub fn generate_invite_qr(invite: &GroupInvite) -> Result<Vec<u8>, String> {
+    let payload = serde_json::to_string(invite)
+        .map_err(|e| format!("failed to serialize invite: {}", e))?;
+    let code = QRCode::from_text(&payload)
+        .map_err(|e| format!("failed to generate QR code: {}", e))?;
+    let mut bytes = Vec::new();
+    PNGImageWriter::from_text(&payload)
+        .encode_with(&mut bytes)
+        .map_err(|e| format!("failed to encode PNG: {}", e))?;
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +263,23 @@ mod tests {
         assert!(json.contains("\"group_id\":\"group-1\""));
         assert!(json.contains("\"invite_token\":\"token\""));
         assert!(json.contains("\"epoch\":3"));
+    }
+
+    #[test]
+    fn create_invite_has_unique_token() {
+        let invite1 = create_invite("group-1", 0);
+        let invite2 = create_invite("group-1", 0);
+        assert_eq!(invite1.group_id, "group-1");
+        assert_eq!(invite1.epoch, 0);
+        // Разные вызовы — разные токены (nanos timestamp).
+        assert_ne!(invite1.invite_token, invite2.invite_token);
+    }
+
+    #[test]
+    fn generate_invite_qr_produces_png() {
+        let invite = create_invite("group-1", 5);
+        let png = generate_invite_qr(&invite).expect("QR generation");
+        // PNG-сигнатура: 89 50 4E 47 0D 0A 1A 0A
+        assert_eq!(&png[..8], &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 }

@@ -19,7 +19,9 @@ pub mod routing;
 pub mod types;
 pub mod wire;
 
-pub use groups::{Epoch, Group, GroupInvite, JoinError, KeyRotation};
+pub use groups::{
+    create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinError, KeyRotation,
+};
 pub use message::{Dedup, Message};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
