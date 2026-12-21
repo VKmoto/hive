@@ -36,11 +36,11 @@ import com.hive.messenger.core.Storage
 class ChatsState(
     private val storage: Storage,
 ) {
-    val chats = mutableStateOf(storage.list_chats())
+    val chats = mutableStateOf(storage.listChats())
 
     /** Обновляет список чатов (вызывается после отправки/приёма). */
     fun refresh() {
-        chats.value = storage.list_chats()
+        chats.value = storage.listChats()
     }
 }
 
@@ -89,8 +89,8 @@ fun ChatsScreen(
                     .padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(chats, key = { it.chat_id }) { chat ->
-                    ChatCard(chat = chat, onClick = { onOpenChat(chat.chat_id) })
+                items(chats, key = { it.chatId }) { chat ->
+                    ChatCard(chat = chat, onClick = { onOpenChat(chat.chatId) })
                 }
             }
         }
@@ -120,20 +120,20 @@ private fun ChatCard(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = chat.chat_id.take(1).uppercase(),
+                text = chat.chatId.take(1).uppercase(),
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = chat.chat_id,
+                    text = chat.chatId,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(R.string.chat_message_count, chat.message_count.toInt()),
+                    text = stringResource(R.string.chat_message_count, chat.messageCount.toInt()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
