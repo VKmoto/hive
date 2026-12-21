@@ -267,7 +267,12 @@ fn drop_oldest_for(
 }
 
 /// Учитывает удаление: байты, счётчик получателя и событие для UI.
-fn record_drop(data: &mut OutboxData, message: Message, reason: DropReason, dropped: &mut Vec<DropEvent>) {
+fn record_drop(
+    data: &mut OutboxData,
+    message: Message,
+    reason: DropReason,
+    dropped: &mut Vec<DropEvent>,
+) {
     data.total_bytes = data.total_bytes.saturating_sub(message.size_bytes);
     decrement_recipient(&mut data.per_recipient, &message.recipient);
     dropped.push(DropEvent {
