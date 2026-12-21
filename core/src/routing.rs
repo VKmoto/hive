@@ -1,53 +1,56 @@
-//! Р СљР В°РЎР‚РЎв‚¬РЎР‚РЎС“РЎвЂљР С‘Р В·Р В°РЎвЂ Р С‘РЎРЏ: Р Р†РЎвЂ№Р В±Р С•РЎР‚ РЎвЂљРЎР‚Р В°Р Р…РЎРѓР С—Р С•РЎР‚РЎвЂљР В° Р Т‘Р В»РЎРЏ РЎРѓР С•Р С•Р В±РЎвЂ°Р ВµР Р…Р С‘РЎРЏ.
+//! Message routing: transport selection by priority (spec v2.1).
 //!
-//! Р РЋР С—Р ВµРЎвЂ Р С‘РЎвЂћР С‘Р С”Р В°РЎвЂ Р С‘РЎРЏ v2.1:
-//! - РЎР‚Р В°Р В·Р Т‘Р ВµР В» 2.1 РІР‚вЂќ РЎвЂљРЎР‚Р В°Р Р…РЎРѓР С—Р С•РЎР‚РЎвЂљРЎвЂ№ (BLE, Wi-Fi Direct, Wi-Fi Aware, Р С‘Р Р…РЎвЂљР ВµРЎР‚Р Р…Р ВµРЎвЂљ-РЎР‚Р ВµР В»Р ВµР в„–);
-//! - РЎР‚Р В°Р В·Р Т‘Р ВµР В» 4.2 РІР‚вЂќ Р С—РЎР‚Р С‘Р С•РЎР‚Р С‘РЎвЂљР ВµРЎвЂљРЎвЂ№ (bulk Р Р…Р Вµ Р В·Р В°Р Р…Р С‘Р СР В°Р ВµРЎвЂљ РЎРЊРЎвЂћР С‘РЎР‚, Р С—Р С•Р С”Р В° Р ВµРЎРѓРЎвЂљРЎРЉ Р Р…Р ВµР С—Р ВµРЎР‚Р ВµР Т‘Р В°Р Р…Р Р…РЎвЂ№Р Вµ high);
-//! - РЎР‚Р В°Р В·Р Т‘Р ВµР В» 4.3 РІР‚вЂќ Р Р†Р С‘Р Т‘Р ВµР С•: РЎвЂљР С•Р В»РЎРЉР С”Р С• РЎвЂћР В°Р в„–Р В»Р С•Р Р†Р В°РЎРЏ Р С—Р ВµРЎР‚Р ВµР Т‘Р В°РЎвЂЎР В°, Wi-Fi Direct РІвЂ вЂ™ gateway РІвЂ вЂ™ Р С•РЎвЂљР СР ВµР Р…Р В°;
-//! - РЎР‚Р В°Р В·Р Т‘Р ВµР В» 5.2 РІР‚вЂќ gateway Р С”Р В°Р С” Р Р†РЎР‚Р ВµР СР ВµР Р…Р Р…РЎвЂ№Р в„– РЎР‚Р ВµР В»Р ВµР в„–.
+//! Spec v2.1:
+//! - Section 2.1 — transports (BLE, Wi-Fi Direct, Wi-Fi Aware, internet relay);
+//! - Section 4.2 — priorities (bulk does not take the air while there are
+//!   untransferred high; within a priority, messages go in insertion order);
+//! - Section 4.3 — video: file transfer only, Wi-Fi Direct → gateway → cancel
+//!   dialog when neither is available;
+//! - Section 5.2 — gateway is a dynamic role of any online participant.
 
 use crate::message::Message;
 use crate::types::{MessageType, Priority};
 
-/// Р вЂќР С•РЎРѓРЎвЂљРЎС“Р С—Р Р…РЎвЂ№Р Вµ РЎвЂљРЎР‚Р В°Р Р…РЎРѓР С—Р С•РЎР‚РЎвЂљРЎвЂ№ Р Р…Р В° РЎС“РЎРѓРЎвЂљРЎР‚Р С•Р в„–РЎРѓРЎвЂљР Р†Р Вµ (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 2.1).
+/// Available transports for a device (spec section 2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TransportAvailability {
     pub ble: bool,
     pub wifi_direct: bool,
     pub wifi_aware: bool,
-    /// Р вЂўРЎРѓРЎвЂљРЎРЉ Р В»Р С‘ Р В°Р С”РЎвЂљР С‘Р Р†Р Р…РЎвЂ№Р в„– gateway РІР‚вЂќ РЎС“РЎвЂЎР В°РЎРѓРЎвЂљР Р…Р С‘Р С” РЎРѓ Р С‘Р Р…РЎвЂљР ВµРЎР‚Р Р…Р ВµРЎвЂљР С•Р С (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 5.2).
+    /// There is an active gateway — the participant has internet access
+    /// (spec section 5.2).
     pub gateway: bool,
 }
 
-/// Р СџРЎР‚Р С‘РЎвЂЎР С‘Р Р…Р В°, Р С—Р С• Р С”Р С•РЎвЂљР С•РЎР‚Р С•Р в„– Р С”Р С•РЎР‚Р С•РЎвЂљР С”Р С•Р Вµ Р Р†Р С‘Р Т‘Р ВµР С• Р Р…Р Вµ Р СР С•Р В¶Р ВµРЎвЂљ Р В±РЎвЂ№РЎвЂљРЎРЉ Р С•РЎвЂљР С—РЎР‚Р В°Р Р†Р В»Р ВµР Р…Р С• (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 4.3).
+/// Reason why a video cannot be sent (spec section 4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoBlockedReason {
-    /// Р СњР ВµРЎвЂљ Р Р…Р С‘ Wi-Fi Direct, Р Р…Р С‘ gateway РІР‚вЂќ Р С—РЎР‚Р ВµР Т‘Р В»Р С•Р В¶Р С‘РЎвЂљРЎРЉ Р С•РЎвЂљР СР ВµР Р…РЎС“ Р С•РЎвЂљР С—РЎР‚Р В°Р Р†Р С”Р С‘.
+    /// Neither Wi-Fi Direct nor a gateway is available — offer cancellation
+    /// instead of queueing indefinitely.
     NoTransport,
 }
 
-/// Р В Р ВµР В·РЎС“Р В»РЎРЉРЎвЂљР В°РЎвЂљ Р Р†РЎвЂ№Р В±Р С•РЎР‚Р В° РЎвЂљРЎР‚Р В°Р Р…РЎРѓР С—Р С•РЎР‚РЎвЂљР В° Р Т‘Р В»РЎРЏ РЎРѓР С•Р С•Р В±РЎвЂ°Р ВµР Р…Р С‘РЎРЏ.
+/// The result of routing a message to a transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
-    /// BLE: РЎвЂљР ВµР С”РЎРѓРЎвЂљ, Р С–Р С•Р В»Р С•РЎРѓ, РЎРѓР В»РЎС“Р В¶Р ВµР В±Р Р…РЎвЂ№Р Вµ Р С”Р В°Р Т‘РЎР‚РЎвЂ№, DM-Р В°Р Т‘РЎР‚Р ВµРЎРѓР В°РЎвЂ Р С‘РЎРЏ (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 2.1).
+    /// BLE: text, voice, service frames, DM addressing (spec section 2.1).
     Ble,
-    /// Wi-Fi Direct: РЎвЂћР С•РЎвЂљР С•, РЎвЂћР В°Р в„–Р В»РЎвЂ№, Р С”Р С•РЎР‚Р С•РЎвЂљР С”Р С‘Р Вµ Р Р†Р С‘Р Т‘Р ВµР С• (РЎР‚Р В°Р В·Р Т‘Р ВµР В»РЎвЂ№ 2.1, 4.3).
+    /// Wi-Fi Direct: photo, video, short files (spec sections 2.1, 4.3).
     WifiDirect,
-    /// Р ВР Р…РЎвЂљР ВµРЎР‚Р Р…Р ВµРЎвЂљ-РЎР‚Р ВµР В»Р ВµР в„– РЎвЂЎР ВµРЎР‚Р ВµР В· gateway (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 5.2).
+    /// Internet relay via a gateway (spec section 5.2).
     Relay,
-    /// Р вЂ™Р С‘Р Т‘Р ВµР С• Р Р…Р ВµР В»РЎРЉР В·РЎРЏ Р С•РЎвЂљР С—РЎР‚Р В°Р Р†Р С‘РЎвЂљРЎРЉ: Р Р…Р ВµРЎвЂљ Wi-Fi Direct Р С‘ Р Р…Р ВµРЎвЂљ gateway РІР‚вЂќ
-    /// Р С—Р С•Р С”Р В°Р В·Р В°РЎвЂљРЎРЉ Р Т‘Р С‘Р В°Р В»Р С•Р С– Р’В«Р вЂ™Р С‘Р Т‘Р ВµР С• Р Р…Р Вµ Р СР С•Р В¶Р ВµРЎвЂљ Р В±РЎвЂ№РЎвЂљРЎРЉ Р С•РЎвЂљР С—РЎР‚Р В°Р Р†Р В»Р ВµР Р…Р С•. Р С›РЎвЂљР СР ВµР Р…Р С‘РЎвЂљРЎРЉ Р С•РЎвЂљР С—РЎР‚Р В°Р Р†Р С”РЎС“?Р’В»
-    /// (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 4.3).
+    /// Video cannot be sent: no Wi-Fi Direct and no gateway —
+    /// offer cancellation instead of queueing indefinitely. The UI shows
+    /// a dialog: "Video cannot be sent. Cancel sending?" (spec section 4.3).
     VideoBlocked(VideoBlockedReason),
 }
 
-/// Р вЂ™РЎвЂ№Р В±Р С‘РЎР‚Р В°Р ВµРЎвЂљ РЎвЂљРЎР‚Р В°Р Р…РЎРѓР С—Р С•РЎР‚РЎвЂљ Р Т‘Р В»РЎРЏ РЎРѓР С•Р С•Р В±РЎвЂ°Р ВµР Р…Р С‘РЎРЏ (РЎР‚Р В°Р В·Р Т‘Р ВµР В»РЎвЂ№ 4.2, 4.3).
+/// Select the transport for a message (spec sections 4.2, 4.3).
 ///
-/// - high-Р С—РЎР‚Р С‘Р С•РЎР‚Р С‘РЎвЂљР ВµРЎвЂљ (РЎвЂљР ВµР С”РЎРѓРЎвЂљ, Р С–Р С•Р В»Р С•РЎРѓ, РЎРѓР В»РЎС“Р В¶Р ВµР В±Р Р…РЎвЂ№Р Вµ, Р С‘Р С–РЎР‚Р С•Р Р†РЎвЂ№Р Вµ) РІР‚вЂќ BLE;
-/// - Р С”Р С•РЎР‚Р С•РЎвЂљР С”Р С•Р Вµ Р Р†Р С‘Р Т‘Р ВµР С• РІР‚вЂќ Wi-Fi Direct, Р С‘Р Р…Р В°РЎвЂЎР Вµ gateway, Р С‘Р Р…Р В°РЎвЂЎР Вµ [`Route::VideoBlocked`];
-/// - Р С—РЎР‚Р С•РЎвЂЎР С‘Р в„– bulk (РЎвЂћР С•РЎвЂљР С•, РЎвЂћР В°Р в„–Р В»РЎвЂ№, APK Р С—Р В»Р В°Р С–Р С‘Р Р…Р С•Р Р†) РІР‚вЂќ Wi-Fi Direct, Р ВµРЎРѓР В»Р С‘ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р ВµР Р…,
-///   Р С‘Р Р…Р В°РЎвЂЎР Вµ BLE Р С”Р В°Р С” fallback (РЎР‚Р В°Р В·Р Т‘Р ВµР В» 12.1: Р’В«Р С—РЎР‚Р С‘ Р С•РЎвЂљРЎРѓРЎС“РЎвЂљРЎРѓРЎвЂљР Р†Р С‘Р С‘ РІР‚вЂќ Р С”Р С•РЎР‚РЎР‚Р ВµР С”РЎвЂљР Р…РЎвЂ№Р в„–
-///   fallback/Р С•РЎвЂЎР ВµРЎР‚Р ВµР Т‘РЎРЉР’В»).
+/// - high priority (text, voice, service frames, game messages) → BLE;
+/// - photo/video → Wi-Fi Direct, then gateway, otherwise [`Route::VideoBlocked`];
+/// - other bulk (photo, video, plugin APK) → Wi-Fi Direct, else BLE
+///   fallback (spec section 12.1: "photo/files — correct fallback/queue");
 pub fn route(message: &Message, availability: &TransportAvailability) -> Route {
     match message.priority {
         Priority::High => Route::Ble,

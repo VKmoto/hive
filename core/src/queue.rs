@@ -12,7 +12,7 @@
 //! непереданные high; внутри приоритета сообщения идут в порядке добавления.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::message::Message;
 use crate::types::{limits, PeerId, Priority};
@@ -235,6 +235,8 @@ impl Default for Outbox {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::message::Message;
     use crate::types::{MessageType, Priority};

@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -24,6 +25,23 @@ POLL_SECONDS = 30
 TIMEOUT_SECONDS = 30 * 60
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def ssl_context():
+    """TLS context with the CA bundle that includes Windows/proxy roots.
+
+    The local MITM proxy's root certificate lives in the Windows store but
+    not in Python's bundled CA file, so urllib verification fails without it.
+    """
+    bundle = os.environ.get(
+        "ROY_CA_BUNDLE", r"C:\Users\vkmot\Documents\.roy_ca_bundle.pem"
+    )
+    if os.path.exists(bundle):
+        return ssl.create_default_context(cafile=bundle)
+    return ssl.create_default_context()
+
+
+SSL_CONTEXT = ssl_context()
 ERROR_PATTERNS = re.compile(
     r"error\[E\d+\]|##\[error\]|FAILED|Unresolved reference|panicked at|"
     r"test result: FAILED|error: could not compile|What went wrong|"
@@ -40,8 +58,19 @@ def gh(token, url):
             "User-Agent": "roy-ci-watch",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=30, context=SSL_CONTEXT) as resp:
+            return resp.read()
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", None)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            print(
+                "ERROR: TLS certificate verification failed. The CA bundle "
+                r"(ROY_CA_BUNDLE, default C:\Users\vkmot\Documents\.roy_ca_bundle.pem) "
+                "may be missing or stale. Rebuild it from the Windows root store."
+            )
+            sys.exit(2)
+        raise
 
 
 def get_token():
