@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 // Палитра «Рой» (docs/DESIGN.md, раздел 2).
 // Акцент: синий #2563EB; успех/онлайн: зелёный #059669.
