@@ -28,6 +28,8 @@ import com.hive.messenger.core.Route
 import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.encodeMessage
+import com.hive.messenger.core.createInvite
+import com.hive.messenger.core.generateInviteQr
 import com.hive.messenger.core.route
 import com.hive.messenger.transport.BleFraming
 
@@ -96,6 +98,15 @@ fun RoyHome() {
             group.join("alice", "secret")
             val rotation = group.rotate()
 
+            // Invite: create and generate QR
+            val invite = createInvite("group-1", group.epoch())
+            val qrPng = try {
+                generateInviteQr(invite)
+                "QR OK"
+            } catch (e: Exception) {
+                "QR ERROR: ${e.message}"
+            }
+
             // Dedup: insert idempotent
             val dedup = Dedup()
             val isNew1 = dedup.insert("m1")
@@ -115,7 +126,7 @@ fun RoyHome() {
             val wireOk = decoded == message
 
             "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, " +
-                "dedup=$isNew1/$isDup, wire=$wireOk"
+                "dedup=$isNew1/$isDup, wire=$wireOk, $qrPng"
         } catch (e: Exception) {
             "Core ERROR: ${e.message}"
         }
