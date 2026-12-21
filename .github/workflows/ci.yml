@@ -72,17 +72,16 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          echo "KEYSTORE_BASE64 length: ${#KEYSTORE_BASE64}"
+          echo "KEY_ALIAS length: ${#KEY_ALIAS}"
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "::error::Secret KEYSTORE_BASE64 is not set. Add secrets from roy/.signing/github-secrets.txt to the repository."
             exit 1
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.jks
-          {
-            echo "storeFile=keystore.jks"
-            echo "storePassword=$KEYSTORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
-          } > android/keystore.properties
+          printf 'storeFile=keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/keystore.properties
+          echo "keystore.properties written"
       - name: Assemble release APK
         run: gradle -p android assembleRelease --no-daemon
       - name: Upload signed APK artifact
