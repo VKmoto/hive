@@ -3,6 +3,8 @@ package com.hive.messenger
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,10 +20,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -49,7 +54,7 @@ import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.ui.create.CreateGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
-import com.hive.messenger.transport.BleFraming
+import com.hive.messenger.transport.BleTransport
 
 /**
  * Точка входа клиента «Рой».
@@ -88,9 +93,9 @@ class MainActivity : ComponentActivity() {
 /**
  * Корневой экран: список чатов и чат (этап 1, spec §11).
  *
- * Хранилище [Storage] инициализируется один раз. Навигация: список чатов
- * → чат (по клику) → назад. Сетевой слой (BleTransport ↔ ядро)
- * подключается в подшаге A.2b.
+ * Хранилище [Storage] инициализируется один раз. BLE-транспорт
+ * ([BleTransport]) запускается при первом показе чата; входящие сообщения
+ * декодируются ядром и сохраняются в хранилище активного чата.
  */
 @Composable
 fun RoyApp() {
@@ -103,13 +108,59 @@ fun RoyApp() {
         Storage.open(dbPath)
     }
 
+    // BLE-транспорт: один на всё приложение.
+    val transport = remember { BleTransport(context) }
+
+    // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
+    // legacy до API 30: ACCESS_FINE_LOCATION). Без них транспорт не стартует.
+    val blePermissions = buildList {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            add(android.Manifest.permission.BLUETOOTH_SCAN)
+            add(android.Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }.toTypedArray()
+
+    var blePermissionGranted by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        blePermissionGranted = result.values.all { it }
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, *blePermissions
+        ).all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (granted) {
+            blePermissionGranted = true
+        } else {
+            permissionLauncher.launch(blePermissions)
+        }
+    }
+
     // Навигация: null → список чатов, иначе — id открытого чата.
     var openChatId by remember { mutableStateOf<String?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage)
-    val chatState = rememberChatState(storage, openChatId ?: "group-1")
+    val chatState = rememberChatState(storage, openChatId ?: "group-1", transport)
     val createGroupState = rememberCreateGroupState()
+
+    // Запуск транспорта после получения разрешений; входящие → активный чат.
+    val currentChatState = rememberUpdatedState(chatState)
+    DisposableEffect(transport, blePermissionGranted) {
+        if (blePermissionGranted) {
+            transport.setOnMessageReceived { data ->
+                currentChatState.value.onIncoming(data)
+            }
+            transport.start({}, { _ -> })
+        }
+        onDispose {
+            transport.stop()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId

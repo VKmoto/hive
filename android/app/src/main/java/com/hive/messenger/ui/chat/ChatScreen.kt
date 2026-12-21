@@ -45,22 +45,26 @@ import com.hive.messenger.core.MessageType
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.Storage
 import com.hive.messenger.core.StoredMessage
+import com.hive.messenger.core.decodeMessage
+import com.hive.messenger.core.encodeMessage
+import com.hive.messenger.transport.Transport
 
 /**
  * Состояние экрана чата (этап 1, spec §11): лента сообщений из
- * [Storage] и черновик ввода. Отправка пишет сообщение в хранилище
- * и сразу отражает его в ленте; сетевой слой (A.2b) будет добавлять
- * входящие через [appendIncoming].
+ * [Storage] и черновик ввода. Отправка кодирует сообщение ([encodeMessage]),
+ * пишет в хранилище и отправляет через [Transport]; входящие байты
+ * декодируются ([decodeMessage]), сохраняются и добавляются в ленту.
  */
 class ChatState(
     private val storage: Storage,
     val chatId: String,
+    private val transport: Transport?,
 ) {
     val messages = mutableStateOf(storage.list(chatId, 200u))
     var draft by mutableStateOf("")
         private set
 
-    /** Отправляет черновик: пишет в хранилище и добавляет в ленту. */
+    /** Отправляет черновик: кодирует, пишет в хранилище, шлёт через транспорт. */
     fun send() {
         val text = draft.trim()
         if (text.isEmpty()) return
@@ -91,6 +95,44 @@ class ChatState(
             createdAt = nowSec.toULong(),
         )
         draft = ""
+
+        // Отправка через транспорт (если запущен). encodeMessage бросает
+        // исключение при ошибке кодирования (uniffi Result → throws).
+        val transportRef = transport
+        if (transportRef != null) {
+            try {
+                transportRef.send(encodeMessage(message), {}, { _ -> })
+            } catch (_: Exception) {
+                // Ошибка кодирования — сообщение уже в хранилище.
+            }
+        }
+    }
+
+    /**
+     * Обрабатывает входящий байт-массив из транспорта: декодирует,
+     * сохраняет в хранилище и добавляет в ленту.
+     */
+    fun onIncoming(data: ByteArray) {
+        val message = try {
+            decodeMessage(data)
+        } catch (e: Exception) {
+            return
+        }
+        val nowSec = System.currentTimeMillis() / 1000
+        storage.insert(message, Direction.IN, chatId, nowSec.toULong())
+        messages.value = messages.value + StoredMessage(
+            id = message.id,
+            sender = message.sender,
+            recipient = message.recipient,
+            messageType = message.messageType,
+            priority = message.priority,
+            payload = message.payload,
+            sizeBytes = message.sizeBytes,
+            forwardedFrom = null,
+            direction = Direction.IN,
+            chatId = chatId,
+            createdAt = nowSec.toULong(),
+        )
     }
 
     fun onDraftChange(value: String) {
@@ -104,9 +146,9 @@ class ChatState(
 }
 
 @Composable
-fun rememberChatState(storage: Storage, chatId: String): ChatState {
-    return remember(storage, chatId) {
-        ChatState(storage, chatId)
+fun rememberChatState(storage: Storage, chatId: String, transport: Transport?): ChatState {
+    return remember(storage, chatId, transport) {
+        ChatState(storage, chatId, transport)
     }
 }
 
