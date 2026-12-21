@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "roy.messenger"
+    namespace = "com.hive.messenger"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "roy.messenger"
+        applicationId = "com.hive.messenger"
         minSdk = 26 // спецификация v2.1, раздел 10
         targetSdk = 35
         versionCode = 1

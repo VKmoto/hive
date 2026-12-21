@@ -1,0 +1,123 @@
+//! Модель сообщения и дедупликация (спецификация v2.1, разделы 2.3, 4, 5.2).
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::types::{ForwardedFrom, MessageId, MessageType, PeerId, Priority};
+
+/// Сообщение, создаваемое отправителем.
+///
+/// [`MessageId`] заполняется отправителем и используется для дедупликации
+/// в mesh (раздел 2.3) и на gateway (раздел 5.2). [`size_bytes`] — размер
+/// в байтах; он учитывается при ограничениях очереди (раздел 5.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: MessageId,
+    pub sender: PeerId,
+    pub recipient: PeerId,
+    pub message_type: MessageType,
+    pub priority: Priority,
+    pub payload: Vec<u8>,
+    pub size_bytes: u64,
+    /// Метаданные пересылки (раздел 4.4). Присутствуют только у пересланных.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_from: Option<ForwardedFrom>,
+}
+
+impl Message {
+    /// Создаёт сообщение с приоритетом по умолчанию из [`MessageType`].
+    pub fn new(
+        id: MessageId,
+        sender: PeerId,
+        recipient: PeerId,
+        message_type: MessageType,
+        payload: Vec<u8>,
+    ) -> Self {
+        let priority = message_type.default_priority();
+        let size_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+        Self {
+            id,
+            sender,
+            recipient,
+            message_type,
+            priority,
+            payload,
+            size_bytes,
+            forwarded_from: None,
+        }
+    }
+
+    /// Проставляет метаданные пересылки (раздел 4.4).
+    pub fn with_forwarded_from(mut self, forwarded_from: ForwardedFrom) -> Self {
+        self.forwarded_from = Some(forwarded_from);
+        self
+    }
+}
+
+/// Реестр дедупликации по [`MessageId`] (разделы 2.3, 5.2).
+///
+/// Хранит уже известные идентификаторы; `insert` возвращает `false`,
+/// если идентификатор уже встречался (дубликат).
+#[derive(Debug, Default)]
+pub struct Dedup {
+    seen: HashSet<MessageId>,
+}
+
+impl Dedup {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Регистрирует идентификатор. Возвращает `true`, если сообщение новое,
+    /// и `false`, если это дубликат.
+    pub fn insert(&mut self, id: &str) -> bool {
+        self.seen.insert(id.to_owned())
+    }
+
+    /// Проверяет, встречался ли идентификатор, без регистрации.
+    pub fn contains(&self, id: &str) -> bool {
+        self.seen.contains(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::MessageType;
+
+    #[test]
+    fn new_message_uses_default_priority_and_size() {
+        let msg = Message::new(
+            "m1".into(),
+            "alice".into(),
+            "bob".into(),
+            MessageType::Text,
+            vec![1, 2, 3],
+        );
+        assert_eq!(msg.priority, Priority::High);
+        assert_eq!(msg.size_bytes, 3);
+        assert!(msg.forwarded_from.is_none());
+    }
+
+    #[test]
+    fn bulk_message_has_bulk_priority() {
+        let msg = Message::new(
+            "m2".into(),
+            "alice".into(),
+            "bob".into(),
+            MessageType::Photo,
+            vec![0; 10],
+        );
+        assert_eq!(msg.priority, Priority::Bulk);
+    }
+
+    #[test]
+    fn dedup_insert_is_idempotent() {
+        let mut dedup = Dedup::new();
+        assert!(dedup.insert("m1"));
+        assert!(!dedup.insert("m1"));
+        assert!(dedup.contains("m1"));
+        assert!(!dedup.contains("m2"));
+    }
+}

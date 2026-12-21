@@ -1,0 +1,434 @@
+//! Очередь store-and-forward отправителя (спецификация v2.1, раздел 5.1).
+//!
+//! Ограничения по умолчанию (пользователь может уменьшить в настройках):
+//! - [`limits::MAX_MESSAGES_PER_DEVICE`] сообщений на устройство;
+//! - [`limits::MAX_BYTES_PER_DEVICE`] байт на устройство;
+//! - [`limits::MAX_MESSAGES_PER_RECIPIENT`] сообщений на одного получателя.
+//!
+//! При переполнении применяется `drop_oldest` с явным уведомлением в UI —
+//! молчаливое удаление запрещено (раздел 5.1).
+//!
+//! Передача в эфир (раздел 4.2): bulk не занимает эфир, пока есть
+//! непереданные high; внутри приоритета сообщения идут в порядке добавления.
+
+use std::collections::{HashMap, VecDeque};
+
+use crate::message::Message;
+use crate::types::{limits, PeerId, Priority};
+
+/// Ограничения очереди. Пользователь может уменьшить значения в настройках;
+/// увеличение сверх значений спецификации не предусмотрено.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueLimits {
+    pub max_messages: usize,
+    pub max_bytes: u64,
+    pub max_per_recipient: usize,
+}
+
+impl Default for QueueLimits {
+    fn default() -> Self {
+        Self {
+            max_messages: limits::MAX_MESSAGES_PER_DEVICE,
+            max_bytes: limits::MAX_BYTES_PER_DEVICE,
+            max_per_recipient: limits::MAX_MESSAGES_PER_RECIPIENT,
+        }
+    }
+}
+
+/// Событие явного удаления из очереди (раздел 5.1). Каждое удаление
+/// должно быть показано в UI — молчаливое удаление запрещено.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropEvent {
+    pub message_id: String,
+    pub recipient: PeerId,
+    pub reason: DropReason,
+}
+
+/// Причина удаления сообщения из очереди.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropReason {
+    /// Превышен общий лимит сообщений на устройство.
+    MaxMessages,
+    /// Превышен общий лимит байт на устройство.
+    MaxBytes,
+    /// Превышен лимит сообщений на одного получателя.
+    PerRecipient,
+}
+
+/// Очередь отправителя с ограничением по числу сообщений, байтам и
+/// сообщениям на получателя.
+#[derive(Debug)]
+pub struct Outbox {
+    limits: QueueLimits,
+    messages: VecDeque<Message>,
+    total_bytes: u64,
+    per_recipient: HashMap<PeerId, usize>,
+}
+
+impl Outbox {
+    /// Создаёт очередь с заданными ограничениями.
+    pub fn new(limits: QueueLimits) -> Self {
+        Self {
+            limits,
+            messages: VecDeque::new(),
+            total_bytes: 0,
+            per_recipient: HashMap::new(),
+        }
+    }
+
+    /// Добавляет сообщение в конец очереди.
+    ///
+    /// Возвращает события `drop_oldest`, произошедшие при добавлении
+    /// (пустой список, если переполнения не было).
+    pub fn push(&mut self, message: Message) -> Vec<DropEvent> {
+        let mut dropped = Vec::new();
+        self.total_bytes += message.size_bytes;
+        *self.per_recipient.entry(message.recipient.clone()).or_insert(0) += 1;
+        self.messages.push_back(message);
+        self.enforce(&mut dropped);
+        dropped
+    }
+
+    /// Следующее сообщение для передачи (peek): сначала high, затем bulk;
+    /// внутри приоритета — в порядке добавления (раздел 4.2).
+    pub fn next(&self) -> Option<&Message> {
+        self.messages
+            .iter()
+            .find(|m| m.priority == Priority::High)
+            .or_else(|| self.messages.iter().next())
+        }
+
+    /// Забирает следующее сообщение для передачи и удаляет его из очереди.
+    /// Порядок тот же, что у [`Outbox::next`].
+    pub fn pop_next(&mut self) -> Option<Message> {
+        let idx = self
+            .messages
+            .iter()
+            .position(|m| m.priority == Priority::High)
+            .or_else(|| (!self.messages.is_empty()).then_some(0))?;
+        let message = self.messages.remove(idx);
+        self.total_bytes = self.total_bytes.saturating_sub(message.size_bytes);
+        self.decrement_recipient(&message.recipient);
+        Some(message)
+    }
+
+    /// Количество сообщений в очереди.
+    pub fn len(&self) -> usize {
+        self.messages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+
+    /// Суммарный размер очереди в байтах.
+    pub fn total_bytes(&self) -> u64 {
+        self.total_bytes
+    }
+
+    /// Сообщения в порядке добавления.
+    pub fn iter(&self) -> impl Iterator<Item = &Message> {
+        self.messages.iter()
+    }
+
+    /// Приводит очередь к допустимому состоянию, удаляя самые старые
+    /// сообщения и собирая события для UI.
+    fn enforce(&mut self, dropped: &mut Vec<DropEvent>) {
+        while self.messages.len() > self.limits.max_messages {
+            self.drop_oldest(dropped, DropReason::MaxMessages);
+        }
+        while self.total_bytes > self.limits.max_bytes {
+            self.drop_oldest(dropped, DropReason::MaxBytes);
+        }
+
+        // Лимит на получателя: удаляем самые старые сообщения сверх лимита.
+        let over_limit: Vec<PeerId> = self
+            .per_recipient
+            .iter()
+            .filter(|(_, count)| **count > self.limits.max_per_recipient)
+            .map(|(peer, _)| peer.clone())
+            .collect();
+        for peer in over_limit {
+            while self
+                .per_recipient
+                .get(&peer)
+                .copied()
+                .unwrap_or(0)
+                > self.limits.max_per_recipient
+            {
+                if !self.drop_oldest_for(&peer, dropped, DropReason::PerRecipient) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Удаляет самое старое сообщение очереди (глобально).
+    fn drop_oldest(&mut self, dropped: &mut Vec<DropEvent>, reason: DropReason) -> bool {
+        match self.messages.pop_front() {
+            None => false,
+            Some(message) => {
+                self.record_drop(message, reason, dropped);
+                true
+            }
+        }
+    }
+
+    /// Удаляет самое старое сообщение конкретного получателя.
+    fn drop_oldest_for(
+        &mut self,
+        peer: &PeerId,
+        dropped: &mut Vec<DropEvent>,
+        reason: DropReason,
+    ) -> bool {
+        let Some(idx) = self.messages.iter().position(|m| &m.recipient == peer) else {
+            return false;
+        };
+        let message = self.messages.remove(idx);
+        self.record_drop(message, reason, dropped);
+        true
+    }
+
+    /// Учитывает удаление: байты, счётчик получателя и событие для UI.
+    fn record_drop(
+        &mut self,
+        message: Message,
+        reason: DropReason,
+        dropped: &mut Vec<DropEvent>,
+    ) {
+        self.total_bytes = self.total_bytes.saturating_sub(message.size_bytes);
+        self.decrement_recipient(&message.recipient);
+        dropped.push(DropEvent {
+            message_id: message.id,
+            recipient: message.recipient,
+            reason,
+        });
+    }
+
+    fn decrement_recipient(&mut self, peer: &PeerId) {
+        if let Some(count) = self.per_recipient.get_mut(peer) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.per_recipient.remove(peer);
+            }
+        }
+    }
+}
+
+impl Default for Outbox {
+    fn default() -> Self {
+        Self::new(QueueLimits::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::Message;
+    use crate::types::{MessageType, Priority};
+
+    fn text(id: &str, recipient: &str, bytes: usize) -> Message {
+        Message::new(
+            id.into(),
+            "alice".into(),
+            recipient.into(),
+            MessageType::Text,
+            vec![0u8; bytes],
+        )
+    }
+
+    fn with_priority(message: Message, priority: Priority) -> Message {
+        let mut message = message;
+        message.priority = priority;
+        message
+    }
+
+    #[test]
+    fn push_and_len() {
+        let mut outbox = Outbox::default();
+        assert!(outbox.is_empty());
+        outbox.push(text("m1", "bob", 10));
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox.total_bytes(), 10);
+    }
+
+    #[test]
+    fn drop_oldest_when_max_messages_exceeded() {
+        let limits = QueueLimits {
+            max_messages: 2,
+            max_bytes: u64::MAX,
+            max_per_recipient: usize::MAX,
+        };
+        let mut outbox = Outbox::new(limits);
+        outbox.push(text("m1", "bob", 1));
+        outbox.push(text("m2", "bob", 1));
+        let dropped = outbox.push(text("m3", "bob", 1));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "m1");
+        assert_eq!(dropped[0].reason, DropReason::MaxMessages);
+        assert_eq!(outbox.len(), 2);
+    }
+
+    #[test]
+    fn drop_oldest_when_max_bytes_exceeded() {
+        let limits = QueueLimits {
+            max_messages: usize::MAX,
+            max_bytes: 15,
+            max_per_recipient: usize::MAX,
+        };
+        let mut outbox = Outbox::new(limits);
+        outbox.push(text("m1", "bob", 10));
+        outbox.push(text("m2", "bob", 10));
+        let dropped = outbox.push(text("m3", "bob", 1));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "m1");
+        assert_eq!(dropped[0].reason, DropReason::MaxBytes);
+        assert!(outbox.total_bytes() <= 15);
+    }
+
+    #[test]
+    fn drop_oldest_when_per_recipient_exceeded() {
+        let limits = QueueLimits {
+            max_messages: usize::MAX,
+            max_bytes: u64::MAX,
+            max_per_recipient: 1,
+        };
+        let mut outbox = Outbox::new(limits);
+        outbox.push(text("m1", "bob", 1));
+        outbox.push(text("m2", "carol", 1));
+        let dropped = outbox.push(text("m3", "bob", 1));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "m1");
+        assert_eq!(dropped[0].reason, DropReason::PerRecipient);
+        assert_eq!(outbox.len(), 2);
+    }
+
+    #[test]
+    fn pop_next_prefers_high_then_fifo() {
+        let mut outbox = Outbox::default();
+        outbox.push(with_priority(text("h1", "bob", 1), Priority::High));
+        outbox.push(with_priority(text("b1", "bob", 1), Priority::Bulk));
+        outbox.push(with_priority(text("h2", "bob", 1), Priority::High));
+        outbox.push(with_priority(text("b2", "bob", 1), Priority::Bulk));
+        assert_eq!(outbox.pop_next().unwrap().id, "h1");
+        assert_eq!(outbox.pop_next().unwrap().id, "h2");
+        assert_eq!(outbox.pop_next().unwrap().id, "b1");
+        assert_eq!(outbox.pop_next().unwrap().id, "b2");
+    }
+
+    #[test]
+    fn message_larger_than_byte_limit_is_dropped_with_event() {
+        let limits = QueueLimits {
+            max_messages: usize::MAX,
+            max_bytes: 5,
+            max_per_recipient: usize::MAX,
+        };
+        let mut outbox = Outbox::new(limits);
+        let dropped = outbox.push(text("big", "bob", 100));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "big");
+        assert!(outbox.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use crate::message::Message;
+    use crate::types::{MessageType, Priority};
+    use proptest::prelude::*;
+
+    proptest! {
+        /// После любого набора push очередь соблюдает все три ограничения,
+        /// а каждое удаление явно учтено (молчаливое удаление запрещено).
+        #[test]
+        fn outbox_respects_limits_and_reports_drops(
+            max_messages in 1..60usize,
+            max_bytes in 1..20_000u64,
+            max_per_recipient in 1..30usize,
+            pushes in proptest::collection::vec(
+                ("[a-f0-9]{4,10}", "[a-f0-9]{2,6}", 1..800usize),
+                0..250,
+            ),
+        ) {
+            let limits = QueueLimits {
+                max_messages,
+                max_bytes,
+                max_per_recipient,
+            };
+            let mut outbox = Outbox::new(limits.clone());
+            let mut pushed = 0usize;
+            let mut dropped = 0usize;
+
+            for (id, recipient, bytes) in pushes {
+                let message = Message::new(
+                    id,
+                    "alice".into(),
+                    recipient,
+                    MessageType::Text,
+                    vec![0u8; bytes],
+                );
+                let events = outbox.push(message);
+                pushed += 1;
+                dropped += events.len();
+
+                prop_assert!(outbox.len() <= limits.max_messages);
+                prop_assert!(outbox.total_bytes() <= limits.max_bytes);
+
+                let mut per_recipient: std::collections::HashMap<String, usize> =
+                    std::collections::HashMap::new();
+                for message in outbox.iter() {
+                    *per_recipient.entry(message.recipient.clone()).or_insert(0) += 1;
+                }
+                for (_, count) in per_recipient {
+                    prop_assert!(count <= limits.max_per_recipient);
+                }
+
+                // Молчаливое удаление запрещено: каждый push учтён.
+                prop_assert_eq!(pushed, outbox.len() + dropped);
+            }
+        }
+
+        /// Передача забирает сначала все high, затем bulk; внутри
+        /// приоритета порядок добавления сохраняется (раздел 4.2).
+        #[test]
+        fn pop_next_returns_high_first_then_fifo(
+            indices in proptest::collection::vec(0u8..2, 1..40),
+        ) {
+            let mut outbox = Outbox::default();
+            let mut high_ids = Vec::new();
+            let mut bulk_ids = Vec::new();
+
+            for (i, &idx) in indices.iter().enumerate() {
+                let priority = if idx == 0 { Priority::High } else { Priority::Bulk };
+                let id = format!("m{i}");
+                let message = with_priority(text(id.clone(), "bob", 1), priority);
+                if priority == Priority::High {
+                    high_ids.push(id);
+                } else {
+                    bulk_ids.push(id);
+                }
+                outbox.push(message);
+            }
+
+            let mut popped = Vec::new();
+            while let Some(message) = outbox.pop_next() {
+                popped.push(message.id);
+            }
+
+            let mut expected = high_ids;
+            expected.extend(bulk_ids);
+            prop_assert_eq!(popped, expected);
+        }
+    }
+
+    fn text(id: String, recipient: &str, bytes: usize) -> Message {
+        Message::new(id, "alice".into(), recipient.into(), MessageType::Text, vec![0u8; bytes])
+    }
+
+    fn with_priority(message: Message, priority: Priority) -> Message {
+        let mut message = message;
+        message.priority = priority;
+        message
+    }
+}
