@@ -97,8 +97,7 @@ impl Writer {
     /// Строка как «u16 длина + UTF-8 байты».
     fn text(&mut self, value: &str) -> Result<(), WireFormatError> {
         let bytes = value.as_bytes();
-        let len =
-            u16::try_from(bytes.len()).map_err(|_| WireFormatError::StringTooLong)?;
+        let len = u16::try_from(bytes.len()).map_err(|_| WireFormatError::StringTooLong)?;
         self.u16(len);
         self.bytes.extend_from_slice(bytes);
         Ok(())
@@ -160,7 +159,7 @@ impl<'a> Reader<'a> {
 ///
 /// Полное совпадение: добавление варианта в [`MessageType`] сломает
 /// компиляцию этого match, пока решение не зафиксировано.
-fn message_type_index(ty: MessageType) -> u8 {
+fn message_type_index(ty: &MessageType) -> u8 {
     match ty {
         MessageType::Text => 0,
         MessageType::Voice => 1,
@@ -205,7 +204,7 @@ fn message_type_from_index(index: u8) -> Result<MessageType, WireFormatError> {
 }
 
 /// Индекс `priority` в wire-формате.
-fn priority_index(priority: Priority) -> u8 {
+fn priority_index(priority: &Priority) -> u8 {
     match priority {
         Priority::High => 0,
         Priority::Bulk => 1,
@@ -229,8 +228,8 @@ fn priority_from_index(index: u8) -> Result<Priority, WireFormatError> {
 #[uniffi::export]
 pub fn encode_message(message: &Message) -> Result<Vec<u8>, WireFormatError> {
     let mut writer = Writer::new();
-    writer.u8(message_type_index(message.message_type));
-    writer.u8(priority_index(message.priority));
+    writer.u8(message_type_index(&message.message_type));
+    writer.u8(priority_index(&message.priority));
     writer.u8(u8::from(message.forwarded_from.is_some()));
     writer.text(&message.id)?;
     writer.text(&message.sender)?;
@@ -351,7 +350,13 @@ mod tests {
 
     #[test]
     fn roundtrip_empty_payload() {
-        let message = Message::new("m".into(), "a".into(), "b".into(), MessageType::Text, vec![]);
+        let message = Message::new(
+            "m".into(),
+            "a".into(),
+            "b".into(),
+            MessageType::Text,
+            vec![],
+        );
         let encoded = encode_message(&message).expect("encode");
         let decoded = decode_message(encoded).expect("decode");
         assert_eq!(decoded, message);
@@ -394,7 +399,10 @@ mod tests {
     fn unknown_priority_is_rejected() {
         let mut encoded = encode_message(&sample()).expect("encode");
         encoded[1] = 2;
-        assert_eq!(decode_message(encoded), Err(WireFormatError::UnknownPriority));
+        assert_eq!(
+            decode_message(encoded),
+            Err(WireFormatError::UnknownPriority)
+        );
     }
 
     #[test]
