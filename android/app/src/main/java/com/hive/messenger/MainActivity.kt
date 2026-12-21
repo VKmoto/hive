@@ -17,7 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.ui.theme.RoyTheme
+import com.hive.messenger.core.Message
+import com.hive.messenger.core.MessageType
 import com.hive.messenger.core.Outbox
+import com.hive.messenger.core.Priority
 import com.hive.messenger.core.QueueLimits
 
 /**
@@ -59,7 +62,18 @@ fun RoyHome() {
     val smokeTestResult = remember {
         try {
             val outbox = Outbox(QueueLimits(500uL, 2097152uL, 50uL))
-            "Outbox OK: len=${outbox.len()}"
+            val message = Message(
+                id = "smoke-1",
+                sender = "alice",
+                recipient = "bob",
+                messageType = MessageType.Text,
+                priority = Priority.High,
+                payload = byteArrayOf(1, 2, 3),
+                sizeBytes = 3uL,
+                forwardedFrom = null,
+            )
+            outbox.push(message)
+            "Outbox OK: len=${outbox.len()}, next=${outbox.nextToSend()?.id}"
         } catch (e: Exception) {
             "Outbox ERROR: ${e.message}"
         }

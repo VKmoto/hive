@@ -40,6 +40,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # NDK is required by rust-android-gradle (it reads ndkDirectory from AGP).
+      # Install via sdkmanager, matching the plugin's own CI approach.
+      - name: Setup NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install 'ndk;27.0.12077973' 'platforms;android-35'
+        shell: bash
       # Rust toolchain for cross-compiling the core to Android ABIs.
       # The rust-android-gradle plugin invokes cargo with the appropriate
       # target triples and NDK toolchain paths.
@@ -84,6 +91,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # NDK is required by rust-android-gradle (it reads ndkDirectory from AGP).
+      - name: Setup NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install 'ndk;27.0.12077973' 'platforms;android-35'
+        shell: bash
       # Rust toolchain for cross-compiling the core to Android ABIs.
       - uses: dtolnay/rust-toolchain@stable
         with:

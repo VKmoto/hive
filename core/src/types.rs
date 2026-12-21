@@ -14,7 +14,9 @@ pub type GroupId = String;
 pub type MessageId = String;
 
 /// Приоритеты передачи (раздел 4.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, uniffi::Enum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, uniffi::Enum,
+)]
 pub enum Priority {
     /// high: текст, голос, служебные кадры, игровые сообщения.
     High,
