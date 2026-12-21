@@ -1,0 +1,121 @@
+//! Контракты данных спецификации v2.1.
+
+use serde::{Deserialize, Serialize};
+
+/// Идентификатор участника: единый для mesh и интернет-релея (раздел 2.3).
+pub type PeerId = String;
+
+/// Идентификатор группы (разделы 2.3, 3).
+pub type GroupId = String;
+
+/// Идентификатор сообщения для дедупликации (разделы 2.3, 5.2).
+pub type MessageId = String;
+
+/// Приоритеты передачи (раздел 4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Priority {
+    /// high: текст, голос, служебные кадры, игровые сообщения.
+    High,
+    /// bulk: фото, видео, файлы, APK плагинов.
+    Bulk,
+}
+
+/// Типы сообщений (раздел 4.1). Сериализуется с полем `type` —
+/// требования раздела 8 («payload с полем type»).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MessageType {
+    // Контент (content)
+    Text,
+    Voice,
+    Photo,
+    File,
+    /// Короткий видеофайл: до 1 минуты, до 50 МБ (раздел 4.3).
+    ShortVideo,
+    // Служебные (service)
+    GroupKeyRotate,
+    DeliveryAck,
+    Status,
+    GameInvite,
+    PluginManifestRequest,
+    PluginManifest,
+    PluginMissing,
+    // Игровые (game)
+    GameState,
+    GameResult,
+    GameMove,
+    GameResign,
+}
+
+impl MessageType {
+    /// Приоритет по умолчанию для типа сообщения (раздел 4.2).
+    pub fn default_priority(&self) -> Priority {
+        match self {
+            Self::Photo | Self::File | Self::ShortVideo => Priority::Bulk,
+            _ => Priority::High,
+        }
+    }
+}
+
+/// Лимиты и константы спецификации v2.1.
+pub mod limits {
+    use std::time::Duration;
+
+    /// 500 сообщений на устройство (раздел 5.1).
+    pub const MAX_MESSAGES_PER_DEVICE: usize = 500;
+    /// 2 МиБ на устройство (раздел 5.1).
+    pub const MAX_BYTES_PER_DEVICE: u64 = 2 * 1024 * 1024;
+    /// 50 сообщений на одного получателя (раздел 5.1).
+    pub const MAX_MESSAGES_PER_RECIPIENT: usize = 50;
+    /// TTL очереди отправителя: 7 дней (раздел 5.1).
+    pub const SENDER_QUEUE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+    /// TTL на публичном релее: 72 часа (раздел 5.3).
+    pub const RELAY_TTL: Duration = Duration::from_secs(72 * 60 * 60);
+    /// Группы до 50 участников (разделы 1.1, 3).
+    pub const MAX_GROUP_MEMBERS: usize = 50;
+    /// Видео: до 1 минуты (раздел 4.3).
+    pub const MAX_VIDEO_DURATION: Duration = Duration::from_secs(60);
+    /// Видео: до 50 МБ (раздел 4.3).
+    pub const MAX_VIDEO_BYTES: u64 = 50 * 1024 * 1024;
+}
+
+/// Метаданные межгрупповой пересылки (раздел 4.4).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardedFrom {
+    pub group_id: GroupId,
+    pub message_id: MessageId,
+    pub original_sender_id: PeerId,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_spec_v2_1() {
+        assert_eq!(limits::MAX_MESSAGES_PER_DEVICE, 500);
+        assert_eq!(limits::MAX_BYTES_PER_DEVICE, 2 * 1024 * 1024);
+        assert_eq!(limits::MAX_MESSAGES_PER_RECIPIENT, 50);
+        assert_eq!(limits::SENDER_QUEUE_TTL.as_secs(), 7 * 24 * 3600);
+        assert_eq!(limits::RELAY_TTL.as_secs(), 72 * 3600);
+        assert_eq!(limits::MAX_GROUP_MEMBERS, 50);
+        assert_eq!(limits::MAX_VIDEO_DURATION.as_secs(), 60);
+        assert_eq!(limits::MAX_VIDEO_BYTES, 50 * 1024 * 1024);
+    }
+
+    #[test]
+    fn priorities_match_spec() {
+        assert_eq!(MessageType::Text.default_priority(), Priority::High);
+        assert_eq!(MessageType::Voice.default_priority(), Priority::High);
+        assert_eq!(MessageType::GameMove.default_priority(), Priority::High);
+        assert_eq!(MessageType::Photo.default_priority(), Priority::Bulk);
+        assert_eq!(MessageType::File.default_priority(), Priority::Bulk);
+        assert_eq!(MessageType::ShortVideo.default_priority(), Priority::Bulk);
+    }
+
+    #[test]
+    fn message_type_serializes_with_type_field() {
+        let json = serde_json::to_string(&MessageType::GameMove).expect("serialize");
+        assert_eq!(json, r#"{"type":"game_move"}"#);
+    }
+}
