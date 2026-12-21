@@ -44,8 +44,9 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
 - [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
 - [x] QR-генерация для входа в группу: `create_invite` + `generate_invite_qr` (матрица модулей, `QrMatrix`)
-- [x] Локальное хранилище сообщений: `Storage` (SQLite/rusqlite bundled, история чатов, `Direction`/`StoredMessage`)
-- [ ] Этап 1 (MVP) продолжение: группы, QR + пароль + эпоха, UI чата
+- [x] Локальное хранилище сообщений: `Storage` (SQLite/rusqlite bundled, история чатов, `Direction`/`StoredMessage`/`ChatSummary`)
+- [x] UI чата: список чатов (`list_chats`/`ChatsScreen`) и экран чата (`ChatScreen`) с навигацией
+- [ ] Этап 1 (MVP) продолжение: группы, QR + пароль + эпоха, связка транспорта с хранилищем
 - [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 - [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)
 - [ ] Этапы 11–14: орфография, гео-каналы, транскрибация, AI-диспетчер шума (spec §15)
@@ -55,8 +56,8 @@ Push в `main` или pull request запускает workflow **CI**:
 1. ~~Подключить Rust-ядро к клиенту: uniffi-биндинги + cargo-ndk (C-ABI), Gradle-плагин для сборки `.so`.~~ **Готово**: uniffi 0.33 proc-macros + rust-android-gradle 0.10.0, биндинги генерируются при сборке, smoke-тест в UI.
 2. ~~Экспортировать маршрутизацию, группы и дедупликацию в Kotlin.~~ **Готово**: `route()`, `Group`/`JoinError`/`GroupInvite`/`KeyRotation`, `Dedup` — всё доступно клиенту через uniffi.
 3. ~~Реализовать BLE-транспорт и wire-формат для `Message`.~~ **Готово**: `encode_message`/`decode_message` + `RoyBleProfile`/`BleFraming`/`BleTransport` (advertising через `BluetoothLeAdvertiser`, GATT-сервер + клиент).
-4. Группы до 50 участников, QR + пароль + эпоха (spec §3).
-5. UI чата: список чатов, отправка/получение сообщений (spec §11).
+4. ~~UI чата: список чатов, отправка/получение сообщений (spec §11).~~ **Готово**: `list_chats`/`ChatsScreen` + `ChatScreen` с навигацией список↔чат.
+5. Группы до 50 участников, QR + пароль + эпоха (spec §3).
 
 ## Пакетные имена
 
