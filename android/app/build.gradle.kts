@@ -22,6 +22,8 @@ val keystoreProperties = Properties().apply {
 android {
     namespace = "com.hive.messenger"
     compileSdk = 35
+    // NDK версия должна совпадать с устанавливаемой в CI (sdkmanager --install).
+    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.hive.messenger"
@@ -106,8 +108,10 @@ abstract class GenerateUniFFIBindings : DefaultTask() {
 
         // Generate bindings from the .so file.
         // uniffi-bindgen auto-detects library mode from the file extension.
+        // workingDir must be the Rust crate root: projectDir is android/app,
+        // so ../../core resolves to <repo>/core.
         execOps.exec {
-            workingDir = rootProject.projectDir.resolve("../../core")
+            workingDir = projectDir.resolve("../../core")
             commandLine(
                 "cargo", "run", "--bin", "uniffi-bindgen", "--",
                 "generate",
