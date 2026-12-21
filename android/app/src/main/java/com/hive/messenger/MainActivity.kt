@@ -54,6 +54,7 @@ import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.ui.create.CreateGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
+import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 
 /**
@@ -130,9 +131,10 @@ fun RoyApp() {
     }
 
     LaunchedEffect(Unit) {
-        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-            context, *blePermissions
-        ).all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        val granted = blePermissions.all { permission ->
+            androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
         if (granted) {
             blePermissionGranted = true
         } else {
