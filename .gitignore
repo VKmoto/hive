@@ -1,6 +1,10 @@
 # Rust
 core/target/
 
+# Python
+__pycache__/
+*.pyc
+
 # Android / Gradle
 android/.gradle/
 android/build/
