@@ -11,6 +11,9 @@
     <string name="scan_qr_button">Сканировать QR</string>
     <string name="enter_password_button">Ввести пароль</string>
     <string name="chats_title">Чаты</string>
+    <string name="chats_empty_hint">Чатов пока нет</string>
+    <string name="chat_message_count">%1$d сообщ.</string>
+    <string name="back_button">Назад</string>
     <string name="chat_empty_hint">Сообщений пока нет</string>
     <string name="message_input_hint">Сообщение</string>
     <string name="send_button">Отправить</string>

@@ -43,6 +43,18 @@ pub struct StoredMessage {
     pub created_at: u64,
 }
 
+/// Краткая сводка по чату для списка чатов: идентификатор, количество
+/// сообщений и время последнего (самого свежего) сообщения.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ChatSummary {
+    /// Идентификатор чата: group_id для группового чата, peer_id для DM.
+    pub chat_id: String,
+    /// Количество сообщений в чате.
+    pub message_count: u64,
+    /// Время создания последнего сообщения (Unix epoch, секунды).
+    pub last_message_at: u64,
+}
+
 /// Ошибка хранилища. Реализует `std::error::Error` и `uniffi::Error`
 /// (требование uniffi 0.33: ручной Display + std::error::Error).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -207,6 +219,31 @@ impl Storage {
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))?;
         Ok(count as u64)
     }
+
+    /// Список чатов, отсортированный по времени последнего сообщения
+    /// (сначала свежие). Пустые чаты (без сообщений) не включаются.
+    pub fn list_chats(&self) -> Result<Vec<ChatSummary>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, COUNT(*), MAX(created_at)
+             FROM messages
+             GROUP BY chat_id
+             ORDER BY MAX(created_at) DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ChatSummary {
+                chat_id: row.get(0)?,
+                message_count: row.get::<_, i64>(1)? as u64,
+                last_message_at: row.get::<_, i64>(2)? as u64,
+            })
+        })?;
+
+        let mut chats = Vec::new();
+        for row in rows {
+            chats.push(row?);
+        }
+        Ok(chats)
+    }
 }
 
 impl Storage {
@@ -370,5 +407,52 @@ mod tests {
         assert_eq!(ff.group_id, "group-1");
         assert_eq!(ff.message_id, "orig-1");
         assert_eq!(ff.original_sender_id, "carol");
+    }
+
+    #[test]
+    fn list_chats_returns_summaries_sorted() {
+        let storage = storage();
+        // Чат "chat-1": два сообщения, свежее — 2000.
+        storage
+            .insert(
+                &message("m1", "alice", "bob"),
+                Direction::Out,
+                "chat-1",
+                1000,
+            )
+            .expect("insert");
+        storage
+            .insert(
+                &message("m2", "alice", "bob"),
+                Direction::In,
+                "chat-1",
+                2000,
+            )
+            .expect("insert");
+        // Чат "chat-2": одно сообщение, свежее — 1500.
+        storage
+            .insert(
+                &message("m3", "alice", "bob"),
+                Direction::Out,
+                "chat-2",
+                1500,
+            )
+            .expect("insert");
+
+        let chats = storage.list_chats().expect("list_chats");
+        assert_eq!(chats.len(), 2);
+        // Сортировка по времени последнего сообщения (сначала свежие).
+        assert_eq!(chats[0].chat_id, "chat-1");
+        assert_eq!(chats[0].message_count, 2);
+        assert_eq!(chats[0].last_message_at, 2000);
+        assert_eq!(chats[1].chat_id, "chat-2");
+        assert_eq!(chats[1].message_count, 1);
+        assert_eq!(chats[1].last_message_at, 1500);
+    }
+
+    #[test]
+    fn list_chats_empty_when_no_messages() {
+        let storage = storage();
+        assert!(storage.list_chats().expect("list_chats").is_empty());
     }
 }

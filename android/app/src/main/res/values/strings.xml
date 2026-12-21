@@ -11,6 +11,9 @@
     <string name="scan_qr_button">Scan QR Code</string>
     <string name="enter_password_button">Enter Password</string>
     <string name="chats_title">Chats</string>
+    <string name="chats_empty_hint">No chats yet</string>
+    <string name="chat_message_count">%1$d messages</string>
+    <string name="back_button">Back</string>
     <string name="chat_empty_hint">No messages yet</string>
     <string name="message_input_hint">Message</string>
     <string name="send_button">Send</string>

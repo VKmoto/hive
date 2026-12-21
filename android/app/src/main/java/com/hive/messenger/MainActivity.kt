@@ -5,14 +5,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -36,6 +44,8 @@ import com.hive.messenger.core.route
 import com.hive.messenger.core.Storage
 import com.hive.messenger.ui.chat.ChatScreen
 import com.hive.messenger.ui.chat.rememberChatState
+import com.hive.messenger.ui.chats.ChatsScreen
+import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.transport.BleFraming
 
 /**
@@ -73,10 +83,11 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Корневой экран: smoke-тест ядра (этап 0) + UI чата (этап 1, spec §11).
+ * Корневой экран: список чатов и чат (этап 1, spec §11).
  *
- * Хранилище [Storage] инициализируется один раз; лента чата берётся из
- * него. Сетевой слой (BleTransport ↔ ядро) подключается в подшаге A.2b.
+ * Хранилище [Storage] инициализируется один раз. Навигация: список чатов
+ * → чат (по клику) → назад. Сетевой слой (BleTransport ↔ ядро)
+ * подключается в подшаге A.2b.
  */
 @Composable
 fun RoyApp() {
@@ -88,15 +99,41 @@ fun RoyApp() {
         val dbPath = context.getDatabasePath("roy.db").absolutePath
         Storage.open(dbPath)
     }
-    val chatState = rememberChatState(storage, "group-1")
+
+    // Навигация: null → список чатов, иначе — id открытого чата.
+    var openChatId by remember { mutableStateOf<String?>(null) }
+
+    val chatsState = rememberChatsState(storage)
+    val chatState = rememberChatState(storage, openChatId ?: "group-1")
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(16.dp),
-        )
-        ChatScreen(chatState)
+        val currentChatId = openChatId
+        if (currentChatId == null) {
+            ChatsScreen(
+                state = chatsState,
+                onOpenChat = { chatId -> openChatId = chatId },
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { openChatId = null }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button),
+                    )
+                }
+                Text(
+                    text = currentChatId,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            ChatScreen(chatState)
+        }
+
         Text(
             text = smokeTestResult,
             style = MaterialTheme.typography.bodySmall,
