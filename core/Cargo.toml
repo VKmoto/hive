@@ -15,7 +15,7 @@ path = "uniffi-bindgen.rs"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uniffi = { version = "0.33", features = ["cli"] }
-qrcode = { version = "0.14.1", default-features = false, features = ["std"] }
+qrcode = { version = "0.14.1", default-features = false }
 
 [dev-dependencies]
 proptest = "1"
