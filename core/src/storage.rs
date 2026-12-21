@@ -175,7 +175,7 @@ impl Storage {
                 payload: row.get(5)?,
                 size_bytes: row.get::<_, i64>(6)? as u64,
                 forwarded_from: forwarded_json
-                    .map(serde_json::from_str)
+                    .map(|s| serde_json::from_str(&s))
                     .transpose()
                     .map_err(|e| {
                         rusqlite::Error::FromSqlConversionFailure(
@@ -252,7 +252,7 @@ mod tests {
     use crate::types::MessageType;
 
     /// Создаёт временное хранилище в памяти (path = ":memory:").
-    fn storage() -> Storage {
+    fn storage() -> Arc<Storage> {
         Storage::open(":memory:").expect("open in-memory storage")
     }
 
