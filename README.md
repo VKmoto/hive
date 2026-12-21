@@ -41,7 +41,9 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Rust-ядро: контракты данных, очередь store-and-forward, дедупликация, маршрутизация
 - [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
 - [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinError`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
-- [ ] Этап 1 (MVP) продолжение: BLE-транспорт, группы, QR + пароль + эпоха, UI чата
+- [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
+- [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
+- [ ] Этап 1 (MVP) продолжение: группы, QR + пароль + эпоха, UI чата
 - [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 - [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)
 
@@ -49,7 +51,7 @@ Push в `main` или pull request запускает workflow **CI**:
 
 1. ~~Подключить Rust-ядро к клиенту: uniffi-биндинги + cargo-ndk (C-ABI), Gradle-плагин для сборки `.so`.~~ **Готово**: uniffi 0.33 proc-macros + rust-android-gradle 0.10.0, биндинги генерируются при сборке, smoke-тест в UI.
 2. ~~Экспортировать маршрутизацию, группы и дедупликацию в Kotlin.~~ **Готово**: `route()`, `Group`/`JoinError`/`GroupInvite`/`KeyRotation`, `Dedup` — всё доступно клиенту через uniffi.
-3. Реализовать BLE-транспорт и store-and-forward в `core/` (этап 1 MVP).
+3. ~~Реализовать BLE-транспорт и wire-формат для `Message`.~~ **Готово**: `encode_message`/`decode_message` + `RoyBleProfile`/`BleFraming`/`BleTransport` (advertising через `BluetoothLeAdvertiser`, GATT-сервер + клиент).
 4. Группы до 50 участников, QR + пароль + эпоха (spec §3).
 5. UI чата: список чатов, отправка/получение сообщений (spec §11).
 
