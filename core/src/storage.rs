@@ -45,7 +45,7 @@ pub struct StoredMessage {
 
 /// Ошибка хранилища. Реализует `std::error::Error` и `uniffi::Error`
 /// (требование uniffi 0.33: ручной Display + std::error::Error).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum StorageError {
     /// Ошибка SQLite (открытие файла, запрос).
     Database(String),
@@ -158,28 +158,32 @@ impl Storage {
                 id: row.get(0)?,
                 sender: row.get(1)?,
                 recipient: row.get(2)?,
-                message_type: serde_json::from_str(&message_type_str)
-                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(
+                message_type: serde_json::from_str(&message_type_str).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
                         3,
                         rusqlite::types::Type::Text,
                         Box::new(e),
-                    ))?,
-                priority: serde_json::from_str(&priority_str)
-                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(
+                    )
+                })?,
+                priority: serde_json::from_str(&priority_str).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
                         4,
                         rusqlite::types::Type::Text,
                         Box::new(e),
-                    ))?,
+                    )
+                })?,
                 payload: row.get(5)?,
                 size_bytes: row.get::<_, i64>(6)? as u64,
                 forwarded_from: forwarded_json
                     .map(serde_json::from_str)
                     .transpose()
-                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(
-                        7,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    ))?,
+                    .map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            7,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?,
                 direction: if direction_u8 == 0 {
                     Direction::In
                 } else {
@@ -276,7 +280,12 @@ mod tests {
             .insert(&msg, Direction::Out, "chat-1", 1000)
             .expect("insert");
         storage
-            .insert(&message("m2", "bob", "alice"), Direction::In, "chat-1", 1001)
+            .insert(
+                &message("m2", "bob", "alice"),
+                Direction::In,
+                "chat-1",
+                1001,
+            )
             .expect("insert");
 
         let list = storage.list("chat-1", 10).expect("list");
@@ -293,10 +302,20 @@ mod tests {
     fn list_respects_chat_id() {
         let storage = storage();
         storage
-            .insert(&message("m1", "alice", "bob"), Direction::Out, "chat-1", 1000)
+            .insert(
+                &message("m1", "alice", "bob"),
+                Direction::Out,
+                "chat-1",
+                1000,
+            )
             .expect("insert");
         storage
-            .insert(&message("m2", "alice", "bob"), Direction::Out, "chat-2", 1001)
+            .insert(
+                &message("m2", "alice", "bob"),
+                Direction::Out,
+                "chat-2",
+                1001,
+            )
             .expect("insert");
 
         assert_eq!(storage.list("chat-1", 10).expect("list").len(), 1);
@@ -309,7 +328,12 @@ mod tests {
         let storage = storage();
         for i in 0..5 {
             storage
-                .insert(&message(&format!("m{i}"), "alice", "bob"), Direction::Out, "chat", i)
+                .insert(
+                    &message(&format!("m{i}"), "alice", "bob"),
+                    Direction::Out,
+                    "chat",
+                    i,
+                )
                 .expect("insert");
         }
         assert_eq!(storage.list("chat", 3).expect("list").len(), 3);
