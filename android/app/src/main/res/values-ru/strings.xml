@@ -3,4 +3,11 @@
     <!-- Русский (i18n, AGENTS.md §2). -->
     <string name="app_name">Рой</string>
     <string name="home_subtitle">Mesh-мессенджер · спецификация v2.1</string>
+    <string name="create_group_title">Создать группу</string>
+    <string name="create_group_hint">Название группы</string>
+    <string name="create_group_password_hint">Пароль</string>
+    <string name="create_group_button">Создать</string>
+    <string name="join_group_title">Войти в группу</string>
+    <string name="scan_qr_button">Сканировать QR</string>
+    <string name="enter_password_button">Ввести пароль</string>
 </resources>

@@ -3,4 +3,11 @@
     <!-- Английский — язык по умолчанию (i18n, AGENTS.md §2). -->
     <string name="app_name">Roy</string>
     <string name="home_subtitle">Mesh messenger · specification v2.1</string>
+    <string name="create_group_title">Create Group</string>
+    <string name="create_group_hint">Group name</string>
+    <string name="create_group_password_hint">Password</string>
+    <string name="create_group_button">Create</string>
+    <string name="join_group_title">Join Group</string>
+    <string name="scan_qr_button">Scan QR Code</string>
+    <string name="enter_password_button">Enter Password</string>
 </resources>
