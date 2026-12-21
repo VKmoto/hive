@@ -160,10 +160,12 @@ impl Outbox {
             .collect()
     }
 
-    /// Удаляет сообщения с истёкшим TTL, принимая [`Duration`] (универсальный
-    /// тип uniffi). Молчаливое удаление запрещено: каждое удаление — событие.
+    /// Удаляет сообщения, возраст которых не меньше [`elapsed`]: считаем,
+    /// что «сейчас» — это [`Instant::now`] + [`elapsed`] (точка отсчёта
+    /// задаётся вызывающим, а не внутренней задержкой). Молчаливое удаление
+    /// запрещено: каждое удаление — событие.
     pub fn drop_expired(&self, elapsed: Duration) -> Vec<DropEvent> {
-        self.drop_expired_at(Instant::now() - elapsed)
+        self.drop_expired_at(Instant::now() + elapsed)
     }
 }
 
@@ -194,7 +196,7 @@ impl Outbox {
         let mut data = self.lock();
         let mut dropped = Vec::new();
         while let Some((queued_at, _)) = data.messages.front() {
-            if now.duration_since(*queued_at) <= limits::SENDER_QUEUE_TTL {
+            if now.duration_since(*queued_at) < limits::SENDER_QUEUE_TTL {
                 break;
             }
             let (_, message) = data.messages.pop_front().expect("проверено front");
@@ -417,7 +419,7 @@ mod tests {
         // TTL ещё не истёк — удалений нет.
         assert!(outbox.drop_expired(Duration::ZERO).is_empty());
         assert_eq!(outbox.len(), 2);
-        // Через 8 дней очередь считается просроченной: оба сообщения
+        // Порог 8 дней заведомо больше TTL (7 дней): оба сообщения
         // удалены с явными событиями (молчаливое удаление запрещено).
         let dropped = outbox.drop_expired(Duration::from_secs(8 * 24 * 3600));
         assert_eq!(dropped.len(), 2);
