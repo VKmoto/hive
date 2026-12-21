@@ -351,7 +351,6 @@ mod proptests {
                 max_per_recipient,
             };
             let mut outbox = Outbox::new(limits.clone());
-            let mut pushed = 0usize;
             let mut dropped = 0usize;
 
             for (id, recipient, bytes) in pushes {
@@ -363,7 +362,6 @@ mod proptests {
                     vec![0u8; bytes],
                 );
                 let events = outbox.push(message);
-                pushed += 1;
                 dropped += events.len();
 
                 prop_assert!(outbox.len() <= limits.max_messages);
@@ -379,7 +377,7 @@ mod proptests {
                 }
 
                 // Р СљР С•Р В»РЎвЂЎР В°Р В»Р С‘Р Р†Р С•Р Вµ РЎС“Р Т‘Р В°Р В»Р ВµР Р…Р С‘Р Вµ Р В·Р В°Р С—РЎР‚Р ВµРЎвЂ°Р ВµР Р…Р С•: Р С”Р В°Р В¶Р Т‘РЎвЂ№Р в„– push РЎС“РЎвЂЎРЎвЂљРЎвЂР Р….
-                prop_assert_eq!(pushed, outbox.len() + dropped);
+                prop_assert_eq!(outbox.len(), pushes.len() - dropped);
             }
         }
 
