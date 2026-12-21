@@ -52,12 +52,13 @@
   - `limits` — константы: очередь 500 сообщений / 2 МиБ / 50 на получателя / TTL 7 дней (spec §5.1), TTL релея 72 ч (spec §5.3), группа ≤50 (spec §3), видео ≤1 мин / ≤50 МБ (spec §4.3);
   - `ForwardedFrom` — метаданные межгрупповой пересылки (spec §4.4);
   - псевдонимы `PeerId`, `GroupId`, `MessageId` (единый peer_id для mesh и релея, spec §2.3).
-- `src/message.rs` — `Message` (id, sender, recipient, тип, приоритет, payload, size, метаданные пересылки) и `Dedup` — реестр дедупликации по `MessageId` (spec §2.3, §5.2).
+- `src/message.rs` — `Message` (id, sender, recipient, тип, приоритет, payload, size, метаданные пересылки) и `Dedup` — реестр дедупликации по `MessageId` (spec §2.3, §5.2). Экспортирован в Kotlin как uniffi-объект (`Mutex`-паттерн).
 - `src/queue.rs` — `Outbox`: очередь store-and-forward с ограничениями spec §5.1 (500 сообщений / 2 МиБ / 50 на получателя), `drop_oldest` с явными событиями `DropEvent` (молчаливое удаление запрещено), `QueueLimits` (уменьшается пользователем), `next`/`pop_next` — high первым, затем bulk (spec §4.2).
-- `src/routing.rs` — `route()`: выбор транспорта по приоритету и типу (spec §4.2, §4.3): high → BLE; фото/файлы → Wi-Fi Direct, иначе BLE; короткое видео → Wi-Fi Direct → gateway → `VideoBlocked` (диалог отмены).
+- `src/routing.rs` — `route()`: выбор транспорта по приоритету и типу (spec §4.2, §4.3): high → BLE; фото/файлы → Wi-Fi Direct, иначе BLE; короткое видео → Wi-Fi Direct → gateway → `VideoBlocked` (диалог отмены). Экспортирован в Kotlin: `TransportAvailability` (Record), `Route` (Enum с данными → sealed class), `VideoBlockedReason` (Enum), функция `route()`.
+- `src/groups.rs` — группы и вход по паролю (spec §3): `Group` (участники, эпоха ключа, лимит 50), `join()` с `JoinError` (WrongPassword/GroupFull), `rotate()`/`change_password()` → `KeyRotation`, `GroupInvite` (содержимое QR). Экспортированы в Kotlin: `Group` как uniffi-объект (`Mutex`-паттерн, `usize`→`u64`, итератор→`Vec`), `JoinError` как `uniffi::Error`, `GroupInvite`/`KeyRotation` как Record.
 - Тесты: юнит-тесты соответствия констант и приоритетов; property-based тесты (proptest) — очередь соблюдает все три ограничения и явно регистрирует каждое удаление; передача забирает high первым, затем bulk (идея контрактного подхода Rattle, spec §2.2).
 
-Планируется (этапы 2–4): controlled-flooding с TTL, криптография (AES-GCM / ChaCha20-Poly1305), хранилище (SQLite), BLE/Wi-Fi Direct транспорты, gateway, публичный релей, uniffi-биндинги для клиента.
+Планируется (этапы 2–4): controlled-flooding с TTL, криптография (AES-GCM / ChaCha20-Poly1305), хранилище (SQLite), BLE/Wi-Fi Direct транспорты, gateway, публичный релей.
 
 ## 3. Android-клиент `android/`
 
@@ -65,7 +66,7 @@
 - `minSdk 26`, `targetSdk 35`, `compileSdk 35` (spec §10).
 - `applicationId = com.hive.messenger`, пакет `com.hive.messenger`.
 - `AndroidManifest.xml`: права BLE (Android 12+ `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` и legacy до API 30), Wi-Fi Direct/Aware (`NEARBY_WIFI_DEVICES` с `neverForLocation`), INTERNET. Транспорты объявлены `<uses-feature required="false">` — fallback на BLE (spec §10).
-- `MainActivity` + `RoyHome` — экран-заглушка этапа 0 с smoke-тестом: загружает `roy_core` и вызывает методы `Outbox` для проверки связки Kotlin ↔ Rust.
+- `MainActivity` + `RoyHome` — экран-заглушка этапа 0 со smoke-тестом: загружает `roy_core` и вызывает `Outbox`, `route()`, `Group`, `Dedup` для проверки связки Kotlin ↔ Rust через uniffi/JNA.
 - **Подпись**: debug — стандартный debug-ключ Android SDK; release — стабильный PKCS12-keystore из CI-секретов (`KEYSTORE_BASE64` и др.), чтобы APK переустанавливался на телефоне без ошибок подписи. Ключ генерируется скриптом `.signing/gen_key.py` (PKCS12, RSA-2048, CN=roy) и хранится вне репозитория (`.signing/` в `.gitignore`); в репозиторий кладётся только шаблон `github-secrets.txt` для ручного добавления секретов.
 - **i18n**: строки в `res/values/strings.xml` (английский, по умолчанию) и `res/values-ru/strings.xml` (русский). Захардкоженные строки в коде запрещены — все тексты только через ресурсы. Правила — AGENTS.md §2.
 
@@ -88,7 +89,7 @@ Android SDK присутствует в образах ubuntu-latest runner'ов
 ## 5. Дорожная карта (spec §11)
 
 - [x] Этап 0 — скелет: спецификация, структура репозитория, CI, контракты ядра, i18n-фундамент
-- [~] Этап 1 (MVP): логика ядра (очередь, дедупликация, маршрутизация) — готово; BLE-транспорт, группы, QR + пароль, UI — впереди
+- [~] Этап 1 (MVP): логика ядра (очередь, дедупликация, маршрутизация, группы) и экспорт в Kotlin — готово; BLE-транспорт, QR + пароль, UI — впереди
 - [ ] Этап 2 — медиа: фото/файлы через Wi-Fi Direct; bulk-очередь; приоритеты
 - [ ] Этап 3 — гибрид: динамический gateway; публичный релей (TTL 72 ч); связь с удалёнными; отмена видео без Wi-Fi Direct/gateway
 - [ ] Этап 4 — видео ≤1 мин / ≤50 МБ через Wi-Fi Direct или релей
