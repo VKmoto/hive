@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,15 +60,26 @@ fun rememberChatsState(storage: Storage): ChatsState {
 fun ChatsScreen(
     state: ChatsState,
     onOpenChat: (String) -> Unit,
+    onCreateGroup: () -> Unit,
 ) {
     val chats = state.chats.value
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = stringResource(R.string.chats_title),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(16.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.chats_title),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Button(onClick = onCreateGroup) {
+                Text(stringResource(R.string.create_group_button))
+            }
+        }
 
         if (chats.isEmpty()) {
             Column(

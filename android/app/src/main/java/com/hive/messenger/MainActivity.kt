@@ -47,6 +47,8 @@ import com.hive.messenger.ui.chat.ChatScreen
 import com.hive.messenger.ui.chat.rememberChatState
 import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
+import com.hive.messenger.ui.create.CreateGroupScreen
+import com.hive.messenger.ui.create.rememberCreateGroupState
 import com.hive.messenger.transport.BleFraming
 
 /**
@@ -103,16 +105,38 @@ fun RoyApp() {
 
     // Навигация: null → список чатов, иначе — id открытого чата.
     var openChatId by remember { mutableStateOf<String?>(null) }
+    var showCreateGroup by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage)
     val chatState = rememberChatState(storage, openChatId ?: "group-1")
+    val createGroupState = rememberCreateGroupState()
 
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId
-        if (currentChatId == null) {
+        if (showCreateGroup) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { showCreateGroup = false }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.create_group_button),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            CreateGroupScreen(createGroupState)
+        } else if (currentChatId == null) {
             ChatsScreen(
                 state = chatsState,
                 onOpenChat = { chatId -> openChatId = chatId },
+                onCreateGroup = { showCreateGroup = true },
             )
         } else {
             Row(

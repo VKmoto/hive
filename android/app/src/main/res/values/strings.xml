@@ -18,4 +18,8 @@
     <string name="message_input_hint">Message</string>
     <string name="send_button">Send</string>
     <string name="chat_placeholder_title">Group chat</string>
+    <string name="create_group_button">Create Group</string>
+    <string name="group_name_hint">Group name</string>
+    <string name="group_password_hint">Password</string>
+    <string name="create_group_confirm">Create</string>
 </resources>
