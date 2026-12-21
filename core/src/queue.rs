@@ -107,7 +107,7 @@ impl Outbox {
             .entry(message.recipient.clone())
             .or_insert(0) += 1;
         data.messages.push_back((Instant::now(), message));
-        enforce(&mut *data, &mut dropped);
+        enforce(&mut data, &mut dropped);
         dropped
     }
 
@@ -198,7 +198,7 @@ impl Outbox {
                 break;
             }
             let (_, message) = data.messages.pop_front().expect("проверено front");
-            record_drop(&mut *data, message, DropReason::Expired, &mut dropped);
+            record_drop(&mut data, message, DropReason::Expired, &mut dropped);
         }
         dropped
     }
