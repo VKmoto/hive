@@ -198,6 +198,7 @@ impl Group {
 /// invite_token уникален: nanos + счётчик вызовов.
 /// TODO(этап 2): заменить на криптостойкий токен при подключении
 /// криптографии (spec §7).
+#[uniffi::export]
 pub fn create_invite(group_id: &str, epoch: u32) -> GroupInvite {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -216,11 +217,16 @@ pub fn create_invite(group_id: &str, epoch: u32) -> GroupInvite {
 
 /// Генерирует QR-код для [`GroupInvite`] (раздел 3): матрица модулей.
 /// Содержимое: JSON с полями group_id, invite_token, epoch.
+#[uniffi::export]
 pub fn generate_invite_qr(invite: &GroupInvite) -> Result<QrMatrix, QrError> {
     let payload = serde_json::to_string(invite).map_err(|_| QrError::Serialize)?;
     let code = qrcode::QrCode::new(payload.as_bytes()).map_err(|_| QrError::TooLong)?;
     let width = code.width() as u32;
-    let modules = code.to_colors().iter().map(|c| *c == qrcode::types::Color::Dark).collect();
+    let modules = code
+        .to_colors()
+        .iter()
+        .map(|c| *c == qrcode::types::Color::Dark)
+        .collect();
     Ok(QrMatrix { width, modules })
 }
 
