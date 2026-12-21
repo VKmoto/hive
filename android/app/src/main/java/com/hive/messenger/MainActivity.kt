@@ -13,7 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import com.hive.messenger.R
+import com.hive.messenger.ui.theme.RoyTheme
 
 /**
  * Точка входа клиента «Рой».
@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            RoyTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     RoyHome()
                 }
