@@ -44,6 +44,7 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
 - [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
 - [x] QR-генерация для входа в группу: `create_invite` + `generate_invite_qr` (матрица модулей, `QrMatrix`)
+- [x] Локальное хранилище сообщений: `Storage` (SQLite/rusqlite bundled, история чатов, `Direction`/`StoredMessage`)
 - [ ] Этап 1 (MVP) продолжение: группы, QR + пароль + эпоха, UI чата
 - [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 - [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)

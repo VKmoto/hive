@@ -25,7 +25,7 @@
 
 ## 2. Rust-ядро `core/`
 
-Пакет `roy-core`, edition 2021. Зависимости: serde, serde_json, uniffi (proc-macros + CLI), qrcode (QR-генерация); dev-зависимости: proptest.
+Пакет `roy-core`, edition 2021. Зависимости: serde, serde_json, uniffi (proc-macros + CLI), qrcode (QR-генерация), rusqlite (SQLite-хранилище, фича `bundled`); dev-зависимости: proptest.
 
 ### 2.1 Интеграция с Kotlin через uniffi
 
@@ -57,9 +57,10 @@
 - `src/routing.rs` — `route()`: выбор транспорта по приоритету и типу (spec §4.2, §4.3): high → BLE; фото/файлы → Wi-Fi Direct, иначе BLE; короткое видео → Wi-Fi Direct → gateway → `VideoBlocked` (диалог отмены). Экспортирован в Kotlin: `TransportAvailability` (Record), `Route` (Enum с данными → sealed class), `VideoBlockedReason` (Enum), функция `route()`.
 - `src/groups.rs` — группы и вход по паролю (spec §3): `Group` (участники, эпоха ключа, лимит 50), `join()` с `JoinError` (WrongPassword/GroupFull), `rotate()`/`change_password()` → `KeyRotation`, `GroupInvite` (содержимое QR), `create_invite()` (генерация приглашения), `generate_invite_qr()` (QR-матрица через qrcode crate). Экспортированы в Kotlin: `Group` как uniffi-объект (`Mutex`-паттерн, `usize`→`u64`, итератор→`Vec`), `JoinError`/`QrError` как `uniffi::Error`, `GroupInvite`/`KeyRotation`/`QrMatrix` как Record, функции `create_invite`/`generate_invite_qr`.
 - `src/wire.rs` — компактный бинарный wire-формат для `Message` (spec §2.3, §5.3): `encode_message`/`decode_message`, little-endian, строгая проверка (Truncated, InvalidUtf8, UnknownMessageType/Priority, InconsistentSize, TrailingBytes). Экспортированы в Kotlin как uniffi-функции.
+- `src/storage.rs` — локальное хранилище сообщений (spec §2.2): `Storage` (uniffi-объект, `Mutex<Connection>`), таблица `messages` с индексом `(chat_id, created_at)`, `Direction` (In/Out), `StoredMessage` (Record), `StorageError` (uniffi::Error). Методы: `open(path)`, `insert(message, direction, chat_id, created_at)`, `list(chat_id, limit)`, `count()`. Payload — BLOB, метаданные пересылки — JSON. Экспортированы в Kotlin: `Storage` как объект, `Direction`/`StoredMessage`/`StorageError`.
 - Тесты: юнит-тесты соответствия констант и приоритетов; property-based тесты (proptest) — очередь соблюдает все три ограничения и явно регистрирует каждое удаление; передача забирает high первым, затем bulk (идея контрактного подхода Rattle, spec §2.2).
 
-Планируется (этапы 2–4): controlled-flooding с TTL, криптография (AES-GCM / ChaCha20-Poly1305), хранилище (SQLite), BLE/Wi-Fi Direct транспорты, gateway, публичный релей.
+Планируется (этапы 2–4): controlled-flooding с TTL, криптография (AES-GCM / ChaCha20-Poly1305), BLE/Wi-Fi Direct транспорты, gateway, публичный релей.
 
 ## 3. Android-клиент `android/`
 
