@@ -26,7 +26,10 @@ import com.hive.messenger.core.Priority
 import com.hive.messenger.core.QueueLimits
 import com.hive.messenger.core.Route
 import com.hive.messenger.core.TransportAvailability
+import com.hive.messenger.core.decodeMessage
+import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.route
+import com.hive.messenger.transport.BleFraming
 
 /**
  * Точка входа клиента «Рой».
@@ -98,7 +101,21 @@ fun RoyHome() {
             val isNew1 = dedup.insert("m1")
             val isDup = dedup.insert("m1")
 
-            "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, dedup=$isNew1/$isDup"
+            // Wire format: encode → BLE frames → decode (spec §2.3)
+            val encoded = encodeMessage(message)
+            val framing = BleFraming()
+            val frames = framing.chunk(encoded, mtu = 23)
+            var decoded: Message? = null
+            for (frame in frames) {
+                val complete = framing.accept(frame)
+                if (complete != null) {
+                    decoded = decodeMessage(complete)
+                }
+            }
+            val wireOk = decoded == message
+
+            "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, " +
+                "dedup=$isNew1/$isDup, wire=$wireOk"
         } catch (e: Exception) {
             "Core ERROR: ${e.message}"
         }

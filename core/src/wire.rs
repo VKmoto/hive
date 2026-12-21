@@ -237,6 +237,7 @@ pub fn encode_message(message: &Message) -> Result<Vec<u8>, WireFormatError> {
     let payload_len =
         u32::try_from(message.payload.len()).map_err(|_| WireFormatError::PayloadTooLarge)?;
     writer.u32(payload_len);
+    writer.bytes.extend_from_slice(&message.payload);
     writer.u64(message.size_bytes);
     if let Some(forwarded) = &message.forwarded_from {
         writer.text(&forwarded.group_id)?;

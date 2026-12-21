@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattServer
 import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothLeAdvertiser
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.AdvertiseCallback
@@ -44,6 +45,7 @@ class BleTransport(private val context: Context) : Transport {
     // --- Серверная часть (advertising + приём) ---
     private var gattServer: BluetoothGattServer? = null
     private var advertiseCallback: AdvertiseCallback? = null
+    private var leAdvertiser: BluetoothLeAdvertiser? = null
 
     // --- Клиентская часть (подключение + отправка) ---
     private var gatt: BluetoothGatt? = null
@@ -122,6 +124,8 @@ class BleTransport(private val context: Context) : Transport {
             gattServer?.addService(service)
 
             // Advertising: имя сервиса + 128-bit UUID сервиса.
+            // Рекламирует BluetoothLeAdvertiser: у GATT-сервера advertise нет —
+            // advertising это отдельная роль Bluetooth-стека.
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -133,19 +137,22 @@ class BleTransport(private val context: Context) : Transport {
                     android.os.ParcelUuid(RoyBleProfile.SERVICE_UUID),
                 )
                 .build()
-            gattServer?.startAdvertising(
-                settings,
-                data,
-                object : AdvertiseCallback() {
-                    override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                        Log.i(TAG, "Advertising started")
-                    }
+            val advertiser = bluetoothAdapter.bluetoothLeAdvertiser
+            if (advertiser == null) {
+                onError(Exception("BLE advertiser not available"))
+                return
+            }
+            leAdvertiser = advertiser
+            advertiseCallback = object : AdvertiseCallback() {
+                override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+                    Log.i(TAG, "Advertising started")
+                }
 
-                    override fun onStartFailure(errorCode: Int) {
-                        Log.w(TAG, "Advertising failed: $errorCode")
-                    }
-                },
-            )
+                override fun onStartFailure(errorCode: Int) {
+                    Log.w(TAG, "Advertising failed: $errorCode")
+                }
+            }
+            advertiser.startAdvertising(settings, data, advertiseCallback)
         } catch (e: SecurityException) {
             onError(e)
         }
@@ -176,7 +183,9 @@ class BleTransport(private val context: Context) : Transport {
             val record = result.scanRecord ?: return
             val serviceUuids = record.serviceUuids ?: return
             if (serviceUuids.any { it.uuid == RoyBleProfile.SERVICE_UUID }) {
-                android.bluetooth.le.BluetoothLeScanner().stopScan(this)
+                // Тот же scanner, что и в startClientScan: новый экземпляр не
+                // остановит сканирование первого.
+                adapter?.bluetoothLeScanner?.stopScan(this)
                 connectToDevice(device)
             }
         }
@@ -320,12 +329,17 @@ class BleTransport(private val context: Context) : Transport {
 
     override fun stop() {
         try {
+            advertiseCallback?.let { callback ->
+                leAdvertiser?.stopAdvertising(callback)
+            }
             gattServer?.close()
             gatt?.close()
             adapter?.bluetoothLeScanner?.stopScan(scanCallback)
         } catch (e: SecurityException) {
             Log.w(TAG, "Stop failed: ${e.message}")
         } finally {
+            leAdvertiser = null
+            advertiseCallback = null
             gattServer = null
             gatt = null
             connected = false
