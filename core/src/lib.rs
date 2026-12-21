@@ -16,6 +16,7 @@ pub mod groups;
 pub mod message;
 pub mod queue;
 pub mod routing;
+pub mod storage;
 pub mod types;
 pub mod wire;
 
@@ -26,5 +27,6 @@ pub use groups::{
 pub use message::{Dedup, Message};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
+pub use storage::{Direction, Storage, StorageError, StoredMessage};
 pub use types::{ForwardedFrom, GroupId, MessageId, MessageType, PeerId, Priority};
 pub use wire::{decode_message, encode_message, WireFormatError};
