@@ -114,8 +114,9 @@ class ChatState(
 
     /** Ключ группы: выводится из (group_id, epoch, password) из [GroupVault].
      *  null, если группа не сохранена в хранилище (нет ключа — нет шифрования).
-     *  uniffi 0.33 маппит Vec<u8> в java.nio.ByteBuffer. */
-    private val groupKey: java.nio.ByteBuffer? by lazy {
+     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer.
+     *  Конвертируем ByteArray → ByteBuffer при вызове encrypt/decrypt. */
+    private val groupKey: ByteArray? by lazy {
         val creds = try {
             groupVault?.get(chatId)
         } catch (_: Exception) {
@@ -137,7 +138,8 @@ class ChatState(
     private fun encryptForSend(message: Message): Message {
         val key = groupKey ?: return message
         return try {
-            encryptMessage(message, key)
+            // &[u8] в uniffi 0.33 маппится в ByteBuffer; оборачиваем ByteArray.
+            encryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
             message
         }
@@ -148,7 +150,7 @@ class ChatState(
     private fun decryptOnReceive(message: Message): Message {
         val key = groupKey ?: return message
         return try {
-            decryptMessage(message, key)
+            decryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
             message
         }
