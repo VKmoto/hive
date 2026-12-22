@@ -40,8 +40,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
 import com.hive.messenger.core.Direction
+import com.hive.messenger.core.DropEvent
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
+import com.hive.messenger.core.Outbox
+import com.hive.messenger.core.Dedup
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.Storage
 import com.hive.messenger.core.StoredMessage
@@ -50,21 +53,33 @@ import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.transport.Transport
 
 /**
- * Состояние экрана чата (этап 1, spec §11): лента сообщений из
- * [Storage] и черновик ввода. Отправка кодирует сообщение ([encodeMessage]),
- * пишет в хранилище и отправляет через [Transport]; входящие байты
- * декодируются ([decodeMessage]), сохраняются и добавляются в ленту.
+ * Состояние экрана чата (этап 1, spec §11): лента сообщений из [Storage],
+ * черновик ввода и очередь store-and-forward.
+ *
+ * Боевой путь использует ядро (spec §5.1, §5.2):
+ * - отправка: сообщение кладётся в [Outbox] (с явными событиями drop_oldest),
+ *   drain-цикл забирает его ([Outbox.popNext]) и отправляет через [Transport];
+ * - приём: входящие байты декодируются ([decodeMessage]) и проходят через
+ *   [Dedup] (дубликаты отбрасываются), затем сохраняются в [Storage].
  */
 class ChatState(
     private val storage: Storage,
     val chatId: String,
     private val transport: Transport?,
+    private val outbox: Outbox,
+    private val dedup: Dedup,
 ) {
     val messages = mutableStateOf(storage.list(chatId, 200u))
     var draft by mutableStateOf("")
         private set
 
-    /** Отправляет черновик: кодирует, пишет в хранилище, шлёт через транспорт. */
+    /** Явное уведомление о drop_oldest (spec §5.1: молчаливое удаление
+     *  запрещено). null, если удалений не было. */
+    var dropNotice by mutableStateOf<DropEvent?>(null)
+        private set
+
+    /** Отправляет черновик: кладёт в очередь store-and-forward и
+     *  запускает drain. */
     fun send() {
         val text = draft.trim()
         if (text.isEmpty()) return
@@ -80,6 +95,14 @@ class ChatState(
             sizeBytes = payload.size.toULong(),
             forwardedFrom = null,
         )
+        // Очередь store-and-forward (spec §5.1): push с явными событиями
+        // drop_oldest; молчаливое удаление запрещено.
+        val dropped = outbox.push(message)
+        if (dropped.isNotEmpty()) {
+            dropNotice = dropped.first()
+        }
+        // Сообщение сразу в ленте (исходящее) — статус доставки появится
+        // позже (этап 2: delivered_to).
         storage.insert(message, Direction.OUT, chatId, nowSec.toULong())
         messages.value = messages.value + StoredMessage(
             id = message.id,
@@ -95,27 +118,38 @@ class ChatState(
             createdAt = nowSec.toULong(),
         )
         draft = ""
+        drain()
+    }
 
-        // Отправка через транспорт (если запущен). encodeMessage бросает
-        // исключение при ошибке кодирования (uniffi Result → throws).
+    /** Забирает сообщения из очереди и отправляет через транспорт, пока
+     *  транспорт онлайн и очередь непуста (spec §5.1). */
+    fun drain() {
         val transportRef = transport
-        if (transportRef != null) {
+        if (transportRef == null || !transportRef.isRunning()) return
+        while (true) {
+            val message = outbox.popNext() ?: return
             try {
                 transportRef.send(encodeMessage(message), {}, { _ -> })
             } catch (_: Exception) {
-                // Ошибка кодирования — сообщение уже в хранилище.
+                // Ошибка кодирования/отправки — сообщение потеряно из очереди;
+                // в этапе 1 это допустимо (offline-очередь — этап 2).
+                return
             }
         }
     }
 
     /**
      * Обрабатывает входящий байт-массив из транспорта: декодирует,
-     * сохраняет в хранилище и добавляет в ленту.
+     * дедуплицирует ([Dedup]), сохраняет в хранилище и добавляет в ленту.
      */
     fun onIncoming(data: ByteArray) {
         val message = try {
             decodeMessage(data)
         } catch (e: Exception) {
+            return
+        }
+        // Дедупликация по message_id (spec §5.2): дубликаты отбрасываются.
+        if (!dedup.insert(message.id)) {
             return
         }
         val nowSec = System.currentTimeMillis() / 1000
@@ -146,9 +180,15 @@ class ChatState(
 }
 
 @Composable
-fun rememberChatState(storage: Storage, chatId: String, transport: Transport?): ChatState {
-    return remember(storage, chatId, transport) {
-        ChatState(storage, chatId, transport)
+fun rememberChatState(
+    storage: Storage,
+    chatId: String,
+    transport: Transport?,
+    outbox: Outbox,
+    dedup: Dedup,
+): ChatState {
+    return remember(storage, chatId, transport, outbox, dedup) {
+        ChatState(storage, chatId, transport, outbox, dedup)
     }
 }
 
@@ -193,11 +233,50 @@ fun ChatScreen(state: ChatState) {
             }
         }
 
+        // Явное уведомление о drop_oldest (spec §5.1: молчаливое удаление
+        // запрещено). Показываем последнее событие, пока пользователь не
+        // нажал «понятно».
+        state.dropNotice?.let { event ->
+            DropNoticeBanner(
+                messageId = event.messageId,
+                onDismiss = { state.dropNotice = null },
+            )
+        }
+
         MessageInput(
             value = state.draft,
             onValueChange = state::onDraftChange,
             onSend = state::send,
         )
+    }
+}
+
+/**
+ * Баннер явного уведомления о удалении сообщения из очереди
+ * (spec §5.1: drop_oldest с явным уведомлением, молчаливое удаление
+ * запрещено).
+ */
+@Composable
+private fun DropNoticeBanner(
+    messageId: String,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = stringResource(R.string.queue_drop_notice, messageId),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = onDismiss) {
+            Text(stringResource(R.string.dismiss_button))
+        }
     }
 }
 

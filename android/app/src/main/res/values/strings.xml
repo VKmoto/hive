@@ -29,4 +29,6 @@
     <string name="join_group_full">Group is full</string>
     <string name="join_group_failed">Join failed</string>
     <string name="join_group_joined">Joined</string>
+    <string name="queue_drop_notice">Queue overflow: oldest message dropped (%1$s)</string>
+    <string name="dismiss_button">Dismiss</string>
 </resources>

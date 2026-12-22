@@ -33,12 +33,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.ui.theme.RoyTheme
 import com.hive.messenger.core.Dedup
+import com.hive.messenger.core.Outbox
+import com.hive.messenger.core.QueueLimits
 import com.hive.messenger.core.Group
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
-import com.hive.messenger.core.Outbox
 import com.hive.messenger.core.Priority
-import com.hive.messenger.core.QueueLimits
 import com.hive.messenger.core.Route
 import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.decodeMessage
@@ -114,6 +114,11 @@ fun RoyApp() {
     // BLE-транспорт: один на всё приложение.
     val transport = remember { BleTransport(context) }
 
+    // Очередь store-and-forward и дедупликация (spec §5.1, §5.2): общие
+    // на всё приложение, создаются один раз.
+    val outbox = remember { Outbox(QueueLimits(500uL, 2097152uL, 50uL)) }
+    val dedup = remember { Dedup() }
+
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
     // legacy до API 30: ACCESS_FINE_LOCATION). Без них транспорт не стартует.
     val blePermissions = buildList {
@@ -150,7 +155,9 @@ fun RoyApp() {
     var showJoinGroup by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage)
-    val chatState = rememberChatState(storage, openChatId ?: "group-1", transport)
+    val chatState = rememberChatState(
+        storage, openChatId ?: "group-1", transport, outbox, dedup
+    )
     val createGroupState = rememberCreateGroupState()
     val joinGroupState = rememberJoinGroupState()
 
@@ -173,14 +180,18 @@ fun RoyApp() {
         }
     }
 
-    // Запуск транспорта после получения разрешений; входящие → активный чат.
+    // Запуск транспорта после получения разрешений; входящие → активный чат;
+    // drain очереди после подключения (spec §5.1).
     val currentChatState = rememberUpdatedState(chatState)
     DisposableEffect(transport, blePermissionGranted) {
         if (blePermissionGranted) {
             transport.setOnMessageReceived { data ->
                 currentChatState.value.onIncoming(data)
             }
-            transport.start({}, { _ -> })
+            transport.start(
+                onSuccess = { currentChatState.value.drain() },
+                onError = { _ -> },
+            )
         }
         onDispose {
             transport.stop()

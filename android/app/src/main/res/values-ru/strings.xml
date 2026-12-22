@@ -29,4 +29,6 @@
     <string name="join_group_full">Группа заполнена</string>
     <string name="join_group_failed">Не удалось войти</string>
     <string name="join_group_joined">Вы вошли</string>
+    <string name="queue_drop_notice">Переполнение очереди: старое сообщение удалено (%1$s)</string>
+    <string name="dismiss_button">Понятно</string>
 </resources>
