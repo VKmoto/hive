@@ -37,4 +37,17 @@
     <string name="delivery_delivered">Delivered</string>
     <string name="delivery_read">Read</string>
     <string name="unread_count">%1$d</string>
+    <!-- Голосовая запись (этап 2, spec §4.1). -->
+    <string name="voice_record_button">Record voice note</string>
+    <string name="voice_stop_button">Stop recording and send</string>
+    <string name="voice_recording_hint">Recording… tap to send</string>
+    <string name="voice_note_content">Voice message · %1$ds</string>
+    <string name="voice_too_long">Voice note is too long</string>
+    <string name="voice_record_failed">Could not record voice</string>
+    <!-- Медиа (этап 2, spec §4.3). -->
+    <string name="attach_photo_button">Attach photo</string>
+    <string name="attach_file_button">Attach file</string>
+    <string name="photo_message_content">Photo · %1$s KB</string>
+    <string name="file_message_content">File · %1$s</string>
+    <string name="media_send_failed">Could not send media</string>
 </resources>

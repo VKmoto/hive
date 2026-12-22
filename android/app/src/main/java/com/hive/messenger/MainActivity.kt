@@ -175,8 +175,31 @@ fun RoyApp() {
     var showJoinGroup by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage, dmStore, "me")
+
+    // Разрешение на микрофон (голосовые заметки, spec §4.1). Запрашивается
+    // при старте; голосовая запись недоступна без него. Объявлено до
+    // chatState, чтобы передать лямбду проверки в ChatState.
+    var micPermissionGranted by remember { mutableStateOf(false) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        micPermissionGranted = granted
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            micPermissionGranted = true
+        } else {
+            micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     val chatState = rememberChatState(
-        storage, openChatId ?: "group-1", transport, outbox, dedup
+        storage, openChatId ?: "group-1", transport, outbox, dedup,
+        micPermissionGranted = { micPermissionGranted },
     )
     val createGroupState = rememberCreateGroupState()
     val joinGroupState = rememberJoinGroupState()
