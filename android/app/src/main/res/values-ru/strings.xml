@@ -31,10 +31,6 @@
     <string name="join_group_joined">Вы вошли</string>
     <string name="queue_drop_notice">Переполнение очереди: старое сообщение удалено (%1$s)</string>
     <string name="dismiss_button">Понятно</string>
-    <string name="dm_button">Личные сообщения</string>
-    <string name="dm_title">Личные сообщения</string>
     <string name="dm_empty_hint">Личных сообщений пока нет</string>
-    <string name="dm_peer_message_count">%1$d сообщ.</string>
-    <string name="dm_new_message_hint">ID получателя</string>
     <string name="dm_send_button">Отправить</string>
 </resources>

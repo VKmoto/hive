@@ -31,10 +31,6 @@
     <string name="join_group_joined">Joined</string>
     <string name="queue_drop_notice">Queue overflow: oldest message dropped (%1$s)</string>
     <string name="dismiss_button">Dismiss</string>
-    <string name="dm_button">Direct messages</string>
-    <string name="dm_title">Direct messages</string>
     <string name="dm_empty_hint">No direct messages yet</string>
-    <string name="dm_peer_message_count">%1$d messages</string>
-    <string name="dm_new_message_hint">Recipient peer id</string>
     <string name="dm_send_button">Send</string>
 </resources>

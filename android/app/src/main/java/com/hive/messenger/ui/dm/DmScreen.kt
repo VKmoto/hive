@@ -1,6 +1,5 @@
 package com.hive.messenger.ui.dm
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,27 +31,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessage
 import com.hive.messenger.core.DirectMessageStore
-import com.hive.messenger.core.PeerSummary
 
 /**
- * Состояние экрана личных сообщений (DM, spec §7): список партнёров и
+ * Состояние экрана личных сообщений (DM, spec §7): диалог с партнёром и
  * отправка. DM хранятся в [DirectMessageStore] (отдельная сущность,
  * шифрование ключом пары — «доступ к чужим DM технически невозможен»).
+ *
+ * Список DM-партнёров отображается в [com.hive.messenger.ui.chats.ChatsScreen]
+ * (единый список чатов, DESIGN.md §5); здесь — только открытый диалог.
  */
 class DmState(
     private val store: DirectMessageStore,
     private val selfPeerId: String,
 ) {
-    val peers = mutableStateOf(store.listPeers(selfPeerId))
     var draft by mutableStateOf("")
         private set
 
-    /** Партнёр, с которым открыт диалог (null — список партнёров). */
+    /** Партнёр, с которым открыт диалог (null — диалог не открыт). */
     var openPeerId by mutableStateOf<String?>(null)
         private set
 
@@ -71,7 +69,6 @@ class DmState(
     fun closePeer() {
         openPeerId = null
         messages.value = emptyList()
-        peers.value = store.listPeers(selfPeerId)
     }
 
     /** Отправляет DM партнёру [openPeerId]. */
@@ -105,101 +102,16 @@ fun rememberDmState(store: DirectMessageStore, selfPeerId: String): DmState {
 }
 
 /**
- * Экран личных сообщений: список партнёров или диалог с партнёром.
+ * Экран личных сообщений (DM, spec §7): диалог с партнёром.
+ *
+ * Список DM-партнёров отображается в [com.hive.messenger.ui.chats.ChatsScreen]
+ * (единый список чатов, DESIGN.md §5). Здесь — только диалог с выбранным
+ * партнёром: лента сообщений + поле ввода.
  */
 @Composable
 fun DmScreen(state: DmState) {
-    val peer = state.openPeerId
-    if (peer == null) {
-        PeerList(state = state, onOpenPeer = state::openPeer)
-    } else {
-        DmConversation(state = state, peerId = peer)
-    }
-}
-
-/**
- * Список DM-партнёров (spec §7: личные сообщения между участниками).
- */
-@Composable
-private fun PeerList(
-    state: DmState,
-    onOpenPeer: (String) -> Unit,
-) {
-    val peers = state.peers.value
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (peers.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = stringResource(R.string.dm_empty_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(peers, key = { it.peerId }) { peer ->
-                    PeerCard(peer = peer, onClick = { onOpenPeer(peer.peerId) })
-                }
-            }
-        }
-    }
-}
-
-/**
- * Карточка DM-партнёра: аватар-заглушка + peer_id + количество сообщений.
- */
-@Composable
-private fun PeerCard(
-    peer: PeerSummary,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.size(40.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = peer.peerId.take(1).uppercase(),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = peer.peerId,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stringResource(R.string.dm_peer_message_count, peer.messageCount.toInt()),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    val peer = state.openPeerId ?: return
+    DmConversation(state = state, peerId = peer)
 }
 
 /**
@@ -254,7 +166,6 @@ private fun DmConversation(
  */
 @Composable
 private fun DmBubble(message: DirectMessage, isOutgoing: Boolean) {
-    val alignment = if (isOutgoing) Alignment.End else Alignment.Start
     val containerColor = if (isOutgoing) {
         MaterialTheme.colorScheme.primaryContainer
     } else {

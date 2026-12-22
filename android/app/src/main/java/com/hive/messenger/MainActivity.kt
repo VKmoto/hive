@@ -167,13 +167,14 @@ fun RoyApp() {
         }
     }
 
-    // Навигация: null → список чатов, иначе — id открытого чата.
+    // Навигация: openChatId/openDmPeerId — открытый чат или DM-диалог;
+    // null → список чатов. showCreateGroup/showJoinGroup — формы входа.
     var openChatId by remember { mutableStateOf<String?>(null) }
+    var openDmPeerId by remember { mutableStateOf<String?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
-    var showDm by remember { mutableStateOf(false) }
 
-    val chatsState = rememberChatsState(storage)
+    val chatsState = rememberChatsState(storage, dmStore, "me")
     val chatState = rememberChatState(
         storage, openChatId ?: "group-1", transport, outbox, dedup
     )
@@ -220,23 +221,31 @@ fun RoyApp() {
 
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId
-        if (showDm) {
+        val currentDmPeer = openDmPeerId
+        if (currentDmPeer != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp, start = 8.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { showDm = false }) {
+                IconButton(onClick = {
+                    openDmPeerId = null
+                    dmState.closePeer()
+                    chatsState.refresh()
+                }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_button),
                     )
                 }
                 Text(
-                    text = stringResource(R.string.dm_title),
+                    text = currentDmPeer,
                     style = MaterialTheme.typography.titleMedium,
                 )
+            }
+            LaunchedEffect(currentDmPeer) {
+                dmState.openPeer(currentDmPeer)
             }
             DmScreen(state = dmState)
         } else if (showJoinGroup) {
@@ -295,9 +304,9 @@ fun RoyApp() {
             ChatsScreen(
                 state = chatsState,
                 onOpenChat = { chatId -> openChatId = chatId },
+                onOpenDm = { peerId -> openDmPeerId = peerId },
                 onCreateGroup = { showCreateGroup = true },
                 onJoinGroup = { showJoinGroup = true },
-                onOpenDm = { showDm = true },
             )
         } else {
             Row(
