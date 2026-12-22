@@ -96,6 +96,7 @@ class ChatState(
     private val storage: Storage,
     val chatId: String,
     private val transport: Transport?,
+    private val wifiTransport: Transport?,
     private val outbox: PersistentOutbox,
     private val dedup: Dedup,
     private val micPermissionGranted: () -> Boolean = { true },
@@ -268,13 +269,12 @@ class ChatState(
         } catch (_: Exception) {
             return false
         }
-        // Маршрутизация по доступным транспортам (spec §4.3). На этапе 2
-        // Wi-Fi Direct/gateway ещё не реализованы в клиенте — availability
-        // состоит только из BLE, поэтому видео блокируется и предлагается
-        // отмена (не ставится в бесконечную очередь).
+        // Маршрутизация по доступным транспортам (spec §4.3). Wi-Fi Direct
+        // используется для bulk-видео; если нет Wi-Fi Direct и gateway —
+        // видео блокируется и предлагается отмена.
         val availability = TransportAvailability(
             ble = transport?.isRunning() == true,
-            wifiDirect = false,
+            wifiDirect = wifiTransport?.isRunning() == true,
             wifiAware = false,
             gateway = false,
         )
@@ -322,22 +322,46 @@ class ChatState(
     }
 
     /** Забирает сообщения из очереди и отправляет через транспорт, пока
-     *  транспорт онлайн и очередь непуста (spec §5.1). */
+     *  транспорт онлайн и очередь непуста (spec §5.1). Маршрутизация через
+     *  [route] (spec §4.2, §4.3): high → BLE, bulk → Wi-Fi Direct. */
     fun drain() {
-        val transportRef = transport
-        if (transportRef == null || !transportRef.isRunning()) return
+        val bleTransport = transport
+        val wifiTransportRef = wifiTransport
+        // Маршрутизация по доступным транспортам (spec §4.2, §4.3).
+        val availability = TransportAvailability(
+            ble = bleTransport?.isRunning() == true,
+            wifiDirect = wifiTransportRef?.isRunning() == true,
+            wifiAware = false,
+            gateway = false,
+        )
         while (true) {
             val message = try {
                 outbox.popNext() ?: return
             } catch (_: Exception) {
                 return
             }
+            val route = route(message, availability)
+            val target = when (route) {
+                is Route.Ble -> bleTransport
+                is Route.WifiDirect -> wifiTransportRef
+                is Route.Relay -> wifiTransportRef // TODO: relay через Wi-Fi/gateway
+                is Route.VideoBlocked -> {
+                    // Видео заблокировано: нет Wi-Fi Direct и gateway.
+                    // Показываем диалог отмены вместо отправки.
+                    videoBlocked = true
+                    continue
+                }
+            }
+            if (target == null || !target.isRunning()) {
+                // Нет транспорта для маршрута — возвращаем в очередь?
+                // В этапе 2: сообщение потеряно, очередь не блокируется.
+                continue
+            }
             try {
-                transportRef.send(encodeMessage(message), {}, { _ -> })
+                target.send(encodeMessage(message), {}, { _ -> })
             } catch (_: Exception) {
-                // Ошибка кодирования/отправки — сообщение потеряно из очереди;
-                // в этапе 1 это допустимо (offline-очередь — этап 2).
-                return
+                // Ошибка кодирования/отправки — сообщение потеряно из очереди.
+                continue
             }
         }
     }
@@ -389,12 +413,13 @@ fun rememberChatState(
     storage: Storage,
     chatId: String,
     transport: Transport?,
+    wifiTransport: Transport?,
     outbox: PersistentOutbox,
     dedup: Dedup,
     micPermissionGranted: () -> Boolean = { true },
 ): ChatState {
-    return remember(storage, chatId, transport, outbox, dedup) {
-        ChatState(storage, chatId, transport, outbox, dedup, micPermissionGranted)
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup) {
+        ChatState(storage, chatId, transport, wifiTransport, outbox, dedup, micPermissionGranted)
     }
 }
 

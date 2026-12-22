@@ -62,6 +62,7 @@ import com.hive.messenger.ui.join.rememberJoinGroupState
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
+import com.hive.messenger.transport.WifiDirectTransport
 
 /**
  * Точка входа клиента «Рой».
@@ -118,6 +119,11 @@ fun RoyApp() {
     // BLE-транспорт: один на всё приложение.
     val transport = remember { BleTransport(context) }
 
+    // Wi-Fi Direct транспорт: для bulk-медиа (фото, файлы, видео).
+    // Запускается параллельно с BLE; drain использует Wi-Fi Direct для bulk,
+    // BLE для high-приоритета.
+    val wifiTransport = remember { WifiDirectTransport(context) }
+
     // Очередь store-and-forward (персистентная, spec §5.1) и дедупликация
     // (spec §5.2): общие на всё приложение, создаются один раз. Очередь
     // хранится в SQLite и переживает рестарт приложения.
@@ -167,6 +173,26 @@ fun RoyApp() {
         }
     }
 
+    // Разрешение на Wi-Fi Direct (NEARBY_WIFI_DEVICES, Android 13+).
+    // Запрашивается при старте; Wi-Fi Direct недоступен без него.
+    var wifiPermissionGranted by remember { mutableStateOf(false) }
+    val wifiPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        wifiPermissionGranted = granted
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.NEARBY_WIFI_DEVICES
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            wifiPermissionGranted = true
+        } else {
+            wifiPermissionLauncher.launch(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
+    }
+
     // Навигация: openChatId/openDmPeerId — открытый чат или DM-диалог;
     // null → список чатов. showCreateGroup/showJoinGroup — формы входа.
     var openChatId by remember { mutableStateOf<String?>(null) }
@@ -198,7 +224,7 @@ fun RoyApp() {
     }
 
     val chatState = rememberChatState(
-        storage, openChatId ?: "group-1", transport, outbox, dedup,
+        storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
         micPermissionGranted = { micPermissionGranted },
     )
     val createGroupState = rememberCreateGroupState()
@@ -239,6 +265,23 @@ fun RoyApp() {
         }
         onDispose {
             transport.stop()
+        }
+    }
+
+    // Запуск Wi-Fi Direct транспорта после получения разрешений; входящие →
+    // активный чат; drain очереди после подключения (bulk-медиа, spec §4.3).
+    DisposableEffect(wifiTransport, wifiPermissionGranted) {
+        if (wifiPermissionGranted) {
+            wifiTransport.setOnMessageReceived { data ->
+                currentChatState.value.onIncoming(data)
+            }
+            wifiTransport.start(
+                onSuccess = { currentChatState.value.drain() },
+                onError = { _ -> },
+            )
+        }
+        onDispose {
+            wifiTransport.stop()
         }
     }
 
