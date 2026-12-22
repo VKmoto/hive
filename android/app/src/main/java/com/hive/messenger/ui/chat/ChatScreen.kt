@@ -1,5 +1,9 @@
 package com.hive.messenger.ui.chat
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,11 +26,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -38,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +65,8 @@ import com.hive.messenger.core.Dedup
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.Storage
 import com.hive.messenger.core.StoredMessage
+import com.hive.messenger.core.buildFileMessage
+import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
@@ -120,17 +130,26 @@ class ChatState(
         val text = draft.trim()
         if (text.isEmpty()) return
         val payload = text.toByteArray()
-        val nowSec = System.currentTimeMillis() / 1000
-        val message = Message(
-            id = "msg-$nowSec-${messages.value.size}",
-            sender = "me",
-            recipient = chatId,
-            messageType = MessageType.TEXT,
-            priority = Priority.HIGH,
-            payload = payload,
-            sizeBytes = payload.size.toULong(),
-            forwardedFrom = null,
+        enqueue(
+            Message(
+                id = nextMessageId(),
+                sender = "me",
+                recipient = chatId,
+                messageType = MessageType.TEXT,
+                priority = Priority.HIGH,
+                payload = payload,
+                sizeBytes = payload.size.toULong(),
+                forwardedFrom = null,
+            )
         )
+        draft = ""
+    }
+
+    /** Кладёт готовое сообщение в очередь store-and-forward (spec §5.1),
+     *  показывает явное уведомление о drop_oldest, добавляет в ленту и
+     *  запускает drain. Возвращает false, если очередь отказала. */
+    private fun enqueue(message: Message): Boolean {
+        val nowSec = System.currentTimeMillis() / 1000
         // Очередь store-and-forward (spec §5.1): push с явными событиями
         // drop_oldest; молчаливое удаление запрещено. PersistentOutbox.push
         // может бросить исключение (uniffi Result → throws).
@@ -142,7 +161,7 @@ class ChatState(
         } catch (_: Exception) {
             // Ошибка записи очереди — сообщение не потеряно (осталось в
             // ленте как исходящее), но не будет отправлено. Этап 1: допустимо.
-            return
+            return false
         }
         // Сообщение сразу в ленте (исходящее) — статус доставки появится
         // позже (этап 2: delivered_to).
@@ -161,9 +180,13 @@ class ChatState(
             createdAt = nowSec.toULong(),
             deliveryStatus = DeliveryStatus.SENT,
         )
-        draft = ""
         drain()
+        return true
     }
+
+    /** Уникальный id сообщения на основе времени и размера ленты. */
+    private fun nextMessageId(): String =
+        "msg-${System.currentTimeMillis() / 1000}-${messages.value.size}"
 
     /** Записывает голосовую заметку (Opus) и отправляет как [MessageType.Voice]
      *  с приоритетом high (spec §4.2). [pcm16] — 16-бит LE моно PCM с
@@ -179,41 +202,43 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
-        val nowSec = System.currentTimeMillis() / 1000
-        val message = Message(
-            id = "msg-$nowSec-${messages.value.size}",
-            sender = "me",
-            recipient = chatId,
-            messageType = MessageType.VOICE,
-            priority = Priority.HIGH,
-            payload = payload,
-            sizeBytes = payload.size.toULong(),
-            forwardedFrom = null,
+        enqueue(
+            Message(
+                id = nextMessageId(),
+                sender = "me",
+                recipient = chatId,
+                messageType = MessageType.VOICE,
+                priority = Priority.HIGH,
+                payload = payload,
+                sizeBytes = payload.size.toULong(),
+                forwardedFrom = null,
+            )
         )
-        try {
-            val dropped = outbox.push(message)
-            if (dropped.isNotEmpty()) {
-                dropNotice = dropped.first()
-            }
+    }
+
+    /** Отправляет фото: ядро строит [MessageType.PHOTO] с приоритетом bulk
+     *  (spec §4.2, §4.3) — маршрутизация Wi-Fi Direct/gateway/BLE в core.
+     *  Возвращает false при пустом payload или ошибке ядра. */
+    fun sendPhoto(payload: ByteArray): Boolean {
+        if (payload.isEmpty()) return false
+        val message = try {
+            buildPhotoMessage(nextMessageId(), "me", chatId, payload)
         } catch (_: Exception) {
-            return
+            return false
         }
-        storage.insert(message, Direction.OUT, chatId, nowSec.toULong(), DeliveryStatus.SENT)
-        messages.value = messages.value + StoredMessage(
-            id = message.id,
-            sender = message.sender,
-            recipient = message.recipient,
-            messageType = message.messageType,
-            priority = message.priority,
-            payload = message.payload,
-            sizeBytes = message.sizeBytes,
-            forwardedFrom = null,
-            direction = Direction.OUT,
-            chatId = chatId,
-            createdAt = nowSec.toULong(),
-            deliveryStatus = DeliveryStatus.SENT,
-        )
-        drain()
+        return enqueue(message)
+    }
+
+    /** Отправляет файл: ядро строит [MessageType.FILE] с приоритетом bulk
+     *  (spec §4.2). Возвращает false при пустом payload или ошибке ядра. */
+    fun sendFile(payload: ByteArray): Boolean {
+        if (payload.isEmpty()) return false
+        val message = try {
+            buildFileMessage(nextMessageId(), "me", chatId, payload)
+        } catch (_: Exception) {
+            return false
+        }
+        return enqueue(message)
     }
 
     /** Начинает запись голосовой заметки (требует разрешение RECORD_AUDIO,
@@ -393,6 +418,8 @@ fun ChatScreen(state: ChatState) {
             onToggleRecording = {
                 if (state.recording) state.stopRecording() else state.startRecording()
             },
+            onSendPhoto = state::sendPhoto,
+            onSendFile = state::sendFile,
         )
     }
 }
@@ -496,6 +523,8 @@ private fun MessageBubble(
         ) {
             when (message.messageType) {
                 MessageType.VOICE -> VoiceNoteBubble(message)
+                MessageType.PHOTO -> MediaBubble(message, isPhoto = true)
+                MessageType.FILE -> MediaBubble(message, isPhoto = false)
                 else -> Text(
                     text = message.payload.toString(Charsets.UTF_8),
                     style = MaterialTheme.typography.bodyLarge,
@@ -559,6 +588,35 @@ private fun voiceDurationSeconds(payload: ByteArray): Int {
 }
 
 /**
+ * Пузырь медиа-сообщения (фото/файл, spec §4.3): иконка и подпись с
+ * размером. Полноценное отображение фото (thumbnail) и предпросмотр файла
+ * — следующий шаг; здесь базовое представление по типу и размеру.
+ */
+@Composable
+private fun MediaBubble(message: StoredMessage, isPhoto: Boolean) {
+    val sizeKb = message.payload.size / 1024
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (isPhoto) Icons.Filled.Image else Icons.Filled.AttachFile,
+            contentDescription = stringResource(
+                if (isPhoto) R.string.attach_photo_button else R.string.attach_file_button
+            ),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = if (isPhoto) {
+                stringResource(R.string.photo_message_content, sizeKb)
+            } else {
+                stringResource(R.string.file_message_content, sizeKb.toString())
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
  * Индикатор статуса доставки (раздел 5.5): ✓ отправлено, ✓✓ доставлено,
  * ✓✓ (акцентный) прочитано.
  */
@@ -596,8 +654,9 @@ private fun formatTime(epochSeconds: ULong): String {
 
 /**
  * Поле ввода сообщения в стиле Telegram (DESIGN.md §5): скруглённое поле,
- * кнопка микрофона (запись голосовой заметки) слева и круглая кнопка
- * отправки справа. При записи кнопка становится «стоп» (отправка).
+ * кнопки прикрепления фото/файла, кнопка микрофона (запись голосовой
+ * заметки) и круглая кнопка отправки. При записи кнопка становится «стоп»
+ * (отправка), поле ввода скрыто.
  */
 @Composable
 private fun MessageInput(
@@ -608,8 +667,26 @@ private fun MessageInput(
     recordingSeconds: Int,
     canRecord: Boolean,
     onToggleRecording: () -> Unit,
+    onSendPhoto: (ByteArray) -> Boolean,
+    onSendFile: (ByteArray) -> Boolean,
 ) {
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+
+    // Выбор фото: Photo Picker (без разрешения READ_MEDIA_IMAGES, Android
+    // 13+; на старых версиях fallback через GetContent).
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        uri?.let { onSendPhoto(readBytes(context, it)) }
+    }
+    // Выбор файла: SAF GetContent (без разрешения READ_EXTERNAL_STORAGE).
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        uri?.let { onSendFile(readBytes(context, it)) }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -617,6 +694,25 @@ private fun MessageInput(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Кнопки прикрепления медиа (фото/файл). Скрыты во время записи.
+        if (!recording) {
+            IconButton(onClick = {
+                photoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }) {
+                Icon(
+                    Icons.Filled.Image,
+                    contentDescription = stringResource(R.string.attach_photo_button),
+                )
+            }
+            IconButton(onClick = { filePicker.launch("*/*") }) {
+                Icon(
+                    Icons.Filled.AttachFile,
+                    contentDescription = stringResource(R.string.attach_file_button),
+                )
+            }
+        }
         // Кнопка голосовой записи: микрофон → стоп (отправка). При записи
         // поле ввода скрыто, показывается индикатор длительности.
         if (recording) {
@@ -697,3 +793,12 @@ private fun MessageInput(
         }
     }
 }
+
+/** Читает содержимое [uri] в байты (для выбранных фото/файлов). Пустой
+ *  массив, если прочитать не удалось. */
+private fun readBytes(context: android.content.Context, uri: Uri): ByteArray =
+    try {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+    } catch (_: Exception) {
+        ByteArray(0)
+    }
