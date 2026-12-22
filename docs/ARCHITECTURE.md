@@ -3,7 +3,7 @@
 Актуальное состояние проекта. Источник истины по требованиям — [Спецификация v2.6](spec-v2.1.md) (v2.3 + патч v2.4 «конвейер плагинов» + патч v2.6 «решения этапа 1 + BYO GitHub»).
 Правила работы — [AGENTS.md](../AGENTS.md).
 
-Статус: **этап 1 — логика ядра** (см. дорожную карту в разделе 5).
+Статус: **этап 2 — криптография, DM, голос/медиа и Telegram-UI** (см. дорожную карту в разделе 5).
 
 ## 1. Общая схема
 
@@ -25,7 +25,7 @@
 
 ## 2. Rust-ядро `core/`
 
-Пакет `roy-core`, edition 2021. Зависимости: serde, serde_json, uniffi (proc-macros + CLI), qrcode (QR-генерация), rusqlite (SQLite-хранилище, фича `bundled`); dev-зависимости: proptest.
+Пакет `roy-core`, edition 2021, лицензия Apache-2.0. Зависимости: serde, serde_json, uniffi (proc-macros + CLI), qrcode (QR-генерация), rusqlite (SQLite-хранилище, фича `bundled`), aes-gcm + pbkdf2 + getrandom (криптография), opus-pure (чистый Rust Opus-кодек для голосовых заметок); dev-зависимости: proptest.
 
 ### 2.1 Интеграция с Kotlin через uniffi
 
@@ -42,9 +42,7 @@
   - AGP автоматически упаковывает `.so` в APK.
 - **Зависимости Kotlin-клиента**: JNA 5.19.1 (FFI мост), kotlinx-coroutines-core 1.6.4 (async support).
 
-### 2.2 Реализовано (этап 1 — логика ядра)
-
-Реализовано (этап 1 — логика ядра):
+### 2.2 Реализовано (этапы 1–2 — логика ядра)
 
 - `src/types.rs` — контракты данных спецификации:
   - `MessageType` — все типы сообщений из spec §4.1 (контентные, служебные, игровые) с методом `default_priority()`;
@@ -54,27 +52,33 @@
   - псевдонимы `PeerId`, `GroupId`, `MessageId` (единый peer_id для mesh и релея, spec §2.3).
 - `src/message.rs` — `Message` (id, sender, recipient, тип, приоритет, payload, size, метаданные пересылки) и `Dedup` — реестр дедупликации по `MessageId` (spec §2.3, §5.2). Экспортирован в Kotlin как uniffi-объект (`Mutex`-паттерн).
 - `src/queue.rs` — `Outbox`: очередь store-and-forward с ограничениями spec §5.1 (500 сообщений / 2 МиБ / 50 на получателя), `drop_oldest` с явными событиями `DropEvent` (молчаливое удаление запрещено), `QueueLimits` (уменьшается пользователем), `next`/`pop_next` — high первым, затем bulk (spec §4.2).
-- `src/persistent_queue.rs` — `PersistentOutbox`: персистентная очередь store-and-forward в SQLite (таблица `outbox`), переживает рестарт приложения (spec §5.1.1). `push` возвращает события `drop_oldest`, `pop_next` — high первым затем bulk, `drop_expired` — TTL 7 дней с событиями `DropReason::Expired`. Используется в боевом пути чата (вместо内存ного `Outbox`).
+- `src/persistent_queue.rs` — `PersistentOutbox`: персистентная очередь store-and-forward в SQLite (таблица `outbox`), переживает рестарт приложения (spec §5.1.1). `push` возвращает события `drop_oldest`, `pop_next` — high первым затем bulk, `drop_expired` — TTL 7 дней с событиями `DropReason::Expired`. Используется в боевом пути чата (вместо `Outbox` в памяти).
 - `src/routing.rs` — `route()`: выбор транспорта по приоритету и типу (spec §4.2, §4.3): high → BLE; фото/файлы → Wi-Fi Direct, иначе BLE; короткое видео → Wi-Fi Direct → gateway → `VideoBlocked` (диалог отмены). Экспортирован в Kotlin: `TransportAvailability` (Record), `Route` (Enum с данными → sealed class), `VideoBlockedReason` (Enum), функция `route()`.
 - `src/groups.rs` — группы и вход по паролю (spec §3): `Group` (участники, эпоха ключа, лимит 50), `join()` с `JoinResult` (plain-enum: Ok/WrongPassword/GroupFull — uniffi экспортирует в Kotlin как enum class), `rotate()`/`change_password()` → `KeyRotation`, `GroupInvite` (содержимое QR), `create_invite()` (генерация приглашения), `generate_invite_qr()` (QR-матрица через qrcode crate). Экспортированы в Kotlin: `Group` как uniffi-объект (`Mutex`-паттерн, `usize`→`u64`, итератор→`Vec`), `JoinResult`/`QrError` как enum (`JoinResult` — plain enum, `QrError` — uniffi::Error), `GroupInvite`/`KeyRotation`/`QrMatrix` как Record, функции `create_invite`/`generate_invite_qr`.
 - `src/wire.rs` — компактный бинарный wire-формат для `Message` (spec §2.3, §5.3): `encode_message`/`decode_message`, little-endian, строгая проверка (Truncated, InvalidUtf8, UnknownMessageType/Priority, InconsistentSize, TrailingBytes). Экспортированы в Kotlin как uniffi-функции.
 - `src/storage.rs` — локальное хранилище сообщений (spec §2.2): `Storage` (uniffi-объект, `Mutex<Connection>`), таблица `messages` с индексом `(chat_id, created_at)`, `Direction` (In/Out), `StoredMessage` (Record), `ChatSummary` (Record: chat_id, message_count, last_message_at), `StorageError` (uniffi::Error). Методы: `open(path)`, `insert(message, direction, chat_id, created_at)`, `list(chat_id, limit)`, `count()`, `list_chats()`. Payload — BLOB, метаданные пересылки — JSON. Экспортированы в Kotlin: `Storage` как объект, `Direction`/`StoredMessage`/`ChatSummary`/`StorageError`.
-- Тесты: юнит-тесты соответствия констант и приоритетов; property-based тесты (proptest) — очередь соблюдает все три ограничения и явно регистрирует каждое удаление; передача забирает high первым, затем bulk (идея контрактного подхода Rattle, spec §2.2).
+- `src/crypto.rs` — криптография mesh-пакетов (spec §7): AES-256-GCM с AAD = байты `message_id` (шифрпривязан к id, подмена id без ключа делает пакет нечитаемым), формат `[nonce (12) || ciphertext || tag (16)]`. `derive_group_key`/`derive_dm_key` — вывод ключа через PBKDF2-HMAC-SHA256 (100 000 итераций, префикс соли версионирует схему). `encrypt_message`/`decrypt_message` и `encrypt_message_payload`/`decrypt_message_payload`. `CryptoError` — plain-enum (uniffi экспортирует варианты в Kotlin как `enum class`; урок: `#[derive(uniffi::Error)]` enum в Kotlin не экспортирует варианты).
+- `src/direct_message.rs` — личные сообщения (DM, spec §7): отдельная сущность `DirectMessage` (id, sender, recipient, payload, createdAt) с шифрованием ключом пары; `DirectMessageStore` (uniffi-объект, SQLite) — `insert`/`list`/`list_peers` (сводка партнёров `PeerSummary`). DM не читаются ботом; доступ к чужим DM технически невозможен.
+- `src/voice.rs` — голосовые заметки (spec §4.1): `encode_voice_note`/`decode_voice_note` через **opus-pure 0.2** (чистый Rust, настоящий Opus). Кадры по 20 мс, `Application::Voip`, 32 кбит/с моно / 64 кбит/с стерео; payload `[magic "ROYV" || duration u32 || rate u32 || channels u16 || packet_count u16 || (len u16 || packet)*]`. `build_voice_message` — `MessageType::Voice` с приоритетом high. Лимит 5 минут. `VoiceError`/`VoiceAudio` — plain-enum/Record для uniffi.
+- `src/media.rs` — медиа-сообщения (spec §4.1, §4.3): `build_photo_message`/`build_file_message`/`build_video_message` — `MessageType::Photo`/`File`/`ShortVideo` с приоритетом **bulk**. Видео проверяется по лимитам §4.3 (`limits::MAX_VIDEO_DURATION` 60 с, `MAX_VIDEO_BYTES` 50 МиБ). `MediaError` — plain-enum.
+- Тесты: юнит-тесты соответствия констант и приоритетов; property-based тесты (proptest) — очередь соблюдает все три ограничения и явно регистрирует каждое удаление; передача забирает high первым, затем bulk (идея контрактного подхода Rattle, spec §2.2); тесты crypto roundtrip, DM, voice encode/decode, media-лимитов.
 
-Планируется (этапы 2–4): controlled-flooding с TTL, криптография (AES-GCM / ChaCha20-Poly1305), BLE/Wi-Fi Direct транспорты, gateway, публичный релей.
+Планируется (этапы 3–4): controlled-flooding с TTL, Wi-Fi Direct транспорт, gateway, публичный релей, delivered_to.
 
 ## 3. Android-клиент `android/`
 
 - Стек: Kotlin 2.0.21, Jetpack Compose (BOM 2024.11), AGP 8.7.2, Gradle 8.9 (устанавливается CI-экшеном, wrapper в репозитории не нужен), JVM target 17.
 - `minSdk 26`, `targetSdk 35`, `compileSdk 35` (spec §10).
 - `applicationId = com.hive.messenger`, пакет `com.hive.messenger`.
-- `AndroidManifest.xml`: права BLE (Android 12+ `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` и legacy до API 30), Wi-Fi Direct/Aware (`NEARBY_WIFI_DEVICES` с `neverForLocation`), INTERNET. Транспорты объявлены `<uses-feature required="false">` — fallback на BLE (spec §10).
-- `MainActivity` + `RoyApp` — корневой экран этапа 1: список чатов (`ChatsScreen`) и экран чата (`ChatScreen`) с навигацией список↔чат; запуск `BleTransport` с runtime-разрешениями BLE (Android 12+ `BLUETOOTH_SCAN`/`CONNECT`, legacy `ACCESS_FINE_LOCATION`); входящие сообщения маршрутизируются в активный чат; плюс smoke-тест связки Kotlin ↔ Rust (`Outbox`, `route()`, `Group`, `Dedup`, `encodeMessage`/`decodeMessage`, `createInvite`/`generateInviteQr`) через uniffi/JNA.
+- `AndroidManifest.xml`: права BLE (Android 12+ `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` и legacy до API 30), Wi-Fi Direct/Aware (`NEARBY_WIFI_DEVICES` с `neverForLocation`), INTERNET, камера (QR-вход), микрофон (`RECORD_AUDIO`, голосовые заметки). Транспорты объявлены `<uses-feature required="false">` — fallback на BLE (spec §10).
+- `MainActivity` + `RoyApp` — корневой экран: список чатов (`ChatsScreen`) и экран чата (`ChatScreen`) с навигацией список↔чат; DM-диалог (`DmScreen`); запуск `BleTransport` с runtime-разрешениями BLE (Android 12+ `BLUETOOTH_SCAN`/`CONNECT`, legacy `ACCESS_FINE_LOCATION`), плюс runtime-разрешения камеры (QR-вход) и микрофона (голосовые заметки); входящие сообщения маршрутизируются в активный чат; плюс smoke-тест связки Kotlin ↔ Rust (`Outbox`, `route()`, `Group`, `Dedup`, `encodeMessage`/`decodeMessage`, `createInvite`/`generateInviteQr`) через uniffi/JNA.
 - `transport/` — BLE-транспорт (spec §2.1): `RoyBleProfile` (UUID сервиса/характеристик), `BleFraming` (кадрирование под MTU: 1 байт заголовок + до 127 байт данных, бит продолжения), `BleTransport` (simultaneous: GATT-сервер с RX/TX характеристиками + клиент сканирование/подключение, advertising через `BluetoothLeAdvertiser`). Связан с чатом: `ChatState.send()` → `encodeMessage` → `transport.send`; входящий байт-массив → `decodeMessage` → `Storage.insert` → лента (A.2b).
 - `ui/chats/` — список чатов: `ChatsScreen` (карточки чатов из `Storage.list_chats`, кнопка «Создать группу»), `ChatsState`.
-- `ui/chat/` — экран чата: `ChatScreen` (лента `LazyColumn` с пузырями, поле ввода с `imePadding` и haptic, баннер drop_oldest), `ChatState` (send → `PersistentOutbox.push` с явными событиями drop + `drain()` → `popNext` → `encodeMessage` → `transport.send`; onIncoming → `decodeMessage` → `Dedup.insert` → `Storage.insert` + лента; spec §5.1.1/§5.2.1).
+- `ui/chat/` — экран чата: `ChatScreen` (лента `LazyColumn` с Telegram-пузырями: группировка по отправителю, «хвостик» у последнего в серии, время + статус ✓/✓✓, аватар-палитра), поле ввода с кнопками прикрепления фото/файла, записью голоса и отправкой; баннер drop_oldest; диалог отмены видео (`VideoBlocked`, spec §4.3). `ChatState` (send → `PersistentOutbox.push` с явными событиями drop + `drain()` → `popNext` → `encodeMessage` → `transport.send`; onIncoming → `decodeMessage` → `Dedup.insert` → `Storage.insert` + лента; spec §5.1.1/§5.2.1). Голосовая запись: `audio/VoiceRecorder` (AudioRecord PCM 16-бит → f32) → `encodeVoiceNote` → `MessageType::Voice` (high). Медиа: `PickVisualMedia` (фото) / `GetContent` (файл) → `buildPhotoMessage`/`buildFileMessage`/`buildVideoMessage` (bulk) → очередь; видео проходит проверку `route()` и при `VideoBlocked` показывает диалог отмены.
 - `ui/create/` — создание группы: `CreateGroupScreen` (название + пароль → `Group` + `createInvite` + `generateInviteQr`), `QrCodeView` (QR-матрица на Canvas, row-major булев массив), `CreateGroupState`.
 - `ui/join/` — вход по QR (spec §3): `JoinGroupScreen` (CameraX PreviewView + ImageAnalysis → ZXing-декодер → `parseInviteQr` → ввод пароля → `Group.join`), `InviteQr` (парсинг JSON-содержимого QR), `JoinGroupState`. TODO: синхронизация состояния группы между устройствами (этап 2).
+- `ui/dm/` — экран личных сообщений (DM, spec §7): `DmScreen`/`DmState` (`DirectMessageStore.insert`/`list`), пузыри DM в Telegram-стиле, поле ввода; DM-партнёры показываются в едином списке чатов (`ChatsScreen`).
+- `audio/` — `VoiceRecorder`: захват PCM 16-бит LE моно с микрофона через `AudioRecord` (поток чтения в daemon-потоке, буферизация), `toFloatArray` (16-бит → f32 [-1,1]) для ядра; требует разрешение `RECORD_AUDIO`.
 - **Подпись**: debug — стандартный debug-ключ Android SDK; release — стабильный PKCS12-keystore из CI-секретов (`KEYSTORE_BASE64` и др.), чтобы APK переустанавливался на телефоне без ошибок подписи. Ключ генерируется скриптом `.signing/gen_key.py` (PKCS12, RSA-2048, CN=roy) и хранится вне репозитория (`.signing/` в `.gitignore`); в репозиторий кладётся только шаблон `github-secrets.txt` для ручного добавления секретов.
 - **i18n**: строки в `res/values/strings.xml` (английский, по умолчанию) и `res/values-ru/strings.xml` (русский). Захардкоженные строки в коде запрещены — все тексты только через ресурсы. Правила — AGENTS.md §2.
 
@@ -97,10 +101,11 @@ Android SDK присутствует в образах ubuntu-latest runner'ов
 ## 5. Дорожная карта (spec §11)
 
 - [x] Этап 0 — скелет: спецификация, структура репозитория, CI, контракты ядра, i18n-фундамент
-- [~] Этап 1 (MVP): логика ядра (очередь, дедупликация, маршрутизация, группы) и экспорт в Kotlin — готово; BLE-транспорт, QR + пароль, UI — впереди
-- [ ] Этап 2 — медиа: фото/файлы через Wi-Fi Direct; bulk-очередь; приоритеты
+- [x] Этап 1 (MVP): логика ядра (очередь, дедупликация, маршрутизация, группы) и экспорт в Kotlin; BLE-транспорт, QR + пароль, Telegram-UI, хранилище — готово
+- [x] Этап 2 (частично): криптография mesh-пакетов AES-GCM, DM, голосовые заметки (Opus), медиа (фото/файлы), bulk-очередь, диалог отмены видео — готово
+- [ ] Этап 2 (остаток): delivered_to (статус доставки от получателя), шифрование DM с привязкой к паролю группы, синхронизация состояния группы между устройствами
 - [ ] Этап 3 — гибрид: динамический gateway; публичный релей (TTL 72 ч); связь с удалёнными; отмена видео без Wi-Fi Direct/gateway
-- [ ] Этап 4 — видео ≤1 мин / ≤50 МБ через Wi-Fi Direct или релей
+- [ ] Этап 4 — видео ≤1 мин / ≤50 МБ через Wi-Fi Direct или релей (клиентский транспорт видео)
 - [ ] Этап 5 — LLM-бот: ключ пользователя, область видимости, ответ только на прямое обращение
 - [ ] Этап 6 — игровой headless-API: send/onMessage/getHistory/sendDM/onPeerState
 - [ ] Этап 7 — плагины игр: APK, DexClassLoader, подпись, UI в контейнере хоста, передача APK через mesh
@@ -115,5 +120,6 @@ Android SDK присутствует в образах ubuntu-latest runner'ов
 ## 6. Открытые вопросы
 
 - ~~Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI.~~ **Решено**: uniffi proc-macros + rust-android-gradle, генерация биндингов при сборке (см. §2.1).
-- Реализация BLE-транспорта и store-and-forward поверх ядра (этап 1 MVP).
+- ~~Реализация BLE-транспорта и store-and-forward поверх ядра (этап 1 MVP).~~ **Готово**: BLE-транспорт, очередь, дедупликация, хранилище (этап 1).
 - Версии экшенов и инструментов фиксируются в CI и обновляются осознанно (deprecation-предупреждения отслеживаются).
+- Хранение медиа-payload в SQLite: сейчас payload хранится как BLOB в `Storage`/`PersistentOutbox`; при росте объёмов — вынос в файловое хранилище со ссылкой в БД (этап 3).

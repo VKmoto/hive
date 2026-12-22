@@ -34,7 +34,7 @@ Push в `main` или pull request запускает workflow **CI**:
 
 ## Статус
 
-Этап 1 — логика ядра + интеграция с Kotlin. Этапы разработки — раздел 11 спецификации v2.1:
+Этап 1 (ядро + интеграция) и этап 2 (криптография, DM, голос/медиа, Telegram-UI) — логика ядра и клиент. Этапы разработки — раздел 11 спецификации v2.1:
 
 - [x] Спецификация v2.6 зафиксирована (v2.3 + патч v2.4 «конвейер плагинов» + патч v2.6 «решения этапа 1 + BYO GitHub»)
 - [x] Структура репозитория, CI, Git
@@ -42,15 +42,22 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
 - [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinResult`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
+- [x] Криптография mesh-пакетов (spec §7): AES-256-GCM с AAD = `message_id`, PBKDF2-вывод ключа группы/DM
+- [x] Личные сообщения (DM, spec §7): `DirectMessage` + `DirectMessageStore` (SQLite), шифрование ключом пары
+- [x] Голосовые заметки (spec §4.1): Opus через opus-pure (`encode_voice_note`/`decode_voice_note`), `build_voice_message` (high)
+- [x] Медиа (spec §4.1, §4.3): `build_photo_message`/`build_file_message`/`build_video_message` (bulk), лимиты видео 60 с / 50 МБ
 - [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
 - [x] QR-генерация для входа в группу: `create_invite` + `generate_invite_qr` (матрица модулей, `QrMatrix`)
 - [x] Локальное хранилище сообщений: `Storage` (SQLite/rusqlite bundled, история чатов, `Direction`/`StoredMessage`/`ChatSummary`)
-- [x] UI чата: список чатов (`list_chats`/`ChatsScreen`) и экран чата (`ChatScreen`) с навигацией
+- [x] UI чата в стиле Telegram: пузыри с группировкой и «хвостиком», время + статус ✓/✓✓, аватар-палитра, единый список чатов с DM-партнёрами
+- [x] Голосовая запись: `VoiceRecorder` (AudioRecord PCM) → Opus-кодирование ядром → отправка как Voice (high)
+- [x] Прикрепление фото/файла: Photo Picker / SAF GetContent → bulk-очередь; видео через проверку `route()` с диалогом отмены (spec §4.3)
 - [x] Создание группы: экран `CreateGroupScreen` (название + пароль) и QR-рендер матрицы на Canvas (`QrCodeView`)
 - [x] Связка BLE-транспорта с чатом: отправка через `PersistentOutbox` (персистентная store-and-forward в SQLite, spec §5.1.1) + `Dedup` (дедупликация, spec §5.2.1) + `transport.send`; drop_oldest с явным уведомлением в UI
 - [x] Вход по QR: `JoinGroupScreen` (CameraX + ZXing-декодер, парсинг JSON-приглашения, ввод пароля)
-- [ ] Этап 1 (MVP) продолжение: синхронизация состояния группы между устройствами (этап 2 — криптография)
-- [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
+- [x] DM-диалог: `DmScreen` (лента личных сообщений, `DirectMessageStore`)
+- [ ] Этап 2 (остаток): delivered_to (статус доставки от получателя), привязка DM-ключей к паролю группы, синхронизация состояния группы между устройствами
+- [ ] Этапы 3–9: гибрид/gateway, видео через Wi-Fi Direct/релей, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 - [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)
 - [ ] Этапы 11–14: орфография, гео-каналы, транскрибация, AI-диспетчер шума (spec §15)
 
@@ -59,9 +66,9 @@ Push в `main` или pull request запускает workflow **CI**:
 1. ~~Подключить Rust-ядро к клиенту: uniffi-биндинги + cargo-ndk (C-ABI), Gradle-плагин для сборки `.so`.~~ **Готово**: uniffi 0.33 proc-macros + rust-android-gradle 0.10.0, биндинги генерируются при сборке, smoke-тест в UI.
 2. ~~Экспортировать маршрутизацию, группы и дедупликацию в Kotlin.~~ **Готово**: `route()`, `Group`/`JoinError`/`GroupInvite`/`KeyRotation`, `Dedup` — всё доступно клиенту через uniffi.
 3. ~~Реализовать BLE-транспорт и wire-формат для `Message`.~~ **Готово**: `encode_message`/`decode_message` + `RoyBleProfile`/`BleFraming`/`BleTransport` (advertising через `BluetoothLeAdvertiser`, GATT-сервер + клиент).
-4. ~~UI чата: список чатов, отправка/получение сообщений (spec §11).~~ **Готово**: `list_chats`/`ChatsScreen` + `ChatScreen` с навигацией список↔чат.
-5. ~~Создание группы: экран + QR-рендер на Canvas.~~ **Готово**: `CreateGroupScreen` + `QrCodeView` (Canvas, без PNG).
-6. Вход по QR + паролю (CameraX + свой декодер), связка транспорта с хранилищем.
+4. ~~UI чата: список чатов, отправка/получение сообщений (spec §11).~~ **Готово**: Telegram-пузыри, `ChatsScreen` + `ChatScreen` с навигацией список↔чат.
+5. ~~Голосовые заметки и медиа (spec §4.1, §4.3).~~ **Готово**: Opus-запись (`VoiceRecorder` + opus-pure), прикрепление фото/файлов (bulk-очередь), диалог отмены видео.
+6. Этап 3: delivered_to (статус доставки от получателя), Wi-Fi Direct транспорт, gateway/релей, синхронизация состояния группы.
 
 ## Пакетные имена
 
