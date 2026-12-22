@@ -60,6 +60,7 @@ import com.hive.messenger.ui.dm.rememberDmState
 import com.hive.messenger.ui.join.JoinGroupScreen
 import com.hive.messenger.ui.join.rememberJoinGroupState
 import com.hive.messenger.core.DirectMessageStore
+import com.hive.messenger.core.GroupVault
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
@@ -141,6 +142,13 @@ fun RoyApp() {
     val dmStore = remember {
         val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
         DirectMessageStore.open(dbPath, "group-1", 0u, "")
+    }
+
+    // Хранилище учётных данных групп (spec §7): group_id, пароль, эпоха.
+    // Нужно для вывода ключа шифрования mesh-пакетов при каждом запуске.
+    val groupVault = remember {
+        val dbPath = context.getDatabasePath("roy_vault.db").absolutePath
+        GroupVault.open(dbPath)
     }
 
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
@@ -226,9 +234,10 @@ fun RoyApp() {
     val chatState = rememberChatState(
         storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
         micPermissionGranted = { micPermissionGranted },
+        groupVault = groupVault,
     )
-    val createGroupState = rememberCreateGroupState()
-    val joinGroupState = rememberJoinGroupState()
+    val createGroupState = rememberCreateGroupState(groupVault)
+    val joinGroupState = rememberJoinGroupState(groupVault)
     val dmState = rememberDmState(dmStore, "me")
 
     // Разрешение на камеру (QR-сканер входа в группу, spec §3).

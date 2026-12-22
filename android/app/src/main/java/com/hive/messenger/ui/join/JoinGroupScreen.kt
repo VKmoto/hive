@@ -45,6 +45,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
+import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.JoinResult
 import java.util.concurrent.Executors
 
@@ -62,8 +63,13 @@ enum class JoinErrorKind {
  * Состояние экрана входа по QR (spec §3, раздел A.4).
  *
  * Сканер QR-кода → парсинг [InviteQrContent] → ввод пароля → вход в группу.
+ *
+ * После входа сохраняет учётные данные (group_id, password, epoch)
+ * в [GroupVault] — нужно для вывода ключа шифрования mesh-пакетов.
  */
-class JoinGroupState {
+class JoinGroupState(
+    private val vault: GroupVault? = null,
+) {
     var invite by mutableStateOf<InviteQrContent?>(null)
     var password by mutableStateOf("")
     var error by mutableStateOf<JoinErrorKind?>(null)
@@ -88,6 +94,8 @@ class JoinGroupState {
                 JoinResult.OK -> {
                     joinedGroupId = inv.groupId
                     error = null
+                    // Сохраняем учётные данные для вывода ключа шифрования.
+                    vault?.save(inv.groupId, password, inv.epoch.toInt())
                     return null
                 }
                 JoinResult.WRONG_PASSWORD -> {
@@ -107,8 +115,8 @@ class JoinGroupState {
 }
 
 @Composable
-fun rememberJoinGroupState(): JoinGroupState {
-    return remember { JoinGroupState() }
+fun rememberJoinGroupState(vault: GroupVault? = null): JoinGroupState {
+    return remember(vault) { JoinGroupState(vault) }
 }
 
 /**

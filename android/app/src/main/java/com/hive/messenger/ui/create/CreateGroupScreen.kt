@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
+import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.QrMatrix
 import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.generateInviteQr
@@ -53,8 +54,13 @@ enum class CreateGroupError {
  *
  * Создаёт [Group] с паролем и генерирует [QrMatrix] для входа.
  * QR-матрица рендерится на Canvas (без PNG-кодирования, DESIGN.md §5).
+ *
+ * После создания сохраняет учётные данные (group_id, password, epoch)
+ * в [GroupVault] — нужно для вывода ключа шифрования mesh-пакетов.
  */
-class CreateGroupState {
+class CreateGroupState(
+    private val vault: GroupVault? = null,
+) {
     var groupName by mutableStateOf("")
     var password by mutableStateOf("")
     var qrMatrix by mutableStateOf<QrMatrix?>(null)
@@ -73,6 +79,8 @@ class CreateGroupState {
             val invite = createInvite(group.groupId(), group.epoch())
             qrMatrix = generateInviteQr(invite)
             error = null
+            // Сохраняем учётные данные для вывода ключа шифрования.
+            vault?.save(group.groupId(), pwd, group.epoch().toInt())
         } catch (e: Exception) {
             error = CreateGroupError.Failed
         }
@@ -80,8 +88,8 @@ class CreateGroupState {
 }
 
 @Composable
-fun rememberCreateGroupState(): CreateGroupState {
-    return remember { CreateGroupState() }
+fun rememberCreateGroupState(vault: GroupVault? = null): CreateGroupState {
+    return remember(vault) { CreateGroupState(vault) }
 }
 
 /**

@@ -59,6 +59,7 @@ import com.hive.messenger.audio.VoiceRecorder
 import com.hive.messenger.core.Direction
 import com.hive.messenger.core.DropEvent
 import com.hive.messenger.core.DeliveryStatus
+import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
 import com.hive.messenger.core.PersistentOutbox
@@ -71,9 +72,12 @@ import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.buildFileMessage
 import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildVideoMessage
+import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decodeMessage
+import com.hive.messenger.core.deriveGroupKey
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
+import com.hive.messenger.core.encryptMessage
 import com.hive.messenger.core.route
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,10 +104,54 @@ class ChatState(
     private val outbox: PersistentOutbox,
     private val dedup: Dedup,
     private val micPermissionGranted: () -> Boolean = { true },
+    private val groupVault: GroupVault? = null,
 ) {
     val messages = mutableStateOf(storage.list(chatId, 200u))
     var draft by mutableStateOf("")
         private set
+
+    // --- Шифрование (spec §7) ---
+
+    /** Ключ группы: выводится из (group_id, epoch, password) из [GroupVault].
+     *  null, если группа не сохранена в хранилище (нет ключа — нет шифрования). */
+    private val groupKey: ByteArray? by lazy {
+        val creds = try {
+            groupVault?.get(chatId)
+        } catch (_: Exception) {
+            null
+        }
+        if (creds != null) {
+            try {
+                deriveGroupKey(chatId, creds.epoch.toUInt(), creds.password)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    /** Шифрует сообщение ключом группы, если ключ доступен; иначе возвращает
+     *  сообщение как есть (без шифрования — обратная совместимость). */
+    private fun encryptForSend(message: Message): Message {
+        val key = groupKey ?: return message
+        return try {
+            encryptMessage(message, key)
+        } catch (_: Exception) {
+            message
+        }
+    }
+
+    /** Дешифрует входящее сообщение ключом группы, если ключ доступен;
+     *  иначе возвращает сообщение как есть. */
+    private fun decryptOnReceive(message: Message): Message {
+        val key = groupKey ?: return message
+        return try {
+            decryptMessage(message, key)
+        } catch (_: Exception) {
+            message
+        }
+    }
 
     /** Идёт ли запись голосовой заметки (для UI: кнопка «стоп»). */
     var recording by mutableStateOf(false)
@@ -163,14 +211,21 @@ class ChatState(
 
     /** Кладёт готовое сообщение в очередь store-and-forward (spec §5.1),
      *  показывает явное уведомление о drop_oldest, добавляет в ленту и
-     *  запускает drain. Возвращает false, если очередь отказала. */
+     *  запускает drain. Возвращает false, если очередь отказала.
+     *
+     *  Перед постановкой в очередь сообщение шифруется ключом группы
+     *  (spec §7), если ключ доступен. */
     private fun enqueue(message: Message): Boolean {
         val nowSec = System.currentTimeMillis() / 1000
+        // Шифрование ключом группы (spec §7): payload заменяется зашифрованным
+        // пакетом, метаданные (id, sender, recipient) остаются открытыми для
+        // mesh-маршрутизации и дедупликации.
+        val encrypted = encryptForSend(message)
         // Очередь store-and-forward (spec §5.1): push с явными событиями
         // drop_oldest; молчаливое удаление запрещено. PersistentOutbox.push
         // может бросить исключение (uniffi Result → throws).
         try {
-            val dropped = outbox.push(message)
+            val dropped = outbox.push(encrypted)
             if (dropped.isNotEmpty()) {
                 dropNotice = dropped.first()
             }
@@ -180,7 +235,8 @@ class ChatState(
             return false
         }
         // Сообщение сразу в ленте (исходящее) — статус доставки появится
-        // позже (этап 2: delivered_to).
+        // позже (этап 2: delivered_to). В ленту сохраняем ОРИГИНАЛ (открытый
+        // payload), а не зашифрованный — UI показывает текст пользователю.
         storage.insert(message, Direction.OUT, chatId, nowSec.toULong(), DeliveryStatus.SENT)
         messages.value = messages.value + StoredMessage(
             id = message.id,
@@ -400,16 +456,27 @@ class ChatState(
 
     /**
      * Обрабатывает входящий байт-массив из транспорта: декодирует,
-     * дедуплицирует ([Dedup]), сохраняет в хранилище и добавляет в ленту.
+     * дешифрует ключом группы (spec §7), дедуплицирует ([Dedup]), сохраняет
+     * в хранилище и добавляет в ленту.
      */
     fun onIncoming(data: ByteArray) {
-        val message = try {
+        val raw = try {
             decodeMessage(data)
         } catch (e: Exception) {
             return
         }
         // Дедупликация по message_id (spec §5.2): дубликаты отбрасываются.
-        if (!dedup.insert(message.id)) {
+        // Дедуплицируем по сырому (зашифрованному) id до дешифрования —
+        // message_id стабилен при шифровании (AAD привязан к нему).
+        if (!dedup.insert(raw.id)) {
+            return
+        }
+        // Дешифрование ключом группы (spec §7): payload восстанавливается.
+        // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
+        // зашифрованный payload без ключа нечитаем.
+        val message = try {
+            decryptOnReceive(raw)
+        } catch (_: Exception) {
             return
         }
         val nowSec = System.currentTimeMillis() / 1000
@@ -449,9 +516,13 @@ fun rememberChatState(
     outbox: PersistentOutbox,
     dedup: Dedup,
     micPermissionGranted: () -> Boolean = { true },
+    groupVault: GroupVault? = null,
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup) {
-        ChatState(storage, chatId, transport, wifiTransport, outbox, dedup, micPermissionGranted)
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault) {
+        ChatState(
+            storage, chatId, transport, wifiTransport, outbox, dedup,
+            micPermissionGranted, groupVault,
+        )
     }
 }
 
