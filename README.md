@@ -40,7 +40,7 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Структура репозитория, CI, Git
 - [x] Rust-ядро: контракты данных, очередь store-and-forward, дедупликация, маршрутизация
 - [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
-- [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinError`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
+- [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinResult`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
 - [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
 - [x] QR-генерация для входа в группу: `create_invite` + `generate_invite_qr` (матрица модулей, `QrMatrix`)
