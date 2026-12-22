@@ -5,13 +5,14 @@
 //! Этап 1 (логика ядра): группы и ротация ключей (раздел 3),
 //! очередь store-and-forward (раздел 5.1), дедупликация (разделы 2.3, 5.2),
 //! маршрутизация по приоритетам и транспортам (разделы 4.2, 4.3).
-//! Криптография, хранилище и транспортный слой — этапы 2–4 раздела 11
-//! спецификации.
+//! Этап 2: криптография mesh-пакетов AES-GCM (раздел 7), DM, медиа.
+//! Хранилище и транспортный слой — этапы 2–4 раздела 11 спецификации.
 
 // uniffi: defines the UniFfiTag scaffolding at the crate root, required by
 // all derive macros in this crate (Record, Enum, Object) and #[uniffi::export].
 uniffi::setup_scaffolding!();
 
+pub mod crypto;
 pub mod groups;
 pub mod message;
 pub mod persistent_queue;
@@ -21,6 +22,10 @@ pub mod storage;
 pub mod types;
 pub mod wire;
 
+pub use crypto::{
+    decrypt_message, decrypt_message_payload, derive_group_key, encrypt_message,
+    encrypt_message_payload, CryptoError,
+};
 pub use groups::{
     create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
     QrMatrix,

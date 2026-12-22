@@ -1,0 +1,268 @@
+//! Криптография mesh-пакетов (спецификация v2.1, раздел 7).
+//!
+//! Базовый уровень достаточен (раздел 7): AES-256-GCM для mesh-пакетов,
+//! ключ группы выводится из пароля группы и эпохи ключа (разделы 3, 7).
+//!
+//! ## Вывод ключа
+//!
+//! [`derive_group_key`] — PBKDF2-HMAC-SHA256 с 100 000 итераций:
+//!
+//! - пароль — пароль группы (раздел 3);
+//! - соль — `roy-group-key-v1:<group_id>:<epoch>` (привязка к группе и эпохе:
+//!   ротация пароля/состава меняет эпоху, следовательно и ключ);
+//! - результат — 32 байта (AES-256).
+//!
+//! ## Шифрование пакета
+//!
+//! [`encrypt_message_payload`] шифрует payload [`Message`] через AES-256-GCM:
+//!
+//! - nonce — 12 случайных байт (getrandom);
+//! - AAD — байты `message_id`: шифрпривязан к идентификатору сообщения,
+//!   подмена id без ключа делает пакет нечитаемым;
+//! - формат: `[nonce (12) || ciphertext || tag (16)]`.
+//!
+//! [`decrypt_message_payload`] обратен: проверяет тег и AAD, возвращает
+//! payload. Ошибки ([`CryptoError`]) — как Plain-enum, чтобы uniffi
+//! экспортировал варианты в Kotlin как `enum class` (урок этапа 1:
+//! `#[derive(uniffi::Error)]` enum в Kotlin не экспортирует варианты).
+//!
+//! ## Границы этапа 2
+//!
+//! DM-шифрование (раздел 7: «DM не читаются ботом; доступ к чужим DM
+//! технически невозможен») и синхронизация состояния группы между
+//! устройствами — следующий шаг этапа 2. Здесь — базовый AES-GCM для
+//! общего чата и вывод ключа.
+
+use aes_gcm::{
+    aead::{Aead, KeyInit, Payload},
+    Aes256Gcm, Key, Nonce,
+};
+use getrandom::getrandom;
+use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
+
+use crate::message::Message;
+
+/// Число итераций PBKDF2 (базовый уровень достаточен, раздел 7;
+/// 100 000 — OWASP-рекомендация для PBKDF2-HMAC-SHA256).
+const PBKDF2_ROUNDS: u32 = 100_000;
+
+/// Префикс соли вывода ключа: версионирует схему, чтобы будущая смена
+/// алгоритма не смешивалась со старыми ключами.
+const KEY_SALT_PREFIX: &str = "roy-group-key-v1";
+
+/// Длина nonce AES-GCM (12 байт, стандарт GCM).
+const NONCE_LEN: usize = 12;
+
+/// Длина тега аутентификации AES-GCM (16 байт).
+const TAG_LEN: usize = 16;
+
+/// Причина отказа криптооперации. Plain-enum: uniffi экспортирует варианты
+/// в Kotlin как `enum class` (см. урок `JoinResult`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CryptoError {
+    /// Вывод ключа не удался (внутренняя ошибка PBKDF2).
+    KeyDerivation,
+    /// Пакет слишком короткий: нет места ни для nonce, ни для тега.
+    PacketTooShort,
+    /// Невозможно создать AES-GCM из выведенного ключа.
+    CipherInit,
+    /// Дешифрование не удалось: тег не прошёл проверку (ключ/эпоха не те,
+    /// пакет повреждён или подменён).
+    DecryptionFailed,
+    /// Payload не удалось сериализовать/де.serialизовать.
+    Serialization,
+}
+
+impl std::fmt::Display for CryptoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeyDerivation => write!(f, "key derivation failed"),
+            Self::PacketTooShort => write!(f, "packet too short"),
+            Self::CipherInit => write!(f, "cipher init failed"),
+            Self::DecryptionFailed => write!(f, "decryption failed: bad tag or key"),
+            Self::Serialization => write!(f, "serialization failed"),
+        }
+    }
+}
+
+impl std::error::Error for CryptoError {}
+
+/// Выводит ключ группы из пароля и эпохи (разделы 3, 7).
+///
+/// Соль привязывает ключ к группе и эпохе: другой group_id или epoch —
+/// другой ключ. Ротация пароля/состава меняет эпоху, следовательно и ключ.
+pub fn derive_group_key(group_id: &str, epoch: u32, password: &str) -> [u8; 32] {
+    let salt = format!("{KEY_SALT_PREFIX}:{group_id}:{epoch}");
+    pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS)
+}
+
+/// Шифрует payload сообщения ключом группы (раздел 7: AES-GCM).
+///
+/// Формат результата: `[nonce (12) || ciphertext || tag (16)]`.
+/// AAD — байты `message_id`: пакет привязан к идентификатору сообщения.
+pub fn encrypt_message_payload(message: &Message, key: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
+
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom(&mut nonce).map_err(|_| CryptoError::CipherInit)?;
+
+    let aad = message.id.as_bytes();
+    let payload = Payload {
+        msg: &message.payload,
+        aad,
+    };
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), payload)
+        .map_err(|_| CryptoError::CipherInit)?;
+
+    let mut packet = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+    packet.extend_from_slice(&nonce);
+    packet.extend_from_slice(&ciphertext);
+    Ok(packet)
+}
+
+/// Дешифрует payload сообщения (обратна [`encrypt_message_payload`]).
+///
+/// Проверяет тег и AAD (`message_id`). [`CryptoError::DecryptionFailed`] —
+/// пакет не аутентичен (ключ/эпоха не те, повреждение или подмена).
+pub fn decrypt_message_payload(
+    packet: &[u8],
+    message_id: &str,
+    key: &[u8; 32],
+) -> Result<Vec<u8>, CryptoError> {
+    if packet.len() < NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::PacketTooShort);
+    }
+    let (nonce_bytes, ciphertext) = packet.split_at(NONCE_LEN);
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
+    let aad = message_id.as_bytes();
+    let payload = Payload {
+        msg: ciphertext,
+        aad,
+    };
+    cipher
+        .decrypt(Nonce::from_slice(nonce_bytes), payload)
+        .map_err(|_| CryptoError::DecryptionFailed)
+}
+
+/// Шифрует [`Message`] целиком: payload заменяется зашифрованным пакетом,
+/// остальные поля (id, sender, recipient, …) остаются открытыми — они нужны
+/// mesh-маршрутизации и дедупликации (разделы 2.3, 5.2).
+pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
+    let packet = encrypt_message_payload(message, key)?;
+    Ok(Message {
+        payload: packet,
+        size_bytes: u64::try_from(packet.len()).unwrap_or(u64::MAX),
+        ..message.clone()
+    })
+}
+
+/// Дешифрует [`Message`], восстановив исходный payload.
+pub fn decrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
+    let payload = decrypt_message_payload(&message.payload, &message.id, key)?;
+    Ok(Message {
+        payload: payload.clone(),
+        size_bytes: u64::try_from(payload.len()).unwrap_or(u64::MAX),
+        ..message.clone()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{MessageType, Priority};
+
+    fn key() -> [u8; 32] {
+        derive_group_key("group-1", 0, "secret")
+    }
+
+    fn sample() -> Message {
+        Message {
+            id: "m1".into(),
+            sender: "alice".into(),
+            recipient: "bob".into(),
+            message_type: MessageType::Text,
+            priority: Priority::High,
+            payload: b"hello mesh".to_vec(),
+            size_bytes: 10,
+            forwarded_from: None,
+        }
+    }
+
+    #[test]
+    fn derive_key_is_deterministic() {
+        assert_eq!(derive_group_key("g", 1, "pw"), derive_group_key("g", 1, "pw"));
+    }
+
+    #[test]
+    fn derive_key_depends_on_epoch_and_password() {
+        assert_ne!(derive_group_key("g", 1, "pw"), derive_group_key("g", 2, "pw"));
+        assert_ne!(derive_group_key("g", 1, "pw"), derive_group_key("g", 1, "other"));
+        assert_ne!(derive_group_key("g", 1, "pw"), derive_group_key("h", 1, "pw"));
+    }
+
+    #[test]
+    fn encrypt_decrypt_roundtrip() {
+        let msg = sample();
+        let packet = encrypt_message_payload(&msg, &key()).expect("encrypt");
+        assert_eq!(packet.len(), NONCE_LEN + msg.payload.len() + TAG_LEN);
+        let plain =
+            decrypt_message_payload(&packet, &msg.id, &key()).expect("decrypt");
+        assert_eq!(plain, msg.payload);
+    }
+
+    #[test]
+    fn wrong_key_fails_decryption() {
+        let msg = sample();
+        let packet = encrypt_message_payload(&msg, &key()).expect("encrypt");
+        let other = derive_group_key("group-1", 0, "wrong");
+        assert_eq!(
+            decrypt_message_payload(&packet, &msg.id, &other),
+            Err(CryptoError::DecryptionFailed)
+        );
+    }
+
+    #[test]
+    fn tampered_ciphertext_fails() {
+        let msg = sample();
+        let mut packet = encrypt_message_payload(&msg, &key()).expect("encrypt");
+        // Ломаем байт ciphertext (после nonce).
+        let idx = NONCE_LEN;
+        packet[idx] ^= 0x01;
+        assert_eq!(
+            decrypt_message_payload(&packet, &msg.id, &key()),
+            Err(CryptoError::DecryptionFailed)
+        );
+    }
+
+    #[test]
+    fn wrong_aad_message_id_fails() {
+        let msg = sample();
+        let packet = encrypt_message_payload(&msg, &key()).expect("encrypt");
+        // Дешифруем с другим message_id (AAD не совпадает).
+        assert_eq!(
+            decrypt_message_payload(&packet, "other-id", &key()),
+            Err(CryptoError::DecryptionFailed)
+        );
+    }
+
+    #[test]
+    fn packet_too_short_rejected() {
+        assert_eq!(
+            decrypt_message_payload(&[0u8; 10], "m1", &key()),
+            Err(CryptoError::PacketTooShort)
+        );
+    }
+
+    #[test]
+    fn encrypt_message_keeps_metadata() {
+        let msg = sample();
+        let enc = encrypt_message(&msg, &key()).expect("encrypt");
+        assert_eq!(enc.id, msg.id);
+        assert_eq!(enc.sender, msg.sender);
+        assert_eq!(enc.recipient, msg.recipient);
+        assert_ne!(enc.payload, msg.payload);
+        let dec = decrypt_message(&enc, &key()).expect("decrypt");
+        assert_eq!(dec.payload, msg.payload);
+    }
+}
