@@ -34,11 +34,13 @@ const FRAME_MS: usize = 20;
 /// переполнения очереди, раздел 5.1).
 const MAX_VOICE_DURATION_MS: u32 = 5 * 60 * 1000;
 
-/// Ошибка голосовой заметки. Реализует `std::error::Error` и `uniffi::Error`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+/// Ошибка голосовой заметки. Plain-enum: uniffi экспортирует варианты
+/// в Kotlin как `enum class` (урок crypto.rs: `#[derive(uniffi::Error)]`
+/// enum в Kotlin не экспортирует варианты).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum VoiceError {
     /// Ошибка кодирования/декодирования Opus.
-    Codec(String),
+    Codec,
     /// Payload слишком короткий (нет заголовка или Opus-пакета).
     PacketTooShort,
     /// Неверная магическая метка (не голосовая заметка).
@@ -50,7 +52,7 @@ pub enum VoiceError {
 impl std::fmt::Display for VoiceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Codec(msg) => write!(f, "voice codec error: {msg}"),
+            Self::Codec => write!(f, "voice codec error"),
             Self::PacketTooShort => write!(f, "voice packet too short"),
             Self::BadMagic => write!(f, "voice packet: bad magic"),
             Self::DurationTooLong => write!(f, "voice duration exceeds limit"),
@@ -61,8 +63,8 @@ impl std::fmt::Display for VoiceError {
 impl std::error::Error for VoiceError {}
 
 impl From<opus_pure::Error> for VoiceError {
-    fn from(e: opus_pure::Error) -> Self {
-        VoiceError::Codec(e.to_string())
+    fn from(_e: opus_pure::Error) -> Self {
+        VoiceError::Codec
     }
 }
 
@@ -77,6 +79,7 @@ impl From<opus_pure::Error> for VoiceError {
 ///
 /// Возвращает пакет вида `[заголовок || (len || opus_packet)*]` с кадрами
 /// по 20 мс; хвост PCM дополняется тишиной до полного кадра.
+#[uniffi::export]
 pub fn encode_voice_note(
     pcm: &[f32],
     sample_rate: u32,
@@ -87,14 +90,14 @@ pub fn encode_voice_note(
         return Err(VoiceError::DurationTooLong);
     }
     if channels == 0 {
-        return Err(VoiceError::Codec("channels must be 1 or 2".to_owned()));
+        return Err(VoiceError::Codec);
     }
 
     let channels_us = channels as usize;
     // Сэмплов на канал в кадре 20 мс (например, 960 при 48 кГц).
     let frame_samples = (sample_rate as usize * FRAME_MS) / 1000;
     if frame_samples == 0 {
-        return Err(VoiceError::Codec("unsupported sample rate".to_owned()));
+        return Err(VoiceError::Codec);
     }
 
     let mut encoder = OpusEncoder::new(
@@ -133,11 +136,11 @@ pub fn encode_voice_note(
     out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&channels.to_le_bytes());
     let packet_count = u16::try_from(packets.len())
-        .map_err(|_| VoiceError::Codec("too many packets".to_owned()))?;
+        .map_err(|_| VoiceError::Codec)?;
     out.extend_from_slice(&packet_count.to_le_bytes());
     for p in &packets {
         let len =
-            u16::try_from(p.len()).map_err(|_| VoiceError::Codec("packet too large".to_owned()))?;
+            u16::try_from(p.len()).map_err(|_| VoiceError::Codec)?;
         out.extend_from_slice(&len.to_le_bytes());
         out.extend_from_slice(p);
     }
@@ -147,6 +150,7 @@ pub fn encode_voice_note(
 /// Декодирует Opus-потоки голосовой заметки «Рой» в PCM-сэмплa (f32).
 ///
 /// Возвращает `(pcm, sample_rate, channels)`.
+#[uniffi::export]
 pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceError> {
     if payload.len() < HEADER_LEN {
         return Err(VoiceError::PacketTooShort);
@@ -165,7 +169,7 @@ pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceEr
     let channels_us = channels as usize;
     let frame_samples = (sample_rate as usize * FRAME_MS) / 1000;
     if frame_samples == 0 || channels_us == 0 {
-        return Err(VoiceError::Codec("unsupported format".to_owned()));
+        return Err(VoiceError::Codec);
     }
     let mut decoder = OpusDecoder::new(sample_rate as i32, channels_us)?;
 
@@ -193,6 +197,7 @@ pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceEr
 
 /// Создаёт голосовое сообщение [`MessageType::Voice`] с приоритетом high
 /// (раздел 4.2). `payload` — пакет из [`encode_voice_note`].
+#[uniffi::export]
 pub fn build_voice_message(
     id: String,
     sender: PeerId,

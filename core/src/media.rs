@@ -15,8 +15,10 @@
 use crate::message::Message;
 use crate::types::{limits, MessageType, PeerId};
 
-/// Ошибка медиа-сообщения. Реализует `std::error::Error` и `uniffi::Error`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+/// Ошибка медиа-сообщения. Plain-enum: uniffi экспортирует варианты
+/// в Kotlin как `enum class` (урок crypto.rs: `#[derive(uniffi::Error)]`
+/// enum в Kotlin не экспортирует варианты).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum MediaError {
     /// Видео превышает допустимую длительность (раздел 4.3: до 1 минуты).
     VideoTooLong,
@@ -41,6 +43,7 @@ impl std::error::Error for MediaError {}
 /// Создаёт медиа-сообщение [`MessageType::Photo`] (раздел 4.1).
 ///
 /// `payload` — байты фото (со сжатием). Приоритет — bulk (раздел 4.2).
+#[uniffi::export]
 pub fn build_photo_message(
     id: String,
     sender: PeerId,
@@ -62,6 +65,7 @@ pub fn build_photo_message(
 /// Создаёт медиа-сообщение [`MessageType::File`] (раздел 4.1).
 ///
 /// `payload` — байты файла. Приоритет — bulk (раздел 4.2).
+#[uniffi::export]
 pub fn build_file_message(
     id: String,
     sender: PeerId,
@@ -89,6 +93,7 @@ pub fn build_file_message(
 /// проверка длительности пропускается; размер проверяется всегда).
 ///
 /// Приоритет — bulk (раздел 4.2).
+#[uniffi::export]
 pub fn build_video_message(
     id: String,
     sender: PeerId,
