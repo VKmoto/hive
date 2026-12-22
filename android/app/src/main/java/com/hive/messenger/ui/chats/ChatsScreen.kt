@@ -62,6 +62,7 @@ fun ChatsScreen(
     onOpenChat: (String) -> Unit,
     onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
+    onOpenDm: () -> Unit,
 ) {
     val chats = state.chats.value
 
@@ -78,6 +79,9 @@ fun ChatsScreen(
                 style = MaterialTheme.typography.headlineSmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenDm) {
+                    Text(stringResource(R.string.dm_button))
+                }
                 Button(onClick = onJoinGroup) {
                     Text(stringResource(R.string.join_group_button))
                 }

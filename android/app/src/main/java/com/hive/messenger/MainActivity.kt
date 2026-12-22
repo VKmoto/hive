@@ -55,8 +55,11 @@ import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.ui.create.CreateGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
+import com.hive.messenger.ui.dm.DmScreen
+import com.hive.messenger.ui.dm.rememberDmState
 import com.hive.messenger.ui.join.JoinGroupScreen
 import com.hive.messenger.ui.join.rememberJoinGroupState
+import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 
@@ -124,6 +127,16 @@ fun RoyApp() {
     }
     val dedup = remember { Dedup() }
 
+    // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
+    // шифрование ключом пары. Параметры группы (group_id, epoch, password)
+    // для вывода ключа DM. Для этапа 2: group_id = активный чат, epoch = 0,
+    // password = "" (демо-прототип DM-потока; привязка к паролю группы —
+    // после синхронизации состояния группы).
+    val dmStore = remember {
+        val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
+        DirectMessageStore.open(dbPath, "group-1", 0u, "")
+    }
+
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
     // legacy до API 30: ACCESS_FINE_LOCATION). Без них транспорт не стартует.
     val blePermissions = buildList {
@@ -158,6 +171,7 @@ fun RoyApp() {
     var openChatId by remember { mutableStateOf<String?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
+    var showDm by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage)
     val chatState = rememberChatState(
@@ -165,6 +179,7 @@ fun RoyApp() {
     )
     val createGroupState = rememberCreateGroupState()
     val joinGroupState = rememberJoinGroupState()
+    val dmState = rememberDmState(dmStore, "me")
 
     // Разрешение на камеру (QR-сканер входа в группу, spec §3).
     var cameraPermissionGranted by remember { mutableStateOf(false) }
@@ -205,7 +220,26 @@ fun RoyApp() {
 
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId
-        if (showJoinGroup) {
+        if (showDm) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { showDm = false }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.dm_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            DmScreen(state = dmState)
+        } else if (showJoinGroup) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -263,6 +297,7 @@ fun RoyApp() {
                 onOpenChat = { chatId -> openChatId = chatId },
                 onCreateGroup = { showCreateGroup = true },
                 onJoinGroup = { showJoinGroup = true },
+                onOpenDm = { showDm = true },
             )
         } else {
             Row(
