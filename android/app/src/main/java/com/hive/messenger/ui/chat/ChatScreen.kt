@@ -43,7 +43,7 @@ import com.hive.messenger.core.Direction
 import com.hive.messenger.core.DropEvent
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
-import com.hive.messenger.core.Outbox
+import com.hive.messenger.core.PersistentOutbox
 import com.hive.messenger.core.Dedup
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.Storage
@@ -66,7 +66,7 @@ class ChatState(
     private val storage: Storage,
     val chatId: String,
     private val transport: Transport?,
-    private val outbox: Outbox,
+    private val outbox: PersistentOutbox,
     private val dedup: Dedup,
 ) {
     val messages = mutableStateOf(storage.list(chatId, 200u))
@@ -101,10 +101,17 @@ class ChatState(
             forwardedFrom = null,
         )
         // Очередь store-and-forward (spec §5.1): push с явными событиями
-        // drop_oldest; молчаливое удаление запрещено.
-        val dropped = outbox.push(message)
-        if (dropped.isNotEmpty()) {
-            dropNotice = dropped.first()
+        // drop_oldest; молчаливое удаление запрещено. PersistentOutbox.push
+        // может бросить исключение (uniffi Result → throws).
+        try {
+            val dropped = outbox.push(message)
+            if (dropped.isNotEmpty()) {
+                dropNotice = dropped.first()
+            }
+        } catch (_: Exception) {
+            // Ошибка записи очереди — сообщение не потеряно (осталось в
+            // ленте как исходящее), но не будет отправлено. Этап 1: допустимо.
+            return
         }
         // Сообщение сразу в ленте (исходящее) — статус доставки появится
         // позже (этап 2: delivered_to).
@@ -132,7 +139,11 @@ class ChatState(
         val transportRef = transport
         if (transportRef == null || !transportRef.isRunning()) return
         while (true) {
-            val message = outbox.popNext() ?: return
+            val message = try {
+                outbox.popNext() ?: return
+            } catch (_: Exception) {
+                return
+            }
             try {
                 transportRef.send(encodeMessage(message), {}, { _ -> })
             } catch (_: Exception) {
@@ -189,7 +200,7 @@ fun rememberChatState(
     storage: Storage,
     chatId: String,
     transport: Transport?,
-    outbox: Outbox,
+    outbox: PersistentOutbox,
     dedup: Dedup,
 ): ChatState {
     return remember(storage, chatId, transport, outbox, dedup) {

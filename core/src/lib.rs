@@ -13,6 +13,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod groups;
+pub mod persistent_queue;
 pub mod message;
 pub mod queue;
 pub mod routing;
@@ -25,6 +26,7 @@ pub use groups::{
     QrMatrix,
 };
 pub use message::{Dedup, Message};
+pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
 pub use storage::{ChatSummary, Direction, Storage, StorageError, StoredMessage};

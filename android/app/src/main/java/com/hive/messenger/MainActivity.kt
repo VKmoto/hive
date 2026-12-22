@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.ui.theme.RoyTheme
 import com.hive.messenger.core.Dedup
+import com.hive.messenger.core.PersistentOutbox
 import com.hive.messenger.core.Outbox
 import com.hive.messenger.core.QueueLimits
 import com.hive.messenger.core.Group
@@ -114,9 +115,13 @@ fun RoyApp() {
     // BLE-транспорт: один на всё приложение.
     val transport = remember { BleTransport(context) }
 
-    // Очередь store-and-forward и дедупликация (spec §5.1, §5.2): общие
-    // на всё приложение, создаются один раз.
-    val outbox = remember { Outbox(QueueLimits(500uL, 2097152uL, 50uL)) }
+    // Очередь store-and-forward (персистентная, spec §5.1) и дедупликация
+    // (spec §5.2): общие на всё приложение, создаются один раз. Очередь
+    // хранится в SQLite и переживает рестарт приложения.
+    val outbox = remember {
+        val dbPath = context.getDatabasePath("roy_outbox.db").absolutePath
+        PersistentOutbox.open(dbPath)
+    }
     val dedup = remember { Dedup() }
 
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;

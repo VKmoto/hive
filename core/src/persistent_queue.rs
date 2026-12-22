@@ -1,0 +1,456 @@
+//! Персистентная очередь store-and-forward (спецификация v2.1, раздел 5.1).
+//!
+//! В отличие от [`crate::queue::Outbox`] (очередь в памяти процесса),
+//! [`PersistentOutbox`] хранит очередь в SQLite и **переживает рестарт
+//! приложения**: после перезапуска клиента накопленные сообщения
+//! отправляются заново (store-and-forward).
+//!
+//! Хранит те же ограничения и события [`DropEvent`], что и内存-очередь
+//! (раздел 5.1): лимиты по числу сообщений, байтам и сообщениям на
+//! получателя; `drop_oldest` с явными событиями — молчаливое удаление
+//! запрещено.
+//!
+//! Экспортируется в Kotlin как uniffi-объект (паттерн `Arc` +
+//! `Mutex<Connection>`, как [`crate::storage::Storage`]).
+
+use std::sync::{Arc, Mutex};
+
+use rusqlite::{params, Connection};
+
+use crate::message::Message;
+use crate::queue::{DropEvent, DropReason, QueueLimits};
+use crate::types::{limits, PeerId, Priority};
+
+/// Ошибка персистентной очереди. Реализует `std::error::Error` и
+/// `uniffi::Error` (требование uniffi 0.33: ручной Display + Error).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum QueueStoreError {
+    /// Ошибка SQLite (открытие файла, запрос).
+    Database(String),
+    /// Ошибка сериализации/десериализации JSON.
+    Serialize(String),
+}
+
+impl std::fmt::Display for QueueStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QueueStoreError::Database(msg) => write!(f, "queue store error: {msg}"),
+            QueueStoreError::Serialize(msg) => write!(f, "queue serialize error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for QueueStoreError {}
+
+impl From<rusqlite::Error> for QueueStoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        QueueStoreError::Database(e.to_string())
+    }
+}
+
+impl From<serde_json::Error> for QueueStoreError {
+    fn from(e: serde_json::Error) -> Self {
+        QueueStoreError::Serialize(e.to_string())
+    }
+}
+
+/// Персистентная очередь отправителя в SQLite (раздел 5.1).
+///
+/// Переживает рестарт приложения: сообщения не теряются при закрытии
+/// клиента. Под `Mutex<Connection>`: uniffi-объекты передаются через
+/// `Arc` (внутренняя изменяемость).
+#[derive(Debug, uniffi::Object)]
+pub struct PersistentOutbox {
+    conn: Mutex<Connection>,
+    limits: QueueLimits,
+}
+
+#[uniffi::export]
+impl PersistentOutbox {
+    /// Открывает (или создаёт) персистентную очередь по пути к файлу SQLite.
+    /// Лимиты — по умолчанию (раздел 5.1); пользователь может уменьшить их
+    /// в настройках (этап 2).
+    #[uniffi::constructor]
+    pub fn open(path: &str) -> Result<Arc<Self>, QueueStoreError> {
+        let conn = Connection::open(path)?;
+        let outbox = Arc::new(Self {
+            conn: Mutex::new(conn),
+            limits: QueueLimits::default(),
+        });
+        outbox.init_schema()?;
+        Ok(outbox)
+    }
+
+    /// Добавляет сообщение в конец очереди. Возвращает события `drop_oldest`,
+    /// произошедшие при добавлении (пустой список, если переполнения не было).
+    pub fn push(&self, message: &Message) -> Result<Vec<DropEvent>, QueueStoreError> {
+        let conn = self.lock()?;
+        let message_type = serde_json::to_string(&message.message_type)?;
+        let priority = serde_json::to_string(&message.priority)?;
+        let forwarded = message
+            .forwarded_from
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        conn.execute(
+            "INSERT INTO outbox (
+                id, sender, recipient, message_type, priority, payload,
+                size_bytes, forwarded_from, queued_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                message.id,
+                message.sender,
+                message.recipient,
+                message_type,
+                priority,
+                message.payload,
+                message.size_bytes as i64,
+                forwarded,
+                now_secs() as i64,
+            ],
+        )?;
+        self.enforce(&conn)
+    }
+
+    /// Следующее сообщение для передачи (peek): сначала high, затем bulk;
+    /// внутри приоритета — в порядке добавления (раздел 4.2).
+    pub fn next_to_send(&self) -> Result<Option<Message>, QueueStoreError> {
+        let conn = self.lock()?;
+        self.query_first(&conn)
+    }
+
+    /// Забирает следующее сообщение для передачи и удаляет его из очереди.
+    /// Порядок тот же, что у [`PersistentOutbox::next_to_send`].
+    pub fn pop_next(&self) -> Result<Option<Message>, QueueStoreError> {
+        let conn = self.lock()?;
+        let Some(message) = self.query_first(&conn)? else {
+            return Ok(None);
+        };
+        conn.execute("DELETE FROM outbox WHERE id = ?1", params![message.id])?;
+        Ok(Some(message))
+    }
+
+    /// Количество сообщений в очереди.
+    pub fn len(&self) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM outbox", [], |row| row.get(0))?;
+        Ok(count as u64)
+    }
+
+    pub fn is_empty(&self) -> Result<bool, QueueStoreError> {
+        Ok(self.len()? == 0)
+    }
+
+    /// Суммарный размер очереди в байтах.
+    pub fn total_bytes(&self) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let bytes: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM outbox",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(bytes as u64)
+    }
+
+    /// Удаляет сообщения, возраст которых больше TTL очереди отправителя
+    /// (раздел 5.1: 7 дней). Каждое удаление — событие `DropEvent`
+    /// (молчаливое удаление запрещено).
+    pub fn drop_expired(&self) -> Result<Vec<DropEvent>, QueueStoreError> {
+        let conn = self.lock()?;
+        let cutoff = now_secs().saturating_sub(limits::SENDER_QUEUE_TTL.as_secs() as i64);
+        let mut stmt = conn.prepare("SELECT id, recipient FROM outbox WHERE queued_at < ?1")?;
+        let expired: Vec<(String, String)> = stmt
+            .query_map(params![cutoff], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut events = Vec::new();
+        for (id, recipient) in &expired {
+            conn.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+            events.push(DropEvent {
+                message_id: id.clone(),
+                recipient: recipient.clone(),
+                reason: DropReason::Expired,
+            });
+        }
+        Ok(events)
+    }
+}
+
+impl PersistentOutbox {
+    /// Берёт блокировку соединения; паника только при отравленном мьютексе.
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, QueueStoreError> {
+        self.conn
+            .lock()
+            .map_err(|_| QueueStoreError::Database("mutex poisoned".to_owned()))
+    }
+
+    /// Создаёт схему очереди (таблица + индексы).
+    fn init_schema(&self) -> Result<(), QueueStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS outbox (
+                id TEXT PRIMARY KEY,
+                sender TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                message_type TEXT NOT NULL,
+                priority TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                forwarded_from TEXT,
+                queued_at INTEGER NOT NULL
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_outbox_priority_queued
+             ON outbox (priority, queued_at)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Читает первое сообщение очереди (high сначала, затем bulk; внутри
+    /// приоритета — по queued_at). Не удаляет (side-effect-free).
+    fn query_first(&self, conn: &Connection) -> Result<Option<Message>, QueueStoreError> {
+        let mut stmt = conn.prepare(
+            "SELECT id, sender, recipient, message_type, priority, payload,
+                    size_bytes, forwarded_from
+             FROM outbox
+             ORDER BY CASE WHEN priority = '\"high\"' THEN 0 ELSE 1 END, queued_at
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query([])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let message_type_str: String = row.get(3)?;
+        let priority_str: String = row.get(4)?;
+        let forwarded_json: Option<String> = row.get(7)?;
+        Ok(Some(Message {
+            id: row.get(0)?,
+            sender: row.get(1)?,
+            recipient: row.get(2)?,
+            message_type: serde_json::from_str(&message_type_str)?,
+            priority: serde_json::from_str(&priority_str)?,
+            payload: row.get(5)?,
+            size_bytes: row.get::<_, i64>(6)? as u64,
+            forwarded_from: forwarded_json.map(serde_json::from_str).transpose()?,
+        }))
+    }
+
+    /// Приводит очередь к допустимому состоянию (лимиты раздела 5.1):
+    /// удаляет самые старые сообщения сверх лимитов, возвращая события.
+    fn enforce(&self, conn: &Connection) -> Result<Vec<DropEvent>, QueueStoreError> {
+        let mut events = Vec::new();
+        let max_messages = self.limits.max_messages as i64;
+        let max_bytes = self.limits.max_bytes as i64;
+        let max_per_recipient = self.limits.max_per_recipient as i64;
+
+        // 1. Общий лимит сообщений: удаляем самые старые сверх лимита.
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?;
+        if count > max_messages {
+            let excess = count - max_messages;
+            self.delete_oldest(conn, excess, DropReason::MaxMessages, &mut events)?;
+        }
+        // 2. Общий лимит байт: удаляем самые старые, пока размер <= лимита.
+        let bytes: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM outbox",
+            [],
+            |r| r.get(0),
+        )?;
+        if bytes > max_bytes {
+            let mut total = bytes;
+            let mut stmt = conn
+                .prepare("SELECT id, recipient, size_bytes FROM outbox ORDER BY queued_at ASC")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            })?;
+            for row in rows {
+                if total <= max_bytes {
+                    break;
+                }
+                let (id, recipient, size) = row?;
+                total -= size;
+                conn.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+                events.push(DropEvent {
+                    message_id: id,
+                    recipient,
+                    reason: DropReason::MaxBytes,
+                });
+            }
+        }
+        // 3. Лимит на получателя: самые старые сверх лимита для каждого.
+        let mut stmt = conn.prepare(
+            "SELECT recipient, COUNT(*) FROM outbox
+             GROUP BY recipient HAVING COUNT(*) > ?1",
+        )?;
+        let over: Vec<(String, i64)> = stmt
+            .query_map(params![max_per_recipient], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (recipient, cnt) in over {
+            let excess = cnt - max_per_recipient;
+            self.delete_oldest_for(conn, &recipient, excess, DropReason::PerRecipient, &mut events)?;
+        }
+        Ok(events)
+    }
+
+    /// Удаляет `n` самых старых сообщений (глобально), записывая события.
+    fn delete_oldest(
+        &self,
+        conn: &Connection,
+        n: i64,
+        reason: DropReason,
+        events: &mut Vec<DropEvent>,
+    ) -> Result<(), QueueStoreError> {
+        let mut stmt = conn.prepare(
+            "SELECT id, recipient FROM outbox ORDER BY queued_at ASC LIMIT ?1",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![n], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (id, recipient) in rows {
+            conn.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+            events.push(DropEvent {
+                message_id: id,
+                recipient,
+                reason,
+            });
+        }
+        Ok(())
+    }
+
+    /// Удаляет `n` самых старых сообщений конкретного получателя.
+    fn delete_oldest_for(
+        &self,
+        conn: &Connection,
+        recipient: &PeerId,
+        n: i64,
+        reason: DropReason,
+        events: &mut Vec<DropEvent>,
+    ) -> Result<(), QueueStoreError> {
+        let mut stmt = conn.prepare(
+            "SELECT id, recipient FROM outbox
+             WHERE recipient = ?1 ORDER BY queued_at ASC LIMIT ?2",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map(params![recipient, n], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (id, rec) in rows {
+            conn.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+            events.push(DropEvent {
+                message_id: id,
+                recipient: rec,
+                reason,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Текущее время в секундах Unix epoch.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::MessageType;
+
+    fn persistent() -> Arc<PersistentOutbox> {
+        PersistentOutbox::open(":memory:").expect("open in-memory queue")
+    }
+
+    fn text(id: &str, recipient: &str, bytes: usize) -> Message {
+        Message::new(
+            id.into(),
+            "alice".into(),
+            recipient.into(),
+            MessageType::Text,
+            vec![0u8; bytes],
+        )
+    }
+
+    #[test]
+    fn push_and_pop_roundtrip() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        assert_eq!(outbox.len().expect("len"), 1);
+        let msg = outbox.pop_next().expect("pop").expect("some");
+        assert_eq!(msg.id, "m1");
+        assert_eq!(outbox.len().expect("len"), 0);
+    }
+
+    #[test]
+    fn high_priority_sent_before_bulk() {
+        let outbox = persistent();
+        // bulk первым в очереди, high вторым — high должен уйти первым.
+        let mut bulk = text("b1", "bob", 10);
+        bulk.priority = Priority::Bulk;
+        let mut high = text("h1", "bob", 10);
+        high.priority = Priority::High;
+        outbox.push(&bulk).expect("push bulk");
+        outbox.push(&high).expect("push high");
+        let first = outbox.pop_next().expect("pop").expect("some");
+        assert_eq!(first.id, "h1");
+    }
+
+    #[test]
+    fn max_messages_limit_drops_oldest() {
+        let outbox = persistent();
+        // Лимит по умолчанию 500; вставим 501 → самое старое удалено.
+        for i in 0..501 {
+            outbox.push(&text(&format!("m{i}"), "bob", 1)).expect("push");
+        }
+        assert!(outbox.len().expect("len") <= 500);
+    }
+
+    #[test]
+    fn is_empty_and_total_bytes() {
+        let outbox = persistent();
+        assert!(outbox.is_empty().expect("is_empty"));
+        outbox.push(&text("m1", "bob", 7)).expect("push");
+        assert!(!outbox.is_empty().expect("is_empty"));
+        assert_eq!(outbox.total_bytes().expect("bytes"), 7);
+    }
+
+    #[test]
+    fn drop_expired_removes_old_messages() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 1)).expect("push");
+        // Вручную установим queued_at в прошлое, чтобы истёк TTL.
+        {
+            let conn = outbox.lock().expect("lock");
+            conn.execute(
+                "UPDATE outbox SET queued_at = ?1",
+                params![now_secs().saturating_sub(8 * 24 * 3600) as i64],
+            )
+            .expect("update");
+        }
+        let events = outbox.drop_expired().expect("drop_expired");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].message_id, "m1");
+        assert_eq!(outbox.len().expect("len"), 0);
+    }
+
+    #[test]
+    fn next_to_send_is_side_effect_free() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 1)).expect("push");
+        let peeked = outbox.next_to_send().expect("peek").expect("some");
+        assert_eq!(peeked.id, "m1");
+        // peek не удаляет.
+        assert_eq!(outbox.len().expect("len"), 1);
+    }
+}
