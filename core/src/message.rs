@@ -182,12 +182,8 @@ mod tests {
 
     #[test]
     fn delivery_ack_acked_id_invalid_utf8_is_none() {
-        let mut ack = build_delivery_ack_message(
-            "ack-1".into(),
-            "bob".into(),
-            "alice".into(),
-            "orig".into(),
-        );
+        let mut ack =
+            build_delivery_ack_message("ack-1".into(), "bob".into(), "alice".into(), "orig".into());
         // Подменяем payload невалидным UTF-8 (0xFF — не start-байт).
         ack.payload = vec![0xFF, 0xFE];
         assert_eq!(delivery_ack_acked_id(&ack), None);
