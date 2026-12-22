@@ -122,13 +122,8 @@ mod tests {
 
     #[test]
     fn photo_has_bulk_priority() {
-        let msg = build_photo_message(
-            "p1".into(),
-            "alice".into(),
-            "bob".into(),
-            vec![1, 2, 3],
-        )
-        .expect("photo");
+        let msg = build_photo_message("p1".into(), "alice".into(), "bob".into(), vec![1, 2, 3])
+            .expect("photo");
         assert_eq!(msg.message_type, MessageType::Photo);
         assert_eq!(msg.priority, Priority::Bulk);
         assert_eq!(msg.size_bytes, 3);
@@ -136,13 +131,8 @@ mod tests {
 
     #[test]
     fn file_has_bulk_priority() {
-        let msg = build_file_message(
-            "f1".into(),
-            "alice".into(),
-            "bob".into(),
-            vec![0u8; 10],
-        )
-        .expect("file");
+        let msg = build_file_message("f1".into(), "alice".into(), "bob".into(), vec![0u8; 10])
+            .expect("file");
         assert_eq!(msg.message_type, MessageType::File);
         assert_eq!(msg.priority, Priority::Bulk);
     }

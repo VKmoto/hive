@@ -30,11 +30,11 @@ pub use crypto::{
     encrypt_dm_payload, encrypt_message, encrypt_message_payload, CryptoError,
 };
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
-pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use groups::{
     create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
     QrMatrix,
 };
+pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use message::{Dedup, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
