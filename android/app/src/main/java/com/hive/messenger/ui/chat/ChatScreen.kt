@@ -762,9 +762,11 @@ class ChatState(
      *  и рассылает служебное сообщение с новой эпохой всем участникам
      *  (синхронизация состояния группы между устройствами, этап 2, раздел 7).
      *
-     *  Ключ группы выводится из (group_id, epoch, password): после смены
-     *  эпохи старый ключ уже не подходит — получатели применяют новую эпоху
-     *  и выводят новый ключ. Возвращает новую эпоху или null при отказе. */
+     *  Ключ группы выводится из (group_id, epoch, password). ВАЖНО: сообщение
+     *  ротации шифруется СТАРЫМ ключом (текущий кэш до обновления эпохи),
+     *  иначе получатели не смогут его дешифровать — они ещё не знают новую
+     *  эпоху. Порядок: (1) зашифровать старым ключом, (2) обновить эпоху в
+     *  vault, (3) сбросить кэш. Возвращает новую эпоху или null при отказе. */
     fun sendKeyRotate(): UInt? {
         val creds = try {
             groupVault?.get(chatId)
@@ -772,12 +774,6 @@ class ChatState(
             null
         } ?: return null
         val newEpoch = creds.epoch + 1u
-        try {
-            groupVault?.setEpoch(chatId, newEpoch)
-        } catch (_: Exception) {
-            return null
-        }
-        invalidateGroupKey()
         // payload = JSON {"epoch": N} (build_group_key_rotate_payload).
         val payload = try {
             buildGroupKeyRotatePayload(newEpoch)
@@ -794,9 +790,23 @@ class ChatState(
             sizeBytes = payload.size.toULong(),
             forwardedFrom = null,
         )
-        // Служебное: не в ленту, прямо в очередь (шифрование как у обычных).
+        // (1) Шифруем СТАРЫМ ключом (кэш ещё не сброшен — текущая эпоха).
+        val encrypted = try {
+            encryptForSend(rotate)
+        } catch (_: Exception) {
+            return null
+        }
+        // (2) Обновляем эпоху в vault и сбрасываем кэш — новые сообщения
+        // шифруются уже новым ключом.
         try {
-            outbox.push(encryptForSend(rotate))
+            groupVault?.setEpoch(chatId, newEpoch)
+        } catch (_: Exception) {
+            return null
+        }
+        invalidateGroupKey()
+        // (3) Служебное: не в ленту, прямо в очередь.
+        try {
+            outbox.push(encrypted)
         } catch (_: Exception) {
             return null
         }
