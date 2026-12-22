@@ -217,7 +217,7 @@ impl PersistentOutbox {
             "SELECT id, sender, recipient, message_type, priority, payload,
                     size_bytes, forwarded_from
              FROM outbox
-             ORDER BY CASE WHEN priority = '\"high\"' THEN 0 ELSE 1 END, queued_at
+             ORDER BY CASE WHEN priority = '\"High\"' THEN 0 ELSE 1 END, queued_at
              LIMIT 1",
         )?;
         let mut rows = stmt.query([])?;
