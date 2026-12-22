@@ -282,6 +282,8 @@ fun RoyApp() {
         groupVault = groupVault,
         dmStore = dmStore,
         cameraPermissionGranted = { cameraPermissionGranted },
+        identityStore = identityStore,
+        identityKeyPair = identityKeyPair,
     )
     val createGroupState = rememberCreateGroupState(groupVault)
     val joinGroupState = rememberJoinGroupState(groupVault)

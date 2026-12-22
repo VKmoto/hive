@@ -88,8 +88,14 @@ import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.decodeVoiceNote
 import com.hive.messenger.core.deriveDmKey
 import com.hive.messenger.core.deriveGroupKey
+import com.hive.messenger.core.deriveSharedSecret
+import com.hive.messenger.core.deriveDmKeyEcdh
 import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.DirectMessageStore
+import com.hive.messenger.core.IdentityStore
+import com.hive.messenger.core.IdentityKeyPair
+import com.hive.messenger.core.buildPublicKeyExchangePayload
+import com.hive.messenger.core.parsePublicKeyExchangePayload
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
@@ -128,6 +134,8 @@ class ChatState(
     private val dmEpoch: UInt = 0u,
     private val dmPassword: String = "",
     private val cameraPermissionGranted: () -> Boolean = { true },
+    private val identityStore: IdentityStore? = null,
+    private val identityKeyPair: IdentityKeyPair? = null,
 ) {
     /** Идентификатор текущего устройства в mesh. TODO(этап 4): настоящий
      *  peer_id из конфигурации устройства (spec §2.3). */
@@ -199,11 +207,50 @@ class ChatState(
         }
     }
 
-    /** Ключ пары DM: выводится из (group_id, epoch, password) и пары
-     *  участников (spec §7: «доступ к чужим DM технически невозможен»).
-     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray. */
-    private fun pairKey(a: String, b: String): ByteArray =
-        deriveDmKey(dmGroupId, dmEpoch, dmPassword, a, b)
+    /** Ключ пары DM: ECDH из личных ключей участников (этап 17, MLS).
+     *  Если public_key получателя есть в [IdentityStore] — используется ECDH
+     *  (Signal-подход: DM-ключ только у пары, пароль группы не участвует).
+     *  Иначе — fallback на PBKDF2 из пароля группы (старый путь, совместимость
+     *  со старыми клиентами без public keys).
+     *
+     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer. */
+    private fun pairKey(a: String, b: String): ByteArray {
+        // Попытка ECDH: если есть мой secret_key и public_key получателя.
+        val mySecret = identityKeyPair?.secretKey
+        val theirPublic = try {
+            identityStore?.getPeerKey(b)?.orElse(null)
+        } catch (_: Exception) {
+            null
+        }
+        if (mySecret != null && theirPublic != null) {
+            val shared = try {
+                deriveSharedSecret(
+                    java.nio.ByteBuffer.wrap(mySecret),
+                    java.nio.ByteBuffer.wrap(theirPublic),
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (shared != null) {
+                val ecdhKey = try {
+                    deriveDmKeyEcdh(
+                        java.nio.ByteBuffer.wrap(shared),
+                        dmGroupId,
+                        dmEpoch,
+                        a,
+                        b,
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+                if (ecdhKey != null) {
+                    return ecdhKey
+                }
+            }
+        }
+        // Fallback: PBKDF2 из пароля группы (старый путь).
+        return deriveDmKey(dmGroupId, dmEpoch, dmPassword, a, b)
+    }
 
     /** Шифрует DM ключом пары (spec §7): payload заменяется зашифрованным
      *  пакетом, метаданные (id, sender, recipient) остаются открытыми. */
@@ -653,6 +700,13 @@ class ChatState(
             applyGroupKeyRotate(message)
             return
         }
+        // Обмен публичными ключами X25519 (этап 17, MLS): сохраняем public_key
+        // отправителя в [IdentityStore] для ECDH-шифрования DM. Не сохраняем
+        // в ленту, не шлём ответный ACK.
+        if (message.messageType == MessageType.PUBLIC_KEY_EXCHANGE) {
+            handlePublicKeyExchange(message)
+            return
+        }
         val nowSec = System.currentTimeMillis() / 1000
         storage.insert(message, Direction.IN, chatId, nowSec.toULong(), DeliveryStatus.DELIVERED)
         messages.value = messages.value + StoredMessage(
@@ -726,6 +780,59 @@ class ChatState(
             return
         }
         invalidateGroupKey()
+    }
+
+    /** Обрабатывает обмен публичными ключами ([MessageType.PUBLIC_KEY_EXCHANGE],
+     *  этап 17, MLS): извлекает public_key отправителя из payload и сохраняет
+     *  в [IdentityStore] для ECDH-шифрования DM. Payload невалиден или нет
+     *  [IdentityStore] — тихий пропуск. */
+    private fun handlePublicKeyExchange(message: Message) {
+        val store = identityStore ?: return
+        val publicKey = try {
+            parsePublicKeyExchangePayload(java.nio.ByteBuffer.wrap(message.payload))
+        } catch (_: Exception) {
+            null
+        } ?: return
+        try {
+            store.savePeerKey(message.sender, java.nio.ByteBuffer.wrap(publicKey))
+        } catch (_: Exception) {
+            // Ошибка сохранения: ключ не сохранён; DM с этим участником
+            // будет использовать fallback (PBKDF2).
+        }
+    }
+
+    /** Отправляет свой публичный ключ X25519 всем участникам группы
+     *  ([MessageType.PUBLIC_KEY_EXCHANGE], этап 17, MLS). Вызывается при
+     *  первом открытии чата (когда transport доступен). Payload — 32 байта
+     *  public_key. Шифруется ключом группы (как обычные сообщения). */
+    fun sendPublicKeyExchange() {
+        val keyPair = identityKeyPair ?: return
+        val payload = try {
+            buildPublicKeyExchangePayload(java.nio.ByteBuffer.wrap(keyPair.publicKey))
+        } catch (_: Exception) {
+            return
+        }
+        val message = Message(
+            id = nextMessageId(),
+            sender = selfPeerId,
+            recipient = chatId,
+            messageType = MessageType.PUBLIC_KEY_EXCHANGE,
+            priority = Priority.HIGH,
+            payload = payload,
+            sizeBytes = payload.size.toULong(),
+            forwardedFrom = null,
+        )
+        val encrypted = try {
+            encryptForSend(message)
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            outbox.push(encrypted)
+        } catch (_: Exception) {
+            return
+        }
+        drain()
     }
 
     /** Формирует и отправляет [MessageType.DELIVERY_ACK] подтверждение
@@ -872,8 +979,10 @@ fun rememberChatState(
     groupVault: GroupVault? = null,
     dmStore: DirectMessageStore? = null,
     cameraPermissionGranted: () -> Boolean = { true },
+    identityStore: IdentityStore? = null,
+    identityKeyPair: IdentityKeyPair? = null,
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore) {
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -885,6 +994,8 @@ fun rememberChatState(
             groupVault = groupVault,
             dmStore = dmStore,
             cameraPermissionGranted = cameraPermissionGranted,
+            identityStore = identityStore,
+            identityKeyPair = identityKeyPair,
         )
     }
 }
