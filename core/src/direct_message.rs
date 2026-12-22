@@ -245,7 +245,7 @@ impl DirectMessageStore {
 
     /// Ключ DM для пары участников: вывод из пароля группы, эпохи и пары
     /// ([`crate::crypto::derive_dm_key`]).
-    fn pair_key(&self, a: &str, b: &str) -> [u8; 32] {
+    fn pair_key(&self, a: &str, b: &str) -> Vec<u8> {
         derive_dm_key(&self.group_id, self.epoch, &self.password, a, b)
     }
 

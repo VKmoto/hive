@@ -91,10 +91,13 @@ impl std::error::Error for CryptoError {}
 ///
 /// Соль привязывает ключ к группе и эпохе: другой group_id или epoch —
 /// другой ключ. Ротация пароля/состава меняет эпоху, следовательно и ключ.
+///
+/// Возвращает ключ как `Vec<u8>` (32 байта) — uniffi 0.33 не экспортирует
+/// `[u8; 32]` (массивы фиксированной длины не маппятся в Kotlin).
 #[uniffi::export]
-pub fn derive_group_key(group_id: &str, epoch: u32, password: &str) -> [u8; 32] {
+pub fn derive_group_key(group_id: &str, epoch: u32, password: &str) -> Vec<u8> {
     let salt = format!("{KEY_SALT_PREFIX}:{group_id}:{epoch}");
-    pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS)
+    pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS).to_vec()
 }
 
 /// Шифрует payload сообщения ключом группы (раздел 7: AES-GCM).
@@ -102,7 +105,7 @@ pub fn derive_group_key(group_id: &str, epoch: u32, password: &str) -> [u8; 32] 
 /// Формат результата: `[nonce (12) || ciphertext || tag (16)]`.
 /// AAD — байты `message_id`: пакет привязан к идентификатору сообщения.
 #[uniffi::export]
-pub fn encrypt_message_payload(message: &Message, key: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
+pub fn encrypt_message_payload(message: &Message, key: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
 
     let mut nonce = [0u8; NONCE_LEN];
@@ -132,7 +135,7 @@ pub fn encrypt_message_payload(message: &Message, key: &[u8; 32]) -> Result<Vec<
 pub fn decrypt_message_payload(
     packet: &[u8],
     message_id: &str,
-    key: &[u8; 32],
+    key: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     if packet.len() < NONCE_LEN + TAG_LEN {
         return Err(CryptoError::PacketTooShort);
@@ -155,6 +158,8 @@ pub fn decrypt_message_payload(
 ///
 /// Соль привязывает ключ к группе, эпохе и паре участников: другая пара —
 /// другой ключ. Ключ одинаков для (A→B) и (B→A) (пары симметричны).
+///
+/// Возвращает ключ как `Vec<u8>` (32 байта) — см. [`derive_group_key`].
 #[uniffi::export]
 pub fn derive_dm_key(
     group_id: &str,
@@ -162,14 +167,14 @@ pub fn derive_dm_key(
     password: &str,
     peer_a: &str,
     peer_b: &str,
-) -> [u8; 32] {
+) -> Vec<u8> {
     let (first, second) = if peer_a <= peer_b {
         (peer_a, peer_b)
     } else {
         (peer_b, peer_a)
     };
     let salt = format!("roy-dm-key-v1:{group_id}:{epoch}:{first}\u{1}{second}");
-    pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS)
+    pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS).to_vec()
 }
 
 /// Шифрует payload DM ключом пары (AAD — идентификатор пары).
@@ -180,7 +185,7 @@ pub fn derive_dm_key(
 pub fn encrypt_dm_payload(
     payload: &[u8],
     pair_id: &str,
-    key: &[u8; 32],
+    key: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
     let mut nonce = [0u8; NONCE_LEN];
@@ -202,7 +207,7 @@ pub fn encrypt_dm_payload(
 pub fn decrypt_dm_payload(
     packet: &[u8],
     pair_id: &str,
-    key: &[u8; 32],
+    key: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     if packet.len() < NONCE_LEN + TAG_LEN {
         return Err(CryptoError::PacketTooShort);
@@ -224,7 +229,7 @@ pub fn decrypt_dm_payload(
 /// остальные поля (id, sender, recipient, …) остаются открытыми — они нужны
 /// mesh-маршрутизации и дедупликации (разделы 2.3, 5.2).
 #[uniffi::export]
-pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
+pub fn encrypt_message(message: &Message, key: &[u8]) -> Result<Message, CryptoError> {
     let packet = encrypt_message_payload(message, key)?;
     let size_bytes = u64::try_from(packet.len()).unwrap_or(u64::MAX);
     Ok(Message {
@@ -236,7 +241,7 @@ pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, Cry
 
 /// Дешифрует [`Message`], восстановив исходный payload.
 #[uniffi::export]
-pub fn decrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
+pub fn decrypt_message(message: &Message, key: &[u8]) -> Result<Message, CryptoError> {
     let payload = decrypt_message_payload(&message.payload, &message.id, key)?;
     let size_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
     Ok(Message {
@@ -251,7 +256,7 @@ mod tests {
     use super::*;
     use crate::types::{MessageType, Priority};
 
-    fn key() -> [u8; 32] {
+    fn key() -> Vec<u8> {
         derive_group_key("group-1", 0, "secret")
     }
 
