@@ -80,6 +80,7 @@ import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.buildDeliveryAckMessage
 import com.hive.messenger.core.buildDirectMessage
 import com.hive.messenger.core.buildFileMessage
+import com.hive.messenger.core.buildGroupKeyRotatePayload
 import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
@@ -92,6 +93,7 @@ import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
+import com.hive.messenger.core.parseGroupKeyRotatePayload
 import com.hive.messenger.core.route
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -144,22 +146,33 @@ class ChatState(
     /** Ключ группы: выводится из (group_id, epoch, password) из [GroupVault].
      *  null, если группа не сохранена в хранилище (нет ключа — нет шифрования).
      *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer.
-     *  Конвертируем ByteArray → ByteBuffer при вызове encrypt/decrypt. */
-    private val groupKey: ByteArray? by lazy {
+     *  Конвертируем ByteArray → ByteBuffer при вызове encrypt/decrypt.
+     *  Кэш сбрасывается при смене эпохи ([invalidateGroupKey]). */
+    private var groupKeyCache: ByteArray? = null
+
+    private val groupKey: ByteArray?
+        get() = groupKeyCache ?: computeGroupKey().also { groupKeyCache = it }
+
+    private fun computeGroupKey(): ByteArray? {
         val creds = try {
             groupVault?.get(chatId)
         } catch (_: Exception) {
             null
         }
         if (creds != null) {
-            try {
+            return try {
                 deriveGroupKey(chatId, creds.epoch.toUInt(), creds.password)
             } catch (_: Exception) {
                 null
             }
-        } else {
-            null
         }
+        return null
+    }
+
+    /** Сбрасывает кэш ключа группы: при смене эпохи ([MessageType.GROUP_KEY_ROTATE])
+     *  старый ключ уже не подходит, новый выводится лениво при следующем обращении. */
+    private fun invalidateGroupKey() {
+        groupKeyCache = null
     }
 
     /** Шифрует сообщение ключом группы, если ключ доступен; иначе возвращает
@@ -631,6 +644,15 @@ class ChatState(
             markDelivered(ackedId)
             return
         }
+        // Ротация ключа группы (spec §3, §7): служебное сообщение с новой
+        // эпохой. Синхронизация состояния группы между устройствами (этап 2,
+        // раздел 7): применяем эпоху к [GroupVault] и сбрасываем кэш ключа —
+        // новый ключ выводится лениво при следующем обращении. Не сохраняем
+        // в ленту, не шлём ответный ACK.
+        if (message.messageType == MessageType.GROUP_KEY_ROTATE) {
+            applyGroupKeyRotate(message)
+            return
+        }
         val nowSec = System.currentTimeMillis() / 1000
         storage.insert(message, Direction.IN, chatId, nowSec.toULong(), DeliveryStatus.DELIVERED)
         messages.value = messages.value + StoredMessage(
@@ -677,6 +699,35 @@ class ChatState(
         }
     }
 
+    /** Применяет ротацию ключа группы ([MessageType.GROUP_KEY_ROTATE],
+     *  spec §3, §7): извлекает новую эпоху из payload, сохраняет её в
+     *  [GroupVault] (set_epoch) и сбрасывает кэш ключа — новый ключ
+     *  выводится лениво при следующем обращении. Payload невалиден или
+     *  эпоха не больше текущей — тихий пропуск (сообщение отбрасывается выше). */
+    private fun applyGroupKeyRotate(message: Message) {
+        val epoch = try {
+            parseGroupKeyRotatePayload(java.nio.ByteBuffer.wrap(message.payload))
+        } catch (_: Exception) {
+            null
+        } ?: return
+        // Эпоха монотонно растёт: применяем только более новую (защита от
+        // дубликатов/перестановки — старая эпоха не откатывает состояние).
+        val creds = try {
+            groupVault?.get(chatId)
+        } catch (_: Exception) {
+            null
+        }
+        if (creds != null && creds.epoch >= epoch) {
+            return
+        }
+        try {
+            groupVault?.setEpoch(chatId, epoch)
+        } catch (_: Exception) {
+            return
+        }
+        invalidateGroupKey()
+    }
+
     /** Формирует и отправляет [MessageType.DELIVERY_ACK] подтверждение
      *  доставки исходного сообщения (spec §5.5). ACK адресзуется исходному
      *  отправителю; payload = id исходного сообщения.
@@ -704,6 +755,53 @@ class ChatState(
             return
         }
         drain()
+    }
+
+    /** Отправляет ротацию ключа группы ([MessageType.GROUP_KEY_ROTATE],
+     *  spec §3, §7): увеличивает эпоху в [GroupVault], сохраняет новую эпоху
+     *  и рассылает служебное сообщение с новой эпохой всем участникам
+     *  (синхронизация состояния группы между устройствами, этап 2, раздел 7).
+     *
+     *  Ключ группы выводится из (group_id, epoch, password): после смены
+     *  эпохи старый ключ уже не подходит — получатели применяют новую эпоху
+     *  и выводят новый ключ. Возвращает новую эпоху или null при отказе. */
+    fun sendKeyRotate(): UInt? {
+        val creds = try {
+            groupVault?.get(chatId)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val newEpoch = creds.epoch + 1u
+        try {
+            groupVault?.setEpoch(chatId, newEpoch)
+        } catch (_: Exception) {
+            return null
+        }
+        invalidateGroupKey()
+        // payload = JSON {"epoch": N} (build_group_key_rotate_payload).
+        val payload = try {
+            buildGroupKeyRotatePayload(newEpoch)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val rotate = Message(
+            id = nextMessageId(),
+            sender = selfPeerId,
+            recipient = chatId,
+            messageType = MessageType.GROUP_KEY_ROTATE,
+            priority = Priority.HIGH,
+            payload = payload,
+            sizeBytes = payload.size.toULong(),
+            forwardedFrom = null,
+        )
+        // Служебное: не в ленту, прямо в очередь (шифрование как у обычных).
+        try {
+            outbox.push(encryptForSend(rotate))
+        } catch (_: Exception) {
+            return null
+        }
+        drain()
+        return newEpoch
     }
 
     /** Обрабатывает входящее DM ([MessageType.DIRECT]): дешифрует ключом

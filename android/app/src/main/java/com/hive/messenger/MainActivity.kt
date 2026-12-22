@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
@@ -437,7 +438,19 @@ fun RoyApp() {
                 Text(
                     text = currentChatId,
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
                 )
+                // Ротация ключа группы (spec §3, §7): увеличивает эпоху и
+                // рассылает group_key_rotate участникам (синхронизация
+                // состояния группы, этап 2, раздел 7).
+                if (openChatId != null) {
+                    IconButton(onClick = { chatState.sendKeyRotate() }) {
+                        Icon(
+                            Icons.Filled.VpnKey,
+                            contentDescription = stringResource(R.string.chat_rotate_key),
+                        )
+                    }
+                }
             }
             ChatScreen(chatState)
         }

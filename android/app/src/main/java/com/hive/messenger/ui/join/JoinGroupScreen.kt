@@ -85,7 +85,10 @@ class JoinGroupState(
         }
         try {
             // Создаём группу с введённым паролем и добавляем себя.
-            // TODO(этап 2): синхронизация состояния группы между устройствами.
+            // Синхронизация эпохи (этап 2, spec §7): вход по QR использует
+            // эпоху из приглашения; при ротации ключа эпоха реплицируется
+            // служебным сообщением group_key_rotate (см. ChatState.sendKeyRotate
+            // и applyGroupKeyRotate). Состав группы — этап MLS (раздел 23.10).
             val group = Group(inv.groupId, password)
             // JoinResult — plain-enum без данных → в Kotlin enum class
             // (uniffi EnumTemplate: flat enum → enum class). Варианты в

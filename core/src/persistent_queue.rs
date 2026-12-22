@@ -269,9 +269,10 @@ impl PersistentOutbox {
     /// удаляет самые старые сообщения сверх лимитов, возвращая события.
     fn enforce(&self, conn: &Connection) -> Result<Vec<DropEvent>, QueueStoreError> {
         let mut events = Vec::new();
-        let limits = self.limits.lock().map_err(|_| {
-            QueueStoreError::Database("mutex poisoned".to_owned())
-        })?;
+        let limits = self
+            .limits
+            .lock()
+            .map_err(|_| QueueStoreError::Database("mutex poisoned".to_owned()))?;
         let max_messages = limits.max_messages as i64;
         let max_bytes = limits.max_bytes as i64;
         let max_per_recipient = limits.max_per_recipient as i64;

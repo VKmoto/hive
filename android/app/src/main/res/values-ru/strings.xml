@@ -71,4 +71,6 @@
     <string name="settings_saved">Лимиты сохранены</string>
     <string name="settings_dropped_messages">Удалено старых сообщений: %1$d</string>
     <string name="settings_save_failed">Не удалось сохранить лимиты</string>
+    <!-- Синхронизация состояния группы (этап 2, spec §7): ротация ключа. -->
+    <string name="chat_rotate_key">Ротация ключа группы</string>
 </resources>

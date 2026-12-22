@@ -198,7 +198,10 @@ pub fn create_invite(group_id: &str, epoch: u32) -> GroupInvite {
     // getrandom не должен отказывать на целевых платформах; при отказе
     // fallback на время+счётчик (никогда не происходит в реальности).
     let _ = fill(&mut token_bytes);
-    let invite_token = token_bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let invite_token = token_bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     GroupInvite {
         group_id: group_id.to_owned(),
         invite_token,
@@ -219,6 +222,33 @@ pub fn generate_invite_qr(invite: &GroupInvite) -> Result<QrMatrix, QrError> {
         .map(|c| *c == qrcode::types::Color::Dark)
         .collect();
     Ok(QrMatrix { width, modules })
+}
+
+/// Строит payload служебного сообщения `group_key_rotate` (разделы 3, 4.1):
+/// JSON `{"epoch": N}`. Синхронизация состояния группы между устройствами
+/// (этап 2, раздел 7): при ротации ключа отправитель реплицирует новую эпоху;
+/// получатель применяет её к [GroupVault] (set_epoch) и выводит новый ключ.
+///
+/// Возвращает `None`, если эпоху не удалось сериализовать (практически
+/// невозможно для u32 — остаётся для единообразия Result API).
+#[uniffi::export]
+pub fn build_group_key_rotate_payload(epoch: u32) -> Option<Vec<u8>> {
+    #[derive(Serialize)]
+    struct RotatePayload {
+        epoch: u32,
+    }
+    serde_json::to_vec(&RotatePayload { epoch }).ok()
+}
+
+/// Извлекает эпоху из payload служебного сообщения `group_key_rotate`.
+/// Возвращает `None`, если payload не является валидным JSON с полем `epoch`.
+#[uniffi::export]
+pub fn parse_group_key_rotate_payload(payload: &[u8]) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct RotatePayload {
+        epoch: u32,
+    }
+    serde_json::from_slice::<RotatePayload>(payload).ok().map(|p| p.epoch)
 }
 
 #[cfg(test)]
@@ -302,10 +332,7 @@ mod tests {
         assert_ne!(invite1.invite_token, invite2.invite_token);
         // Формат: 32 hex-символа (16 байт).
         assert_eq!(invite1.invite_token.len(), 32);
-        assert!(invite1
-            .invite_token
-            .chars()
-            .all(|c| c.is_ascii_hexdigit()));
+        assert!(invite1.invite_token.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]
@@ -316,5 +343,18 @@ mod tests {
         assert_eq!(qr.modules.len(), (qr.width as usize) * (qr.width as usize));
         // Угловой finder-паттерн: модуль (0, 0) тёмный.
         assert!(qr.modules[0]);
+    }
+
+    #[test]
+    fn group_key_rotate_payload_roundtrip() {
+        let payload = build_group_key_rotate_payload(7).expect("build");
+        assert_eq!(parse_group_key_rotate_payload(&payload), Some(7));
+    }
+
+    #[test]
+    fn group_key_rotate_payload_invalid_is_none() {
+        assert_eq!(parse_group_key_rotate_payload(b"not json"), None);
+        assert_eq!(parse_group_key_rotate_payload(b"{}"), None);
+        assert_eq!(parse_group_key_rotate_payload(b"{\"epoch\":-1}"), None);
     }
 }
