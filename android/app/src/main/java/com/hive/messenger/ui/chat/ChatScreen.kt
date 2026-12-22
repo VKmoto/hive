@@ -113,8 +113,9 @@ class ChatState(
     // --- Шифрование (spec §7) ---
 
     /** Ключ группы: выводится из (group_id, epoch, password) из [GroupVault].
-     *  null, если группа не сохранена в хранилище (нет ключа — нет шифрования). */
-    private val groupKey: ByteArray? by lazy {
+     *  null, если группа не сохранена в хранилище (нет ключа — нет шифрования).
+     *  uniffi 0.33 маппит Vec<u8> в java.nio.ByteBuffer. */
+    private val groupKey: java.nio.ByteBuffer? by lazy {
         val creds = try {
             groupVault?.get(chatId)
         } catch (_: Exception) {

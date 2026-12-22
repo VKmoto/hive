@@ -95,7 +95,7 @@ class JoinGroupState(
                     joinedGroupId = inv.groupId
                     error = null
                     // Сохраняем учётные данные для вывода ключа шифрования.
-                    vault?.save(inv.groupId, password, inv.epoch.toInt())
+                    vault?.save(inv.groupId, password, inv.epoch.toUInt())
                     return null
                 }
                 JoinResult.WRONG_PASSWORD -> {

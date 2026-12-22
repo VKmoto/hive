@@ -80,7 +80,7 @@ class CreateGroupState(
             qrMatrix = generateInviteQr(invite)
             error = null
             // Сохраняем учётные данные для вывода ключа шифрования.
-            vault?.save(group.groupId(), pwd, group.epoch().toInt())
+            vault?.save(group.groupId(), pwd, group.epoch().toUInt())
         } catch (e: Exception) {
             error = CreateGroupError.Failed
         }
