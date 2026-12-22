@@ -21,6 +21,7 @@ pub mod queue;
 pub mod routing;
 pub mod storage;
 pub mod types;
+pub mod voice;
 pub mod wire;
 
 pub use crypto::{
@@ -38,4 +39,5 @@ pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
 pub use storage::{ChatSummary, Direction, Storage, StorageError, StoredMessage};
 pub use types::{DeliveryStatus, ForwardedFrom, GroupId, MessageId, MessageType, PeerId, Priority};
+pub use voice::{build_voice_message, decode_voice_note, encode_voice_note, VoiceError};
 pub use wire::{decode_message, encode_message, WireFormatError};
