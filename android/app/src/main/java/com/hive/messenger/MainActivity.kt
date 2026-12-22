@@ -307,7 +307,7 @@ private fun runSmokeTest(): String {
 
         // Group: join with password, check epoch
         val group = Group("group-1", "secret")
-        group.join("alice", "secret")
+        val joinResult = group.join("alice", "secret")
         val rotation = group.rotate()
 
         // Invite: create and generate QR
@@ -338,7 +338,7 @@ private fun runSmokeTest(): String {
         val wireOk = decoded == message
 
         "Core OK: outbox=${outbox.len()}, route=$route, group=${rotation.epoch}, " +
-            "dedup=$isNew1/$isDup, wire=$wireOk, $qrPng"
+            "join=$joinResult, dedup=$isNew1/$isDup, wire=$wireOk, $qrPng"
     } catch (e: Exception) {
         "Core ERROR: ${e.message}"
     }

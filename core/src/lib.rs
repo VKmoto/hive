@@ -21,7 +21,7 @@ pub mod types;
 pub mod wire;
 
 pub use groups::{
-    create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinError, KeyRotation, QrError,
+    create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
     QrMatrix,
 };
 pub use message::{Dedup, Message};

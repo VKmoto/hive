@@ -68,25 +68,19 @@ pub struct QrMatrix {
     pub modules: Vec<bool>,
 }
 
-/// Причина отказа во входе в группу.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
-pub enum JoinError {
+/// Результат входа в группу (раздел 3). Возвращается из [`Group::join`]:
+/// plain-enum (не error), чтобы uniffi экспортировал варианты в Kotlin как
+/// sealed class с объектами — клиент сопоставляет их напрямую, без
+/// разбора сообщений исключений.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum JoinResult {
+    /// Вход выполнен.
+    Ok,
     /// Неверный пароль группы.
     WrongPassword,
     /// Группа заполнена: лимит 50 участников (разделы 1.1, 3).
     GroupFull,
 }
-
-impl std::fmt::Display for JoinError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::WrongPassword => write!(f, "wrong group password"),
-            Self::GroupFull => write!(f, "group is full"),
-        }
-    }
-}
-
-impl std::error::Error for JoinError {}
 
 /// Изменяемое состояние группы (внутреннее, под `Mutex`).
 #[derive(Debug)]
@@ -124,18 +118,18 @@ impl Group {
         self.id.clone()
     }
 
-    /// Вход по паролю (раздел 3). Возвращает [`JoinError`], если пароль
-    /// неверен или группа заполнена.
-    pub fn join(&self, peer: PeerId, password: &str) -> Result<(), JoinError> {
+    /// Вход по паролю (раздел 3). Возвращает [`JoinResult`]:
+    /// [`JoinResult::Ok`] при успехе, иначе причина отказа.
+    pub fn join(&self, peer: PeerId, password: &str) -> JoinResult {
         let mut state = self.lock();
         if password != state.password {
-            return Err(JoinError::WrongPassword);
+            return JoinResult::WrongPassword;
         }
         if state.members.len() >= limits::MAX_GROUP_MEMBERS {
-            return Err(JoinError::GroupFull);
+            return JoinResult::GroupFull;
         }
         state.members.insert(peer);
-        Ok(())
+        JoinResult::Ok
     }
 
     /// Ротация ключа: новая эпоха; отправляется как group_key_rotate
@@ -242,7 +236,7 @@ mod tests {
     fn join_with_correct_password() {
         let group = group();
         assert!(group.is_empty());
-        group.join("alice".into(), "secret").expect("join");
+        assert_eq!(group.join("alice".into(), "secret"), JoinResult::Ok);
         assert_eq!(group.len(), 1);
         assert!(group.contains("alice"));
     }
@@ -250,8 +244,10 @@ mod tests {
     #[test]
     fn join_with_wrong_password() {
         let group = group();
-        let err = group.join("alice".into(), "wrong").expect_err("must fail");
-        assert_eq!(err, JoinError::WrongPassword);
+        assert_eq!(
+            group.join("alice".into(), "wrong"),
+            JoinResult::WrongPassword
+        );
         assert!(group.is_empty());
     }
 
@@ -259,15 +255,14 @@ mod tests {
     fn group_fills_up_to_limit() {
         let group = group();
         for i in 0..limits::MAX_GROUP_MEMBERS {
-            group
-                .join(format!("peer-{i}"), "secret")
-                .expect("join within limit");
+            assert_eq!(
+                group.join(format!("peer-{i}"), "secret"),
+                JoinResult::Ok,
+                "join within limit"
+            );
         }
         assert_eq!(group.len(), limits::MAX_GROUP_MEMBERS as u64);
-        let err = group
-            .join("peer-extra".into(), "secret")
-            .expect_err("must be full");
-        assert_eq!(err, JoinError::GroupFull);
+        assert_eq!(group.join("peer-extra".into(), "secret"), JoinResult::GroupFull);
     }
 
     #[test]
@@ -281,7 +276,7 @@ mod tests {
         group.change_password("new-secret".into());
         assert_eq!(group.epoch(), 2);
         // Новый пароль действует после смены.
-        group.join("bob".into(), "new-secret").expect("join");
+        assert_eq!(group.join("bob".into(), "new-secret"), JoinResult::Ok);
     }
 
     #[test]

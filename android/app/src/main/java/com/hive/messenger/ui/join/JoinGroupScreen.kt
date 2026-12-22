@@ -45,6 +45,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
+import com.hive.messenger.core.JoinResult
 import java.util.concurrent.Executors
 
 /**
@@ -80,22 +81,25 @@ class JoinGroupState {
             // Создаём группу с введённым паролем и добавляем себя.
             // TODO(этап 2): синхронизация состояния группы между устройствами.
             val group = Group(inv.groupId, password)
-            group.join("me", password)
-            joinedGroupId = inv.groupId
-            error = null
-            return null
-        } catch (e: Exception) {
-            // TODO(A.4): uniffi 0.33 не экспортирует варианты JoinError в Kotlin
-            // как enum — ошибки приходят как исключения. Маппинг по message —
-            // временное решение до появления стабильного API (uniffi ≥0.34 или
-            // изменение Rust-ядра на возврат error-кода).
-            error = when {
-                e.message?.contains("wrong password", ignoreCase = true) == true ->
-                    JoinErrorKind.WrongPassword
-                e.message?.contains("group is full", ignoreCase = true) == true ->
-                    JoinErrorKind.GroupFull
-                else -> JoinErrorKind.Failed
+            // JoinResult — plain-enum без данных → в Kotlin enum class
+            // (uniffi EnumTemplate: flat enum → enum class).
+            when (group.join("me", password)) {
+                JoinResult.Ok -> {
+                    joinedGroupId = inv.groupId
+                    error = null
+                    return null
+                }
+                JoinResult.WrongPassword -> {
+                    error = JoinErrorKind.WrongPassword
+                    return error
+                }
+                JoinResult.GroupFull -> {
+                    error = JoinErrorKind.GroupFull
+                    return error
+                }
             }
+        } catch (e: Exception) {
+            error = JoinErrorKind.Failed
             return error
         }
     }
