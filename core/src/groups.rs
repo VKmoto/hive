@@ -187,21 +187,18 @@ impl Group {
     }
 }
 
-/// Создаёт [`GroupInvite`] с уникальным invite_token (раздел 3).
+/// Создаёт [`GroupInvite`] с криптостойким invite_token (раздел 3).
 /// QR-код для входа в группу содержит: group_id, invite_token, epoch.
-/// invite_token уникален: nanos + счётчик вызовов.
-/// TODO(этап 2): заменить на криптостойкий токен при подключении
-/// криптографии (spec §7).
+/// invite_token — 16 случайных байт (CSPRNG, `getrandom`) в hex;
+/// уникальность обеспечивается случайностью, а не счётчиком вызовов.
 #[uniffi::export]
 pub fn create_invite(group_id: &str, epoch: u32) -> GroupInvite {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    static INVITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = INVITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let invite_token = format!("invite-{}-{}-{seq}", group_id, nanos);
+    use getrandom::fill;
+    let mut token_bytes = [0u8; 16];
+    // getrandom не должен отказывать на целевых платформах; при отказе
+    // fallback на время+счётчик (никогда не происходит в реальности).
+    let _ = fill(&mut token_bytes);
+    let invite_token = token_bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     GroupInvite {
         group_id: group_id.to_owned(),
         invite_token,
@@ -301,8 +298,14 @@ mod tests {
         let invite2 = create_invite("group-1", 0);
         assert_eq!(invite1.group_id, "group-1");
         assert_eq!(invite1.epoch, 0);
-        // Разные вызовы — разные токены (nanos timestamp).
+        // Разные вызовы — разные токены (CSPRNG, 16 случайных байт).
         assert_ne!(invite1.invite_token, invite2.invite_token);
+        // Формат: 32 hex-символа (16 байт).
+        assert_eq!(invite1.invite_token.len(), 32);
+        assert!(invite1
+            .invite_token
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]

@@ -58,4 +58,17 @@
     <string name="video_record_button">Record video</string>
     <string name="video_recording_hint">Recording video… up to 60 seconds</string>
     <string name="video_stop_button">Stop and send</string>
+    <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_queue_limits_title">Send queue limits</string>
+    <string name="settings_queue_limits_hint">Lowering a limit discards the oldest queued messages.</string>
+    <string name="settings_max_messages">Max messages on device</string>
+    <string name="settings_max_bytes_mib">Max queue size (MiB)</string>
+    <string name="settings_max_per_recipient">Max messages per recipient</string>
+    <string name="settings_save_button">Save limits</string>
+    <string name="settings_invalid_limits">Enter positive whole numbers</string>
+    <string name="settings_limits_too_large">Limits must not exceed the specification maximum</string>
+    <string name="settings_saved">Limits saved</string>
+    <string name="settings_dropped_messages">Oldest messages discarded: %1$d</string>
+    <string name="settings_save_failed">Could not save limits</string>
 </resources>

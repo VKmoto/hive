@@ -59,6 +59,8 @@ import com.hive.messenger.ui.dm.DmScreen
 import com.hive.messenger.ui.dm.rememberDmState
 import com.hive.messenger.ui.join.JoinGroupScreen
 import com.hive.messenger.ui.join.rememberJoinGroupState
+import com.hive.messenger.ui.settings.SettingsScreen
+import com.hive.messenger.ui.settings.rememberSettingsState
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.transport.BleFraming
@@ -205,11 +207,12 @@ fun RoyApp() {
     }
 
     // Навигация: openChatId/openDmPeerId — открытый чат или DM-диалог;
-    // null → список чатов. showCreateGroup/showJoinGroup — формы входа.
+    // null → список чатов. showCreateGroup/showJoinGroup/showSettings — формы.
     var openChatId by remember { mutableStateOf<String?>(null) }
     var openDmPeerId by remember { mutableStateOf<String?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     val chatsState = rememberChatsState(storage, dmStore, "me")
 
@@ -265,6 +268,7 @@ fun RoyApp() {
     val createGroupState = rememberCreateGroupState(groupVault)
     val joinGroupState = rememberJoinGroupState(groupVault)
     val dmState = rememberDmState(dmStore, "me")
+    val settingsState = rememberSettingsState(outbox)
 
     // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState
     // уведомляется о приёме и обновляет открытую ленту (onIncomingDm).
@@ -389,6 +393,25 @@ fun RoyApp() {
                 )
             }
             CreateGroupScreen(createGroupState)
+        } else if (showSettings) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { showSettings = false }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            SettingsScreen(settingsState)
         } else if (currentChatId == null) {
             ChatsScreen(
                 state = chatsState,
@@ -396,6 +419,7 @@ fun RoyApp() {
                 onOpenDm = { peerId -> openDmPeerId = peerId },
                 onCreateGroup = { showCreateGroup = true },
                 onJoinGroup = { showJoinGroup = true },
+                onOpenSettings = { showSettings = true },
             )
         } else {
             Row(

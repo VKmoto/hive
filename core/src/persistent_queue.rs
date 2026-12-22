@@ -62,7 +62,7 @@ impl From<serde_json::Error> for QueueStoreError {
 #[derive(Debug, uniffi::Object)]
 pub struct PersistentOutbox {
     conn: Mutex<Connection>,
-    limits: QueueLimits,
+    limits: Mutex<QueueLimits>,
 }
 
 #[uniffi::export]
@@ -75,7 +75,7 @@ impl PersistentOutbox {
         let conn = Connection::open(path)?;
         let outbox = Arc::new(Self {
             conn: Mutex::new(conn),
-            limits: QueueLimits::default(),
+            limits: Mutex::new(QueueLimits::default()),
         });
         outbox.init_schema()?;
         Ok(outbox)
@@ -175,6 +175,30 @@ impl PersistentOutbox {
         }
         Ok(events)
     }
+
+    /// Устанавливает лимиты очереди (настройки пользователя, раздел 5.1).
+    /// Значения не должны превышать лимиты спецификации (увеличение сверх
+    /// не предусмотрено); вызывающий код обязан это проверить. После смены
+    /// лимитов очередь приводится к новому состоянию (drop_oldest с
+    /// событиями). Возвращает события удаления.
+    pub fn set_limits(&self, limits: QueueLimits) -> Result<Vec<DropEvent>, QueueStoreError> {
+        let mut guard = self
+            .limits
+            .lock()
+            .map_err(|_| QueueStoreError::Database("mutex poisoned".to_owned()))?;
+        *guard = limits;
+        drop(guard);
+        let conn = self.lock()?;
+        self.enforce(&conn)
+    }
+
+    /// Текущие лимиты очереди (для UI настроек).
+    pub fn limits(&self) -> Result<QueueLimits, QueueStoreError> {
+        self.limits
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|_| QueueStoreError::Database("mutex poisoned".to_owned()))
+    }
 }
 
 impl PersistentOutbox {
@@ -245,9 +269,13 @@ impl PersistentOutbox {
     /// удаляет самые старые сообщения сверх лимитов, возвращая события.
     fn enforce(&self, conn: &Connection) -> Result<Vec<DropEvent>, QueueStoreError> {
         let mut events = Vec::new();
-        let max_messages = self.limits.max_messages as i64;
-        let max_bytes = self.limits.max_bytes as i64;
-        let max_per_recipient = self.limits.max_per_recipient as i64;
+        let limits = self.limits.lock().map_err(|_| {
+            QueueStoreError::Database("mutex poisoned".to_owned())
+        })?;
+        let max_messages = limits.max_messages as i64;
+        let max_bytes = limits.max_bytes as i64;
+        let max_per_recipient = limits.max_per_recipient as i64;
+        drop(limits);
 
         // 1. Общий лимит сообщений: удаляем самые старые сверх лимита.
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?;
@@ -463,5 +491,28 @@ mod tests {
         assert_eq!(peeked.id, "m1");
         // peek не удаляет.
         assert_eq!(outbox.len().expect("len"), 1);
+    }
+
+    #[test]
+    fn set_limits_updates_and_enforces() {
+        let outbox = persistent();
+        // Лимит по умолчанию 500; вставим 3 сообщения.
+        for i in 0..3 {
+            outbox
+                .push(&text(&format!("m{i}"), "bob", 1))
+                .expect("push");
+        }
+        // Снизим общий лимит до 2: самое старое (m0) должно быть удалено.
+        let new_limits = QueueLimits {
+            max_messages: 2,
+            max_bytes: limits::MAX_BYTES_PER_DEVICE,
+            max_per_recipient: limits::MAX_MESSAGES_PER_RECIPIENT as u64,
+        };
+        let events = outbox.set_limits(new_limits).expect("set_limits");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].message_id, "m0");
+        assert_eq!(outbox.len().expect("len"), 2);
+        // Текущие лимиты — новые.
+        assert_eq!(outbox.limits().expect("limits").max_messages, 2);
     }
 }

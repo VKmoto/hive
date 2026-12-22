@@ -40,7 +40,7 @@ pub use groups::{
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use message::{build_direct_message, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
-pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
+pub use queue::{default_queue_limits, DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
 pub use storage::{ChatSummary, Direction, Storage, StorageError, StoredMessage};
 pub use types::{DeliveryStatus, ForwardedFrom, GroupId, MessageId, MessageType, PeerId, Priority};

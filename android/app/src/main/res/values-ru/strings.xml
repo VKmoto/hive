@@ -58,4 +58,17 @@
     <string name="video_record_button">Записать видео</string>
     <string name="video_recording_hint">Идёт запись видео… до 60 секунд</string>
     <string name="video_stop_button">Остановить и отправить</string>
+    <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_queue_limits_title">Лимиты очереди отправки</string>
+    <string name="settings_queue_limits_hint">При уменьшении лимита самые старые сообщения очереди удаляются.</string>
+    <string name="settings_max_messages">Максимум сообщений на устройство</string>
+    <string name="settings_max_bytes_mib">Максимум размер очереди (МИБ)</string>
+    <string name="settings_max_per_recipient">Максимум сообщений на получателя</string>
+    <string name="settings_save_button">Сохранить лимиты</string>
+    <string name="settings_invalid_limits">Введите целые положительные числа</string>
+    <string name="settings_limits_too_large">Лимиты не могут превышать максимум спецификации</string>
+    <string name="settings_saved">Лимиты сохранены</string>
+    <string name="settings_dropped_messages">Удалено старых сообщений: %1$d</string>
+    <string name="settings_save_failed">Не удалось сохранить лимиты</string>
 </resources>
