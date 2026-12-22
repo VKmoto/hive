@@ -75,11 +75,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
         private const val CHUNK_SIZE = 65_536
     }
 
-    private val channelListener = ChannelListener {
-        // Channel disconnected — транспорт остановлен.
-        Log.w(TAG, "P2P channel disconnected")
-    }
-
     /**
      * Запускает транспорт: discovery → подключение к первому найденному
      * Roy-узлу → приём входящих.
