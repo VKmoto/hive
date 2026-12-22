@@ -150,7 +150,14 @@ impl DirectMessageStore {
             "INSERT OR REPLACE INTO direct_messages (
                 id, sender, recipient, payload, created_at, delivery_status
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![id, sender, recipient, encrypted, created_at as i64, status_code],
+            params![
+                id,
+                sender,
+                recipient,
+                encrypted,
+                created_at as i64,
+                status_code
+            ],
         )?;
         Ok(())
     }
@@ -314,10 +321,9 @@ impl DirectMessageStore {
 /// Проверяет наличие колонки `delivery_status` в таблице `direct_messages`
 /// (для миграции старых БД).
 fn has_dm_delivery_status_column(conn: &Connection) -> bool {
-    let sql = "SELECT COUNT(*) FROM pragma_table_info('direct_messages') WHERE name = 'delivery_status'";
-    let count: i64 = conn
-        .query_row(sql, [], |row| row.get(0))
-        .unwrap_or(0);
+    let sql =
+        "SELECT COUNT(*) FROM pragma_table_info('direct_messages') WHERE name = 'delivery_status'";
+    let count: i64 = conn.query_row(sql, [], |row| row.get(0)).unwrap_or(0);
     count > 0
 }
 

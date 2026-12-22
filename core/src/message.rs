@@ -206,8 +206,12 @@ mod tests {
 
     #[test]
     fn build_direct_message_has_high_priority() {
-        let msg =
-            build_direct_message("dm-1".into(), "alice".into(), "bob".into(), b"secret".to_vec());
+        let msg = build_direct_message(
+            "dm-1".into(),
+            "alice".into(),
+            "bob".into(),
+            b"secret".to_vec(),
+        );
         assert_eq!(msg.message_type, MessageType::Direct);
         assert_eq!(msg.priority, Priority::High);
         assert_eq!(msg.payload, b"secret");
