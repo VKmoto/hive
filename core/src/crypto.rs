@@ -35,9 +35,9 @@
 
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
-    Aes256Gcm, Key, Nonce,
+    Aes256Gcm, Nonce,
 };
-use getrandom::getrandom;
+use getrandom::fill;
 use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
 
 use crate::message::Message;
@@ -104,15 +104,16 @@ pub fn encrypt_message_payload(message: &Message, key: &[u8; 32]) -> Result<Vec<
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
 
     let mut nonce = [0u8; NONCE_LEN];
-    getrandom(&mut nonce).map_err(|_| CryptoError::CipherInit)?;
+    fill(&mut nonce).map_err(|_| CryptoError::CipherInit)?;
 
     let aad = message.id.as_bytes();
     let payload = Payload {
         msg: &message.payload,
         aad,
     };
+    let nonce = Nonce::try_from(&nonce[..]).map_err(|_| CryptoError::CipherInit)?;
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), payload)
+        .encrypt(&nonce, payload)
         .map_err(|_| CryptoError::CipherInit)?;
 
     let mut packet = Vec::with_capacity(NONCE_LEN + ciphertext.len());
@@ -140,8 +141,9 @@ pub fn decrypt_message_payload(
         msg: ciphertext,
         aad,
     };
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| CryptoError::CipherInit)?;
     cipher
-        .decrypt(Nonce::from_slice(nonce_bytes), payload)
+        .decrypt(&nonce, payload)
         .map_err(|_| CryptoError::DecryptionFailed)
 }
 
@@ -150,9 +152,10 @@ pub fn decrypt_message_payload(
 /// mesh-маршрутизации и дедупликации (разделы 2.3, 5.2).
 pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
     let packet = encrypt_message_payload(message, key)?;
+    let size_bytes = u64::try_from(packet.len()).unwrap_or(u64::MAX);
     Ok(Message {
         payload: packet,
-        size_bytes: u64::try_from(packet.len()).unwrap_or(u64::MAX),
+        size_bytes,
         ..message.clone()
     })
 }
@@ -160,9 +163,10 @@ pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, Cry
 /// Дешифрует [`Message`], восстановив исходный payload.
 pub fn decrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
     let payload = decrypt_message_payload(&message.payload, &message.id, key)?;
+    let size_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
     Ok(Message {
-        payload: payload.clone(),
-        size_bytes: u64::try_from(payload.len()).unwrap_or(u64::MAX),
+        payload,
+        size_bytes,
         ..message.clone()
     })
 }

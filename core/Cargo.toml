@@ -18,7 +18,7 @@ uniffi = { version = "0.33", features = ["cli"] }
 qrcode = { version = "0.14.1", default-features = false }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 aes-gcm = "0.11"
-pbkdf2 = { version = "0.13", features = ["hmac"] }
+pbkdf2 = { version = "0.13", features = ["hmac", "sha2"] }
 getrandom = "0.4"
 
 [dev-dependencies]
