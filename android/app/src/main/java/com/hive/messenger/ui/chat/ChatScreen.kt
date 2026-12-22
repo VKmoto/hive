@@ -761,8 +761,16 @@ fun rememberChatState(
 ): ChatState {
     return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore) {
         ChatState(
-            storage, chatId, transport, wifiTransport, outbox, dedup,
-            micPermissionGranted, groupVault, dmStore, cameraPermissionGranted,
+            storage = storage,
+            chatId = chatId,
+            transport = transport,
+            wifiTransport = wifiTransport,
+            outbox = outbox,
+            dedup = dedup,
+            micPermissionGranted = micPermissionGranted,
+            groupVault = groupVault,
+            dmStore = dmStore,
+            cameraPermissionGranted = cameraPermissionGranted,
         )
     }
 }
@@ -1119,15 +1127,12 @@ private fun VoiceNoteBubble(message: StoredMessage) {
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(
-            onClick = { togglePlay() },
-            contentDescription = stringResource(
-                if (playing) R.string.voice_play_stop_button else R.string.voice_play_button
-            ),
-        ) {
+        IconButton(onClick = { togglePlay() }) {
             Icon(
                 if (playing) Icons.Filled.Stop else Icons.Filled.Mic,
-                contentDescription = null,
+                contentDescription = stringResource(
+                    if (playing) R.string.voice_play_stop_button else R.string.voice_play_button
+                ),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
