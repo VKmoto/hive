@@ -11,8 +11,6 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection};
 
-use crate::types::MessageId;
-
 /// Ошибка реестра дедупликации. Реализует `std::error::Error` и
 /// `uniffi::Error` (требование uniffi 0.33: ручной Display + Error).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
