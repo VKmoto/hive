@@ -248,7 +248,9 @@ pub fn parse_group_key_rotate_payload(payload: &[u8]) -> Option<u32> {
     struct RotatePayload {
         epoch: u32,
     }
-    serde_json::from_slice::<RotatePayload>(payload).ok().map(|p| p.epoch)
+    serde_json::from_slice::<RotatePayload>(payload)
+        .ok()
+        .map(|p| p.epoch)
 }
 
 #[cfg(test)]
