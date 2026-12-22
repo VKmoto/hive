@@ -87,7 +87,7 @@ pub fn encode_voice_note(
     // 2.5/5/10/20/40/60 мс; для простоты этап 2 кодируем одним блоком
     // (pcm.len() / channels сэмплов на канал).
     let frame = pcm.len() / channels as usize;
-    let mut encoder = OpusEncoder::new(sample_rate, channels, Application::Audio)?;
+    let mut encoder = OpusEncoder::new(sample_rate as i32, channels as usize, Application::Audio)?;
     let mut packet = vec![0u8; opus_pure::MAX_PACKET_BYTES];
     let n = encoder.encode(pcm, frame, &mut packet)?;
     let opus_packet = &packet[..n];
@@ -117,7 +117,7 @@ pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceEr
     let channels = u16::from_le_bytes(payload[12..14].try_into().unwrap());
     let opus_packet = &payload[HEADER_LEN..];
 
-    let mut decoder = OpusDecoder::new(sample_rate, channels)?;
+    let mut decoder = OpusDecoder::new(sample_rate as i32, channels as usize)?;
     // Максимальный размер выхода: 120 мс * 48 кГц * 2 канала = 11520 сэмплов.
     let max_samples = 120 * 48 * 2;
     let mut pcm = vec![0.0f32; max_samples];
@@ -174,7 +174,10 @@ mod tests {
 
     #[test]
     fn packet_too_short_rejected() {
-        assert_eq!(decode_voice_note(&[0u8; 5]), Err(VoiceError::PacketTooShort));
+        assert_eq!(
+            decode_voice_note(&[0u8; 5]),
+            Err(VoiceError::PacketTooShort)
+        );
     }
 
     #[test]
