@@ -116,6 +116,43 @@ impl IdentityStore {
         )?;
         Ok(count > 0)
     }
+
+    /// Сохраняет публичный ключ участника (этап 17, MLS): peer_id →
+    /// public_key (X25519, 32 байта). Используется для ECDH при шифровании DM.
+    /// Перезаписывает существующий ключ (обновление при повторном exchange).
+    pub fn save_peer_key(&self, peer_id: &str, public_key: &[u8]) -> Result<(), IdentityStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO peer_keys (peer_id, public_key) VALUES (?1, ?2)",
+            params![peer_id, public_key],
+        )?;
+        Ok(())
+    }
+
+    /// Возвращает публичный ключ участника или `None`, если ключ не найден.
+    pub fn get_peer_key(&self, peer_id: &str) -> Result<Option<Vec<u8>>, IdentityStoreError> {
+        let conn = self.lock()?;
+        let result: Result<Vec<u8>, rusqlite::Error> = conn.query_row(
+            "SELECT public_key FROM peer_keys WHERE peer_id = ?1",
+            params![peer_id],
+            |row| row.get(0),
+        );
+        match result {
+            Ok(key) => Ok(Some(key)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
+        }
+    }
+
+    /// Список всех сохранённых peer_id (для UI: показывать, у кого есть ключ).
+    pub fn list_peers(&self) -> Result<Vec<String>, IdentityStoreError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare("SELECT peer_id FROM peer_keys ORDER BY peer_id")?;
+        let peers = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(peers)
+    }
 }
 
 impl IdentityStore {
@@ -133,6 +170,16 @@ impl IdentityStore {
             "CREATE TABLE IF NOT EXISTS identity_keys (
                 id INTEGER PRIMARY KEY,
                 secret_key BLOB NOT NULL,
+                public_key BLOB NOT NULL
+             )",
+            [],
+        )?;
+        // Таблица публичных ключей других участников (этап 17, MLS):
+        // peer_id → public_key (X25519, 32 байта). Используется для ECDH
+        // при шифровании DM.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS peer_keys (
+                peer_id TEXT PRIMARY KEY,
                 public_key BLOB NOT NULL
              )",
             [],
@@ -161,5 +208,25 @@ mod tests {
         let kp1 = store.get_or_create().expect("kp1");
         let kp2 = store.get_or_create().expect("kp2");
         assert_eq!(kp1, kp2);
+    }
+
+    #[test]
+    fn peer_keys_roundtrip() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        let key = vec![1u8; 32];
+        store.save_peer_key("alice", &key).expect("save");
+        let loaded = store.get_peer_key("alice").expect("get");
+        assert_eq!(loaded, Some(key));
+        assert!(store.get_peer_key("bob").expect("get missing").is_none());
+    }
+
+    #[test]
+    fn list_peers_returns_sorted() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        let key = vec![1u8; 32];
+        store.save_peer_key("bob", &key).expect("save bob");
+        store.save_peer_key("alice", &key).expect("save alice");
+        let peers = store.list_peers().expect("list");
+        assert_eq!(peers, vec!["alice".to_string(), "bob".to_string()]);
     }
 }

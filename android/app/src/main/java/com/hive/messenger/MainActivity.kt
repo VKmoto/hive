@@ -64,6 +64,8 @@ import com.hive.messenger.ui.settings.SettingsScreen
 import com.hive.messenger.ui.settings.rememberSettingsState
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.GroupVault
+import com.hive.messenger.core.IdentityStore
+import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
@@ -155,6 +157,21 @@ fun RoyApp() {
     val groupVault = remember {
         val dbPath = context.getDatabasePath("roy_vault.db").absolutePath
         GroupVault.open(dbPath)
+    }
+
+    // Хранилище identity keypair участника (этап 17, MLS): X25519 keypair
+    // для ECDH-шифрования DM. Один keypair на устройство (модель Signal).
+    // TODO(этап 17 продакшен): шифровать secret_key at rest (Android Keystore).
+    val identityStore = remember {
+        val dbPath = context.getDatabasePath("roy_identity.db").absolutePath
+        IdentityStore.open(dbPath)
+    }
+    val identityKeyPair = remember {
+        try {
+            identityStore.getOrCreate()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
