@@ -1,7 +1,7 @@
-//! Модель сообщения и дедупликация (спецификация v2.1, разделы 2.3, 4, 5.2).
-
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+//! Модель сообщения (спецификация v2.1, разделы 2.3, 4, 5.2).
+//!
+//! Дедупликация вынесена в персистентный [`crate::dedup::Dedup`] (SQLite,
+//! переживает рестарт приложения).
 
 use serde::{Deserialize, Serialize};
 
@@ -53,44 +53,6 @@ impl Message {
     pub fn with_forwarded_from(mut self, forwarded_from: ForwardedFrom) -> Self {
         self.forwarded_from = Some(forwarded_from);
         self
-    }
-}
-
-/// Реестр дедупликации по [`MessageId`] (разделы 2.3, 5.2).
-///
-/// Хранит уже известные идентификаторы; `insert` возвращает `false`,
-/// если идентификатор уже встречался (дубликат).
-///
-/// Экспортируется в Kotlin как uniffi-объект: реестр под `Mutex`
-/// (uniffi-объекты передаются через `Arc` — паттерн [`crate::queue::Outbox`]).
-#[derive(Debug, Default, uniffi::Object)]
-pub struct Dedup {
-    seen: Mutex<HashSet<MessageId>>,
-}
-
-#[uniffi::export]
-impl Dedup {
-    #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-
-    /// Регистрирует идентификатор. Возвращает `true`, если сообщение новое,
-    /// и `false`, если это дубликат.
-    pub fn insert(&self, id: &str) -> bool {
-        self.lock().insert(id.to_owned())
-    }
-
-    /// Проверяет, встречался ли идентификатор, без регистрации.
-    pub fn contains(&self, id: &str) -> bool {
-        self.lock().contains(id)
-    }
-}
-
-impl Dedup {
-    /// Берёт блокировку реестра; паника только при отравленном мьютексе.
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<MessageId>> {
-        self.seen.lock().expect("mutex не отравлен")
     }
 }
 
@@ -168,15 +130,6 @@ mod tests {
             vec![0; 10],
         );
         assert_eq!(msg.priority, Priority::Bulk);
-    }
-
-    #[test]
-    fn dedup_insert_is_idempotent() {
-        let dedup = Dedup::new();
-        assert!(dedup.insert("m1"));
-        assert!(!dedup.insert("m1"));
-        assert!(dedup.contains("m1"));
-        assert!(!dedup.contains("m2"));
     }
 
     #[test]

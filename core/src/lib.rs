@@ -13,6 +13,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod crypto;
+pub mod dedup;
 pub mod direct_message;
 pub mod groups;
 pub mod media;
@@ -30,13 +31,14 @@ pub use crypto::{
     decrypt_dm_payload, decrypt_message, decrypt_message_payload, derive_dm_key, derive_group_key,
     encrypt_dm_payload, encrypt_message, encrypt_message_payload, CryptoError,
 };
+pub use dedup::{Dedup, DedupError};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
 pub use groups::{
     create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
     QrMatrix,
 };
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
-pub use message::{build_direct_message, Dedup, Message};
+pub use message::{build_direct_message, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};

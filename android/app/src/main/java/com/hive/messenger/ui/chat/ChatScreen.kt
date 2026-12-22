@@ -595,7 +595,13 @@ class ChatState(
         // Дедупликация по message_id (spec §5.2): дубликаты отбрасываются.
         // Дедуплицируем по сырому (зашифрованному) id до дешифрования —
         // message_id стабилен при шифровании (AAD привязан к нему).
-        if (!dedup.insert(raw.id)) {
+        // Ошибка реестра (SQLite) — сообщение обрабатываем (fail-open).
+        val isNew = try {
+            dedup.insert(raw.id)
+        } catch (_: Exception) {
+            true
+        }
+        if (!isNew) {
             return
         }
         // Личное сообщение (spec §7): маршрутизируется в [DirectMessageStore]

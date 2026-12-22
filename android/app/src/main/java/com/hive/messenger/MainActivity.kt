@@ -132,7 +132,10 @@ fun RoyApp() {
         val dbPath = context.getDatabasePath("roy_outbox.db").absolutePath
         PersistentOutbox.open(dbPath)
     }
-    val dedup = remember { Dedup() }
+    val dedup = remember {
+        val dbPath = context.getDatabasePath("roy_dedup.db").absolutePath
+        Dedup.open(dbPath)
+    }
 
     // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
     // шифрование ключом пары. Параметры группы (group_id, epoch, password)
@@ -465,8 +468,8 @@ private fun runSmokeTest(): String {
             "QR ERROR: ${e.message}"
         }
 
-        // Dedup: insert idempotent
-        val dedup = Dedup()
+        // Dedup: insert idempotent (персистентный, в памяти для smoke-теста)
+        val dedup = Dedup.open(":memory:")
         val isNew1 = dedup.insert("m1")
         val isDup = dedup.insert("m1")
 
