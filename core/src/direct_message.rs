@@ -192,9 +192,14 @@ impl DirectMessageStore {
         Ok(messages)
     }
 
-    /// Список DM-партнёров с количеством сообщений и временем последнего
-    /// (сначала свежие). Партнёры без сообщений не включаются.
-    pub fn list_peers(&self) -> Result<Vec<PeerSummary>, DirectMessageStoreError> {
+    /// Список DM-партнёров: уникальные peer_id, с кем есть переписка,
+    /// кроме `self_peer_id` (текущий пользователь). С количеством
+    /// сообщений и временем последнего (сначала свежие). Партнёры без
+    /// сообщений не включаются.
+    pub fn list_peers(
+        &self,
+        self_peer_id: &str,
+    ) -> Result<Vec<PeerSummary>, DirectMessageStoreError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT peer, COUNT(*), MAX(created_at) FROM (
@@ -202,10 +207,11 @@ impl DirectMessageStore {
                 UNION ALL
                 SELECT recipient AS peer, created_at FROM direct_messages
              )
+             WHERE peer != ?1
              GROUP BY peer
              ORDER BY MAX(created_at) DESC",
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(params![self_peer_id], |row| {
             Ok(PeerSummary {
                 peer_id: row.get(0)?,
                 message_count: row.get::<_, i64>(1)? as u64,
@@ -334,7 +340,8 @@ mod tests {
             .insert("dm2", "alice", "carol", b"y", 2000)
             .expect("insert");
 
-        let peers = store.list_peers().expect("list_peers");
+        // Партнёры alice: bob и carol (alice исключена как self).
+        let peers = store.list_peers("alice").expect("list_peers");
         assert_eq!(peers.len(), 2);
         // Сортировка по времени последнего сообщения (сначала свежие).
         assert_eq!(peers[0].peer_id, "carol");
