@@ -47,14 +47,28 @@ pub enum Route {
 
 /// Select the transport for a message (spec sections 4.2, 4.3).
 ///
-/// - high priority (text, voice, service frames, game messages) → BLE;
+/// - high priority (text, voice, service frames, game messages) → BLE,
+///   fallback to Wi-Fi Direct if BLE unavailable (stage 3: BLE off → Wi-Fi);
 /// - photo/video → Wi-Fi Direct, then gateway, otherwise [`Route::VideoBlocked`];
 /// - other bulk (photo, video, plugin APK) → Wi-Fi Direct, else BLE
 ///   fallback (spec section 12.1: "photo/files — correct fallback/queue");
+/// - if no transport available → [`Route::VideoBlocked`] for video,
+///   [`Route::Ble`] (BLE preferred, caller checks availability) for others.
 #[uniffi::export]
 pub fn route(message: &Message, availability: &TransportAvailability) -> Route {
     match message.priority {
-        Priority::High => Route::Ble,
+        Priority::High => {
+            // high: BLE preferred; fallback to Wi-Fi Direct if BLE off.
+            if availability.ble {
+                Route::Ble
+            } else if availability.wifi_direct {
+                Route::WifiDirect
+            } else {
+                // No transport: return Ble as preferred (caller checks
+                // availability and keeps message in queue if unavailable).
+                Route::Ble
+            }
+        }
         Priority::Bulk => match message.message_type {
             MessageType::ShortVideo => {
                 if availability.wifi_direct {
@@ -66,6 +80,7 @@ pub fn route(message: &Message, availability: &TransportAvailability) -> Route {
                 }
             }
             _ => {
+                // bulk (photo, file): Wi-Fi Direct preferred, BLE fallback.
                 if availability.wifi_direct {
                     Route::WifiDirect
                 } else {
@@ -93,12 +108,40 @@ mod tests {
 
     #[test]
     fn high_priority_goes_via_ble() {
-        let availability = TransportAvailability::default();
+        let availability = TransportAvailability {
+            ble: true,
+            ..Default::default()
+        };
         assert_eq!(route(&msg(MessageType::Text), &availability), Route::Ble);
         assert_eq!(
             route(&msg(MessageType::GameMove), &availability),
             Route::Ble
         );
+    }
+
+    #[test]
+    fn high_priority_falls_back_to_wifi_direct_when_ble_off() {
+        let availability = TransportAvailability {
+            ble: false,
+            wifi_direct: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&msg(MessageType::Text), &availability),
+            Route::WifiDirect
+        );
+        assert_eq!(
+            route(&msg(MessageType::Voice), &availability),
+            Route::WifiDirect
+        );
+    }
+
+    #[test]
+    fn high_priority_returns_ble_when_no_transport_available() {
+        let availability = TransportAvailability::default();
+        // No BLE, no Wi-Fi Direct: route() returns Ble as preferred
+        // (caller checks availability and keeps message in queue).
+        assert_eq!(route(&msg(MessageType::Text), &availability), Route::Ble);
     }
 
     #[test]

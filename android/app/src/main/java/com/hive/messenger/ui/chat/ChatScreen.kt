@@ -323,7 +323,9 @@ class ChatState(
 
     /** Забирает сообщения из очереди и отправляет через транспорт, пока
      *  транспорт онлайн и очередь непуста (spec §5.1). Маршрутизация через
-     *  [route] (spec §4.2, §4.3): high → BLE, bulk → Wi-Fi Direct. */
+     *  [route] (spec §4.2, §4.3): high → BLE (фолбэк → Wi-Fi Direct),
+     *  bulk → Wi-Fi Direct (фолбэк → BLE). Если ни один транспорт недоступен —
+     *  сообщение остаётся в очереди (store-and-forward, не теряется). */
     fun drain() {
         val bleTransport = transport
         val wifiTransportRef = wifiTransport
@@ -335,32 +337,62 @@ class ChatState(
             gateway = false,
         )
         while (true) {
+            // Peek: смотрим, что следующее в очереди, не удаляя.
             val message = try {
-                outbox.popNext() ?: return
+                outbox.nextToSend() ?: return
             } catch (_: Exception) {
                 return
             }
             val route = route(message, availability)
+            // Выбор транспорта с фолбэком: high → BLE (фолбэк Wi-Fi Direct),
+            // bulk → Wi-Fi Direct (фолбэк BLE). Если оба недоступны — выходим,
+            // сообщение остаётся в очереди (store-and-forward).
             val target = when (route) {
-                is Route.Ble -> bleTransport
-                is Route.WifiDirect -> wifiTransportRef
-                is Route.Relay -> wifiTransportRef // TODO: relay через Wi-Fi/gateway
+                is Route.Ble -> {
+                    if (bleTransport != null && bleTransport.isRunning()) {
+                        bleTransport
+                    } else if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
+                        wifiTransportRef // фолбэк: high через Wi-Fi Direct
+                    } else {
+                        return // нет транспорта — сообщение в очереди
+                    }
+                }
+                is Route.WifiDirect -> {
+                    if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
+                        wifiTransportRef
+                    } else if (bleTransport != null && bleTransport.isRunning()) {
+                        bleTransport // фолбэк: bulk через BLE
+                    } else {
+                        return // нет транспорта — сообщение в очереди
+                    }
+                }
+                is Route.Relay -> {
+                    // TODO: relay через gateway (этап 3). Пока — Wi-Fi Direct
+                    // или выходим, если недоступен.
+                    if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
+                        wifiTransportRef
+                    } else {
+                        return
+                    }
+                }
                 is Route.VideoBlocked -> {
                     // Видео заблокировано: нет Wi-Fi Direct и gateway.
-                    // Показываем диалог отмены вместо отправки.
+                    // Показываем диалог отмены; сообщение остаётся в очереди.
                     videoBlocked = true
-                    continue
+                    return
                 }
             }
-            if (target == null || !target.isRunning()) {
-                // Нет транспорта для маршрута — возвращаем в очередь?
-                // В этапе 2: сообщение потеряно, очередь не блокируется.
-                continue
+            // Маршрут найден и транспорт доступен — удаляем из очереди и отправляем.
+            try {
+                outbox.popNext() // удаляем то, что только что прочитали (peek)
+            } catch (_: Exception) {
+                return
             }
             try {
                 target.send(encodeMessage(message), {}, { _ -> })
             } catch (_: Exception) {
-                // Ошибка кодирования/отправки — сообщение потеряно из очереди.
+                // Ошибка отправки — сообщение потеряно из очереди (в этапе 3
+                // это допустимо; offline-очередь при ошибке — этап 4).
                 continue
             }
         }
