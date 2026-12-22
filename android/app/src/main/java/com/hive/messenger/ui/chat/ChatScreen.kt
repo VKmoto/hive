@@ -69,12 +69,14 @@ import com.hive.messenger.core.Storage
 import com.hive.messenger.core.StoredMessage
 import com.hive.messenger.core.Route
 import com.hive.messenger.core.TransportAvailability
+import com.hive.messenger.core.buildDeliveryAckMessage
 import com.hive.messenger.core.buildFileMessage
 import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.deriveGroupKey
+import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
@@ -106,6 +108,10 @@ class ChatState(
     private val micPermissionGranted: () -> Boolean = { true },
     private val groupVault: GroupVault? = null,
 ) {
+    /** Идентификатор текущего устройства в mesh. TODO(этап 4): настоящий
+     *  peer_id из конфигурации устройства (spec §2.3). */
+    private val selfPeerId = "me"
+
     val messages = mutableStateOf(storage.list(chatId, 200u))
     var draft by mutableStateOf("")
         private set
@@ -145,9 +151,10 @@ class ChatState(
         }
     }
 
-    /** Дешифрует входящее сообщение ключом группы, если ключ доступен;
-     *  иначе возвращает сообщение как есть. */
-    private fun decryptOnReceive(message: Message): Message {
+    /** Дешифрует входящее сообщение ключом группы (spec §7), если ключ
+     *  доступен; иначе возвращает сообщение как есть (открытый режим —
+     *  группы без учётных данных в vault, например чат по умолчанию). */
+    private fun tryDecrypt(message: Message): Message {
         val key = groupKey ?: return message
         return try {
             decryptMessage(message, java.nio.ByteBuffer.wrap(key))
@@ -461,6 +468,10 @@ class ChatState(
      * Обрабатывает входящий байт-массив из транспорта: декодирует,
      * дешифрует ключом группы (spec §7), дедуплицирует ([Dedup]), сохраняет
      * в хранилище и добавляет в ленту.
+     *
+     * Служебные [MessageType.DELIVERY_ACK] (spec §5.5) не показываются в ленте:
+     * они переводят исходное исходящее сообщение из SENT в DELIVERED (✓ → ✓✓).
+     * Обычные входящие сообщения, наоборот, порождают ответный ACK отправителю.
      */
     fun onIncoming(data: ByteArray) {
         val raw = try {
@@ -478,8 +489,19 @@ class ChatState(
         // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
         // зашифрованный payload без ключа нечитаем.
         val message = try {
-            decryptOnReceive(raw)
+            tryDecrypt(raw)
         } catch (_: Exception) {
+            return
+        }
+        // Служебное подтверждение доставки (spec §5.5): переводим исходное
+        // сообщение в DELIVERED. Не сохраняем в ленту, не шлём ответный ACK.
+        if (message.messageType == MessageType.DELIVERY_ACK) {
+            val ackedId = try {
+                deliveryAckAckedId(message)
+            } catch (_: Exception) {
+                null
+            } ?: return
+            markDelivered(ackedId)
             return
         }
         val nowSec = System.currentTimeMillis() / 1000
@@ -498,6 +520,56 @@ class ChatState(
             createdAt = nowSec.toULong(),
             deliveryStatus = DeliveryStatus.DELIVERED,
         )
+        // Ответное подтверждение delivery_to отправителю (spec §5.5):
+        // получатель сообщает «доставлено», отправитель показывает ✓✓.
+        sendDeliveryAck(message.id, message.sender)
+    }
+
+    /** Переводит исходящее сообщение в статус DELIVERED (✓ → ✓✓): обновляет
+     *  хранилище и ленту. Если сообщение не найдено (например, пришло из
+     *  другого чата) — тихий пропуск; ошибка не критична для UX. */
+    private fun markDelivered(messageId: String) {
+        try {
+            storage.setDeliveryStatus(messageId, DeliveryStatus.DELIVERED)
+        } catch (_: Exception) {
+            return
+        }
+        messages.value = messages.value.map { stored ->
+            if (stored.id == messageId && stored.deliveryStatus == DeliveryStatus.SENT) {
+                stored.copy(deliveryStatus = DeliveryStatus.DELIVERED)
+            } else {
+                stored
+            }
+        }
+    }
+
+    /** Формирует и отправляет [MessageType.DELIVERY_ACK] подтверждение
+     *  доставки исходного сообщения (spec §5.5). ACK адресзуется исходному
+     *  отправителю; payload = id исходного сообщения.
+     *
+     *  ACK — служебное: НЕ показывается в ленте и НЕ сохраняется в Storage,
+     *  поэтому не идёт через [enqueue]; кладётся прямо в очередь
+     *  store-and-forward (шифрование применяется как к обычным сообщениям —
+     *  получатель дешифрует ключом группы) и запускает [drain]. */
+    private fun sendDeliveryAck(ackedId: String, peer: String) {
+        val ack = try {
+            buildDeliveryAckMessage(
+                nextMessageId(),
+                selfPeerId,
+                peer,
+                ackedId,
+            )
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            outbox.push(encryptForSend(ack))
+        } catch (_: Exception) {
+            // Ошибка очереди: подтверждение не отправлено; исходное сообщение
+            // останется с ✓ у отправителя (допустимая деградация).
+            return
+        }
+        drain()
     }
 
     fun onDraftChange(value: String) {

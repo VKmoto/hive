@@ -239,6 +239,27 @@ impl Storage {
         Ok(count as u64)
     }
 
+    /// Обновляет статус доставки сообщения по идентификатору (раздел 5.5:
+    /// ✓ → ✓✓ после получения DeliveryAck от получателя). Возвращает false,
+    /// если сообщение с таким id не найдено.
+    pub fn set_delivery_status(
+        &self,
+        id: &str,
+        status: DeliveryStatus,
+    ) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let status_code = match status {
+            DeliveryStatus::Sent => 0_u8,
+            DeliveryStatus::Delivered => 1_u8,
+            DeliveryStatus::Read => 2_u8,
+        };
+        let changed = conn.execute(
+            "UPDATE messages SET delivery_status = ?1 WHERE id = ?2",
+            params![status_code, id],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Список чатов, отсортированный по времени последнего сообщения
     /// (сначала свежие). Пустые чаты (без сообщений) не включаются.
     pub fn list_chats(&self) -> Result<Vec<ChatSummary>, StorageError> {
@@ -327,6 +348,25 @@ mod tests {
     fn open_creates_empty_storage() {
         let storage = storage();
         assert_eq!(storage.count().expect("count"), 0);
+    }
+
+    #[test]
+    fn set_delivery_status_updates_status() {
+        let storage = storage();
+        let msg = message("m1", "me", "bob");
+        storage
+            .insert(&msg, Direction::Out, "chat-1", 1000, DeliveryStatus::Sent)
+            .expect("insert");
+        // ACK доставки: SENT → DELIVERED.
+        assert!(storage
+            .set_delivery_status("m1", DeliveryStatus::Delivered)
+            .expect("set status"));
+        let list = storage.list("chat-1", 10).expect("list");
+        assert_eq!(list[0].delivery_status, DeliveryStatus::Delivered);
+        // Неизвестный id: false, ничего не меняем.
+        assert!(!storage
+            .set_delivery_status("no-such-id", DeliveryStatus::Delivered)
+            .expect("set status"));
     }
 
     #[test]

@@ -94,6 +94,36 @@ impl Dedup {
     }
 }
 
+/// Создаёт служебное сообщение подтверждения доставки [`MessageType::DeliveryAck`]
+/// (раздел 5.5).
+///
+/// `acked_id` — identifier исходного сообщения, доставка которого
+/// подтверждается; он кладётся в payload как UTF-8 байты. ACK адресзуется
+/// исходному отправителю (`sender` ← `recipient` исходного), приоритет
+/// высокий ([`MessageType::DeliveryAck::default_priority`]).
+#[uniffi::export]
+pub fn build_delivery_ack_message(
+    id: String,
+    sender: PeerId,
+    recipient: PeerId,
+    acked_id: String,
+) -> Message {
+    Message::new(
+        id,
+        sender,
+        recipient,
+        MessageType::DeliveryAck,
+        acked_id.into_bytes(),
+    )
+}
+
+/// Извлекает identifier подтверждённого сообщения из payload
+/// [`MessageType::DeliveryAck`]. Возвращает `None`, если payload не UTF-8.
+#[uniffi::export]
+pub fn delivery_ack_acked_id(message: &Message) -> Option<String> {
+    String::from_utf8(message.payload.clone()).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +162,34 @@ mod tests {
         assert!(!dedup.insert("m1"));
         assert!(dedup.contains("m1"));
         assert!(!dedup.contains("m2"));
+    }
+
+    #[test]
+    fn delivery_ack_roundtrip() {
+        let ack = build_delivery_ack_message(
+            "ack-1".into(),
+            "bob".into(),
+            "alice".into(),
+            "orig-42".into(),
+        );
+        assert_eq!(ack.message_type, MessageType::DeliveryAck);
+        assert_eq!(ack.priority, Priority::High);
+        // Payload — UTF-8 байты исходного id.
+        assert_eq!(ack.payload, b"orig-42");
+        // Извлечение обратно.
+        assert_eq!(delivery_ack_acked_id(&ack), Some("orig-42".to_string()));
+    }
+
+    #[test]
+    fn delivery_ack_acked_id_invalid_utf8_is_none() {
+        let mut ack = build_delivery_ack_message(
+            "ack-1".into(),
+            "bob".into(),
+            "alice".into(),
+            "orig".into(),
+        );
+        // Подменяем payload невалидным UTF-8 (0xFF — не start-байт).
+        ack.payload = vec![0xFF, 0xFE];
+        assert_eq!(delivery_ack_acked_id(&ack), None);
     }
 }
