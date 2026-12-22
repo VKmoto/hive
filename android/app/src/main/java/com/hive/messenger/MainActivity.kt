@@ -298,7 +298,8 @@ fun RoyApp() {
     }
 
     // Запуск транспорта после получения разрешений; входящие → активный чат;
-    // drain очереди после подключения (spec §5.1).
+    // drain очереди после подключения (spec §5.1). При первом подключении —
+    // отправка своего публичного ключа X25519 участникам группы (этап 17, MLS).
     val currentChatState = rememberUpdatedState(chatState)
     DisposableEffect(transport, blePermissionGranted) {
         if (blePermissionGranted) {
@@ -306,7 +307,11 @@ fun RoyApp() {
                 currentChatState.value.onIncoming(data)
             }
             transport.start(
-                onSuccess = { currentChatState.value.drain() },
+                onSuccess = {
+                    currentChatState.value.drain()
+                    // Отправка публичного ключа при подключении (этап 17, MLS).
+                    currentChatState.value.sendPublicKeyExchange()
+                },
                 onError = { _ -> },
             )
         }
