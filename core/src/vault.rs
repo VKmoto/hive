@@ -49,7 +49,7 @@ impl From<rusqlite::Error> for GroupVaultError {
 ///
 /// [`GroupVault`] хранит несколько групп (ключ — `group_id`); эпоха
 /// обновляется при ротации ключа ([`crate::groups::Group::rotate`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct GroupCredentials {
     /// Идентификатор группы.
     pub group_id: String,
@@ -84,12 +84,7 @@ impl GroupVault {
     /// Сохраняет (или обновляет) учётные данные группы. Повторный вызов
     /// для той же `group_id` заменяет пароль и эпоху (смена пароля при
     /// входе в уже известную группу).
-    pub fn save(
-        &self,
-        group_id: &str,
-        password: &str,
-        epoch: u32,
-    ) -> Result<(), GroupVaultError> {
+    pub fn save(&self, group_id: &str, password: &str, epoch: u32) -> Result<(), GroupVaultError> {
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO group_credentials (
@@ -131,11 +126,7 @@ impl GroupVault {
     /// Обновляет пароль группы (смена пароля, раздел 3). Возвращает
     /// [`GroupVaultError::Database`], если группа не найдена — обновить
     /// нечего.
-    pub fn set_password(
-        &self,
-        group_id: &str,
-        password: &str,
-    ) -> Result<(), GroupVaultError> {
+    pub fn set_password(&self, group_id: &str, password: &str) -> Result<(), GroupVaultError> {
         let conn = self.lock()?;
         let changed = conn.execute(
             "UPDATE group_credentials SET password = ?1 WHERE group_id = ?2",
