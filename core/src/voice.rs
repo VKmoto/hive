@@ -135,23 +135,33 @@ pub fn encode_voice_note(
     out.extend_from_slice(&duration_ms.to_le_bytes());
     out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&channels.to_le_bytes());
-    let packet_count = u16::try_from(packets.len())
-        .map_err(|_| VoiceError::Codec)?;
+    let packet_count = u16::try_from(packets.len()).map_err(|_| VoiceError::Codec)?;
     out.extend_from_slice(&packet_count.to_le_bytes());
     for p in &packets {
-        let len =
-            u16::try_from(p.len()).map_err(|_| VoiceError::Codec)?;
+        let len = u16::try_from(p.len()).map_err(|_| VoiceError::Codec)?;
         out.extend_from_slice(&len.to_le_bytes());
         out.extend_from_slice(p);
     }
     Ok(out)
 }
 
+/// Декодированная голосовая заметка: PCM-сэмплa + метаданные для
+/// воспроизведения.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct VoiceAudio {
+    /// PCM-сэмплa (f32, диапазон [-1, 1], интерлированные каналы).
+    pub pcm: Vec<f32>,
+    /// Частота дискретизации (Гц).
+    pub sample_rate: u32,
+    /// Количество каналов (1 — моно, 2 — стерео).
+    pub channels: u16,
+}
+
 /// Декодирует Opus-потоки голосовой заметки «Рой» в PCM-сэмплa (f32).
 ///
-/// Возвращает `(pcm, sample_rate, channels)`.
+/// Возвращает [`VoiceAudio`] (pcm + sample_rate + channels).
 #[uniffi::export]
-pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceError> {
+pub fn decode_voice_note(payload: &[u8]) -> Result<VoiceAudio, VoiceError> {
     if payload.len() < HEADER_LEN {
         return Err(VoiceError::PacketTooShort);
     }
@@ -192,7 +202,11 @@ pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceEr
         pcm.extend_from_slice(&frame);
         offset += len;
     }
-    Ok((pcm, sample_rate, channels))
+    Ok(VoiceAudio {
+        pcm,
+        sample_rate,
+        channels,
+    })
 }
 
 /// Создаёт голосовое сообщение [`MessageType::Voice`] с приоритетом high
@@ -223,12 +237,12 @@ mod tests {
         // 20 мс при 48 кГц моно = 960 сэмплов.
         let pcm = sample_pcm(960);
         let payload = encode_voice_note(&pcm, 48_000, 1, 20).expect("encode");
-        let (decoded, rate, channels) = decode_voice_note(&payload).expect("decode");
-        assert_eq!(rate, 48_000);
-        assert_eq!(channels, 1);
+        let audio = decode_voice_note(&payload).expect("decode");
+        assert_eq!(audio.sample_rate, 48_000);
+        assert_eq!(audio.channels, 1);
         // Opus — lossy: точное совпадение не гарантировано, но декодер
         // должен вернуть непустой PCM.
-        assert!(!decoded.is_empty());
+        assert!(!audio.pcm.is_empty());
     }
 
     #[test]
@@ -236,9 +250,9 @@ mod tests {
         // 40 мс стерео = 3840 сэмплов (2 канала × 1920).
         let pcm = sample_pcm(3840);
         let payload = encode_voice_note(&pcm, 48_000, 2, 40).expect("encode");
-        let (decoded, _, channels) = decode_voice_note(&payload).expect("decode");
-        assert_eq!(channels, 2);
-        assert!(!decoded.is_empty());
+        let audio = decode_voice_note(&payload).expect("decode");
+        assert_eq!(audio.channels, 2);
+        assert!(!audio.pcm.is_empty());
     }
 
     #[test]
