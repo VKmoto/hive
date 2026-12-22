@@ -93,8 +93,8 @@ impl IdentityStore {
             }),
             Err(rusqlite::Error::QueryReturnedNoRows) => {
                 // Генерируем новый keypair и сохраняем.
-                let kp = generate_identity_keypair()
-                    .map_err(|_| IdentityStoreError::KeyPairMissing)?;
+                let kp =
+                    generate_identity_keypair().map_err(|_| IdentityStoreError::KeyPairMissing)?;
                 conn.execute(
                     "INSERT OR REPLACE INTO identity_keys (id, secret_key, public_key)
                      VALUES (1, ?1, ?2)",
@@ -120,7 +120,11 @@ impl IdentityStore {
     /// Сохраняет публичный ключ участника (этап 17, MLS): peer_id →
     /// public_key (X25519, 32 байта). Используется для ECDH при шифровании DM.
     /// Перезаписывает существующий ключ (обновление при повторном exchange).
-    pub fn save_peer_key(&self, peer_id: &str, public_key: &[u8]) -> Result<(), IdentityStoreError> {
+    pub fn save_peer_key(
+        &self,
+        peer_id: &str,
+        public_key: &[u8],
+    ) -> Result<(), IdentityStoreError> {
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO peer_keys (peer_id, public_key) VALUES (?1, ?2)",

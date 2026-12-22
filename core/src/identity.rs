@@ -146,12 +146,10 @@ pub fn derive_dm_key_ecdh(
     let salt = format!("roy-dm-ecdh-v1:{group_id}:{epoch}:{first}\u{1}{second}");
     // PBKDF2 с итерациями=1: shared_secret уже является cryptographically
     // случайным секретом (ECDH), итерации только смешивают salt.
-    Ok(pbkdf2_hmac_array::<Sha256, 32>(
-        shared_secret,
-        salt.as_bytes(),
-        DM_KEY_PBKDF2_ROUNDS,
+    Ok(
+        pbkdf2_hmac_array::<Sha256, 32>(shared_secret, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS)
+            .to_vec(),
     )
-    .to_vec())
 }
 
 /// Строит payload служебного сообщения `public_key_exchange` (этап 17):
@@ -203,10 +201,8 @@ mod tests {
     fn derive_shared_secret_is_symmetric() {
         let alice = generate_identity_keypair().expect("alice");
         let bob = generate_identity_keypair().expect("bob");
-        let shared_ab =
-            derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ab");
-        let shared_ba =
-            derive_shared_secret(&bob.secret_key, &alice.public_key).expect("ba");
+        let shared_ab = derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ab");
+        let shared_ba = derive_shared_secret(&bob.secret_key, &alice.public_key).expect("ba");
         assert_eq!(shared_ab, shared_ba);
         assert_eq!(shared_ab.len(), KEY_LEN);
     }
@@ -216,10 +212,8 @@ mod tests {
         let alice = generate_identity_keypair().expect("alice");
         let bob = generate_identity_keypair().expect("bob");
         let shared = derive_shared_secret(&alice.secret_key, &bob.public_key).expect("shared");
-        let key_ab =
-            derive_dm_key_ecdh(&shared, "group-1", 0, "alice", "bob").expect("key ab");
-        let key_ba =
-            derive_dm_key_ecdh(&shared, "group-1", 0, "bob", "alice").expect("key ba");
+        let key_ab = derive_dm_key_ecdh(&shared, "group-1", 0, "alice", "bob").expect("key ab");
+        let key_ba = derive_dm_key_ecdh(&shared, "group-1", 0, "bob", "alice").expect("key ba");
         assert_eq!(key_ab, key_ba);
         assert_eq!(key_ab.len(), 32);
     }
@@ -229,12 +223,9 @@ mod tests {
         let alice = generate_identity_keypair().expect("alice");
         let bob = generate_identity_keypair().expect("bob");
         let shared = derive_shared_secret(&alice.secret_key, &bob.public_key).expect("shared");
-        let key1 =
-            derive_dm_key_ecdh(&shared, "group-1", 0, "alice", "bob").expect("key1");
-        let key2 =
-            derive_dm_key_ecdh(&shared, "group-2", 0, "alice", "bob").expect("key2");
-        let key3 =
-            derive_dm_key_ecdh(&shared, "group-1", 1, "alice", "bob").expect("key3");
+        let key1 = derive_dm_key_ecdh(&shared, "group-1", 0, "alice", "bob").expect("key1");
+        let key2 = derive_dm_key_ecdh(&shared, "group-2", 0, "alice", "bob").expect("key2");
+        let key3 = derive_dm_key_ecdh(&shared, "group-1", 1, "alice", "bob").expect("key3");
         assert_ne!(key1, key2);
         assert_ne!(key1, key3);
     }
