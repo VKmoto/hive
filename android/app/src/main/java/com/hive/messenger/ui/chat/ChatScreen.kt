@@ -218,7 +218,7 @@ class ChatState(
         // Попытка ECDH: если есть мой secret_key и public_key получателя.
         val mySecret = identityKeyPair?.secretKey
         val theirPublic = try {
-            identityStore?.getPeerKey(b)?.orElse(null)
+            identityStore?.getPeerKey(b)
         } catch (_: Exception) {
             null
         }
