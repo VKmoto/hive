@@ -91,6 +91,7 @@ impl std::error::Error for CryptoError {}
 ///
 /// Соль привязывает ключ к группе и эпохе: другой group_id или epoch —
 /// другой ключ. Ротация пароля/состава меняет эпоху, следовательно и ключ.
+#[uniffi::export]
 pub fn derive_group_key(group_id: &str, epoch: u32, password: &str) -> [u8; 32] {
     let salt = format!("{KEY_SALT_PREFIX}:{group_id}:{epoch}");
     pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS)
@@ -100,6 +101,7 @@ pub fn derive_group_key(group_id: &str, epoch: u32, password: &str) -> [u8; 32] 
 ///
 /// Формат результата: `[nonce (12) || ciphertext || tag (16)]`.
 /// AAD — байты `message_id`: пакет привязан к идентификатору сообщения.
+#[uniffi::export]
 pub fn encrypt_message_payload(message: &Message, key: &[u8; 32]) -> Result<Vec<u8>, CryptoError> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
 
@@ -126,6 +128,7 @@ pub fn encrypt_message_payload(message: &Message, key: &[u8; 32]) -> Result<Vec<
 ///
 /// Проверяет тег и AAD (`message_id`). [`CryptoError::DecryptionFailed`] —
 /// пакет не аутентичен (ключ/эпоха не те, повреждение или подмена).
+#[uniffi::export]
 pub fn decrypt_message_payload(
     packet: &[u8],
     message_id: &str,
@@ -152,6 +155,7 @@ pub fn decrypt_message_payload(
 ///
 /// Соль привязывает ключ к группе, эпохе и паре участников: другая пара —
 /// другой ключ. Ключ одинаков для (A→B) и (B→A) (пары симметричны).
+#[uniffi::export]
 pub fn derive_dm_key(
     group_id: &str,
     epoch: u32,
@@ -172,6 +176,7 @@ pub fn derive_dm_key(
 ///
 /// Формат: `[nonce (12) || ciphertext || tag (16)]`. Decryption без
 /// правильного ключа пары невозможен (раздел 7).
+#[uniffi::export]
 pub fn encrypt_dm_payload(
     payload: &[u8],
     pair_id: &str,
@@ -193,6 +198,7 @@ pub fn encrypt_dm_payload(
 }
 
 /// Дешифрует payload DM (обратна [`encrypt_dm_payload`]).
+#[uniffi::export]
 pub fn decrypt_dm_payload(
     packet: &[u8],
     pair_id: &str,
@@ -217,6 +223,7 @@ pub fn decrypt_dm_payload(
 /// Шифрует [`Message`] целиком: payload заменяется зашифрованным пакетом,
 /// остальные поля (id, sender, recipient, …) остаются открытыми — они нужны
 /// mesh-маршрутизации и дедупликации (разделы 2.3, 5.2).
+#[uniffi::export]
 pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
     let packet = encrypt_message_payload(message, key)?;
     let size_bytes = u64::try_from(packet.len()).unwrap_or(u64::MAX);
@@ -228,6 +235,7 @@ pub fn encrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, Cry
 }
 
 /// Дешифрует [`Message`], восстановив исходный payload.
+#[uniffi::export]
 pub fn decrypt_message(message: &Message, key: &[u8; 32]) -> Result<Message, CryptoError> {
     let payload = decrypt_message_payload(&message.payload, &message.id, key)?;
     let size_bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
