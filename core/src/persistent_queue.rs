@@ -19,7 +19,7 @@ use rusqlite::{params, Connection};
 
 use crate::message::Message;
 use crate::queue::{DropEvent, DropReason, QueueLimits};
-use crate::types::{limits, PeerId, Priority};
+use crate::types::{limits, PeerId};
 
 /// Ошибка персистентной очереди. Реализует `std::error::Error` и
 /// `uniffi::Error` (требование uniffi 0.33: ручной Display + Error).
@@ -133,8 +133,7 @@ impl PersistentOutbox {
     /// Количество сообщений в очереди.
     pub fn len(&self) -> Result<u64, QueueStoreError> {
         let conn = self.lock()?;
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM outbox", [], |row| row.get(0))?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM outbox", [], |row| row.get(0))?;
         Ok(count as u64)
     }
 
@@ -158,7 +157,7 @@ impl PersistentOutbox {
     /// (молчаливое удаление запрещено).
     pub fn drop_expired(&self) -> Result<Vec<DropEvent>, QueueStoreError> {
         let conn = self.lock()?;
-        let cutoff = now_secs().saturating_sub(limits::SENDER_QUEUE_TTL.as_secs() as i64);
+        let cutoff = now_secs().saturating_sub(limits::SENDER_QUEUE_TTL.as_secs());
         let mut stmt = conn.prepare("SELECT id, recipient FROM outbox WHERE queued_at < ?1")?;
         let expired: Vec<(String, String)> = stmt
             .query_map(params![cutoff], |row| {
@@ -236,7 +235,9 @@ impl PersistentOutbox {
             priority: serde_json::from_str(&priority_str)?,
             payload: row.get(5)?,
             size_bytes: row.get::<_, i64>(6)? as u64,
-            forwarded_from: forwarded_json.map(serde_json::from_str).transpose()?,
+            forwarded_from: forwarded_json
+                .map(|s| serde_json::from_str(&s))
+                .transpose()?,
         }))
     }
 
@@ -255,17 +256,20 @@ impl PersistentOutbox {
             self.delete_oldest(conn, excess, DropReason::MaxMessages, &mut events)?;
         }
         // 2. Общий лимит байт: удаляем самые старые, пока размер <= лимита.
-        let bytes: i64 = conn.query_row(
-            "SELECT COALESCE(SUM(size_bytes), 0) FROM outbox",
-            [],
-            |r| r.get(0),
-        )?;
+        let bytes: i64 =
+            conn.query_row("SELECT COALESCE(SUM(size_bytes), 0) FROM outbox", [], |r| {
+                r.get(0)
+            })?;
         if bytes > max_bytes {
             let mut total = bytes;
             let mut stmt = conn
                 .prepare("SELECT id, recipient, size_bytes FROM outbox ORDER BY queued_at ASC")?;
             let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
             })?;
             for row in rows {
                 if total <= max_bytes {
@@ -293,7 +297,13 @@ impl PersistentOutbox {
             .collect::<Result<Vec<_>, _>>()?;
         for (recipient, cnt) in over {
             let excess = cnt - max_per_recipient;
-            self.delete_oldest_for(conn, &recipient, excess, DropReason::PerRecipient, &mut events)?;
+            self.delete_oldest_for(
+                conn,
+                &recipient,
+                excess,
+                DropReason::PerRecipient,
+                &mut events,
+            )?;
         }
         Ok(events)
     }
@@ -306,9 +316,8 @@ impl PersistentOutbox {
         reason: DropReason,
         events: &mut Vec<DropEvent>,
     ) -> Result<(), QueueStoreError> {
-        let mut stmt = conn.prepare(
-            "SELECT id, recipient FROM outbox ORDER BY queued_at ASC LIMIT ?1",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT id, recipient FROM outbox ORDER BY queued_at ASC LIMIT ?1")?;
         let rows: Vec<(String, String)> = stmt
             .query_map(params![n], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -366,7 +375,7 @@ fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::MessageType;
+    use crate::types::{MessageType, Priority};
 
     fn persistent() -> Arc<PersistentOutbox> {
         PersistentOutbox::open(":memory:").expect("open in-memory queue")
@@ -411,7 +420,9 @@ mod tests {
         let outbox = persistent();
         // Лимит по умолчанию 500; вставим 501 → самое старое удалено.
         for i in 0..501 {
-            outbox.push(&text(&format!("m{i}"), "bob", 1)).expect("push");
+            outbox
+                .push(&text(&format!("m{i}"), "bob", 1))
+                .expect("push");
         }
         assert!(outbox.len().expect("len") <= 500);
     }

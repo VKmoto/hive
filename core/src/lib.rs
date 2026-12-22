@@ -13,8 +13,8 @@
 uniffi::setup_scaffolding!();
 
 pub mod groups;
-pub mod persistent_queue;
 pub mod message;
+pub mod persistent_queue;
 pub mod queue;
 pub mod routing;
 pub mod storage;
