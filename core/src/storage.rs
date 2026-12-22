@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
-use crate::types::{ForwardedFrom, MessageType, Priority};
+use crate::types::{DeliveryStatus, ForwardedFrom, MessageType, Priority};
 
 /// Направление сообщения относительно текущего пользователя.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -24,7 +24,7 @@ pub enum Direction {
 }
 
 /// Сообщение в хранилище: [`crate::message::Message`] плюс метаданные
-/// доставки (направление, чат, время создания).
+/// доставки (направление, чат, время создания, статус доставки).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct StoredMessage {
     pub id: String,
@@ -41,6 +41,9 @@ pub struct StoredMessage {
     pub chat_id: String,
     /// Время создания в миллисекундах Unix epoch.
     pub created_at: u64,
+    /// Статус доставки (раздел 5.5: отправлено/доставлено/прочитано).
+    /// Для UI — индикаторы ✓/✓✓ в пузырях сообщений.
+    pub delivery_status: DeliveryStatus,
 }
 
 /// Краткая сводка по чату для списка чатов: идентификатор, количество
@@ -110,12 +113,14 @@ impl Storage {
     }
 
     /// Сохраняет сообщение в хранилище. `chat_id` — group_id или peer_id.
+    /// `delivery_status` — статус доставки (раздел 5.5) для UI-индикаторов.
     pub fn insert(
         &self,
         message: &crate::message::Message,
         direction: Direction,
         chat_id: &str,
         created_at: u64,
+        delivery_status: DeliveryStatus,
     ) -> Result<(), StorageError> {
         let conn = self.lock()?;
         let forwarded = message
@@ -128,11 +133,17 @@ impl Storage {
             Direction::In => 0_u8,
             Direction::Out => 1_u8,
         };
+        let status_code = match delivery_status {
+            DeliveryStatus::Sent => 0_u8,
+            DeliveryStatus::Delivered => 1_u8,
+            DeliveryStatus::Read => 2_u8,
+        };
         conn.execute(
             "INSERT OR REPLACE INTO messages (
                 id, sender, recipient, message_type, priority, payload,
-                size_bytes, forwarded_from, direction, chat_id, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                size_bytes, forwarded_from, direction, chat_id, created_at,
+                delivery_status
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 message.id,
                 message.sender,
@@ -145,17 +156,19 @@ impl Storage {
                 direction_code,
                 chat_id,
                 created_at as i64,
+                status_code,
             ],
         )?;
         Ok(())
     }
 
-    /// Возвращает сообщения чата в порядке создания (старые 먼저).
+    /// Возвращает сообщения чата в порядке создания (старые раньше).
     pub fn list(&self, chat_id: &str, limit: u32) -> Result<Vec<StoredMessage>, StorageError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT id, sender, recipient, message_type, priority, payload,
-                    size_bytes, forwarded_from, direction, chat_id, created_at
+                    size_bytes, forwarded_from, direction, chat_id, created_at,
+                    delivery_status
              FROM messages
              WHERE chat_id = ?1
              ORDER BY created_at ASC, rowid ASC
@@ -166,6 +179,7 @@ impl Storage {
             let priority_str: String = row.get(4)?;
             let forwarded_json: Option<String> = row.get(7)?;
             let direction_u8: u8 = row.get(8)?;
+            let status_u8: u8 = row.get(11)?;
             Ok(StoredMessage {
                 id: row.get(0)?,
                 sender: row.get(1)?,
@@ -203,6 +217,11 @@ impl Storage {
                 },
                 chat_id: row.get(9)?,
                 created_at: row.get::<_, i64>(10)? as u64,
+                delivery_status: match status_u8 {
+                    0 => DeliveryStatus::Sent,
+                    1 => DeliveryStatus::Delivered,
+                    _ => DeliveryStatus::Read,
+                },
             })
         })?;
 
@@ -269,7 +288,8 @@ impl Storage {
                 forwarded_from TEXT,
                 direction INTEGER NOT NULL,
                 chat_id TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                delivery_status INTEGER NOT NULL DEFAULT 0
             )",
             [],
         )?;
@@ -314,7 +334,7 @@ mod tests {
         let storage = storage();
         let msg = message("m1", "alice", "bob");
         storage
-            .insert(&msg, Direction::Out, "chat-1", 1000)
+            .insert(&msg, Direction::Out, "chat-1", 1000, DeliveryStatus::Sent)
             .expect("insert");
         storage
             .insert(
@@ -322,16 +342,19 @@ mod tests {
                 Direction::In,
                 "chat-1",
                 1001,
+                DeliveryStatus::Delivered,
             )
             .expect("insert");
 
         let list = storage.list("chat-1", 10).expect("list");
         assert_eq!(list.len(), 2);
-        // Порядок по created_at: старые первым.
+        // Порядок по created_at: старые раньше.
         assert_eq!(list[0].id, "m1");
         assert_eq!(list[0].direction, Direction::Out);
+        assert_eq!(list[0].delivery_status, DeliveryStatus::Sent);
         assert_eq!(list[1].id, "m2");
         assert_eq!(list[1].direction, Direction::In);
+        assert_eq!(list[1].delivery_status, DeliveryStatus::Delivered);
         assert_eq!(list[0].payload, vec![1, 2, 3]);
     }
 
@@ -344,6 +367,7 @@ mod tests {
                 Direction::Out,
                 "chat-1",
                 1000,
+                DeliveryStatus::Sent,
             )
             .expect("insert");
         storage
@@ -352,6 +376,7 @@ mod tests {
                 Direction::Out,
                 "chat-2",
                 1001,
+                DeliveryStatus::Sent,
             )
             .expect("insert");
 
@@ -370,6 +395,7 @@ mod tests {
                     Direction::Out,
                     "chat",
                     i,
+                    DeliveryStatus::Sent,
                 )
                 .expect("insert");
         }
@@ -381,10 +407,22 @@ mod tests {
     fn insert_is_idempotent_by_id() {
         let storage = storage();
         storage
-            .insert(&message("m1", "alice", "bob"), Direction::Out, "chat", 1000)
+            .insert(
+                &message("m1", "alice", "bob"),
+                Direction::Out,
+                "chat",
+                1000,
+                DeliveryStatus::Sent,
+            )
             .expect("insert");
         storage
-            .insert(&message("m1", "alice", "bob"), Direction::Out, "chat", 1000)
+            .insert(
+                &message("m1", "alice", "bob"),
+                Direction::Out,
+                "chat",
+                1000,
+                DeliveryStatus::Sent,
+            )
             .expect("insert");
         assert_eq!(storage.count().expect("count"), 1);
     }
@@ -398,7 +436,7 @@ mod tests {
             original_sender_id: "carol".into(),
         });
         storage
-            .insert(&msg, Direction::In, "chat", 1000)
+            .insert(&msg, Direction::In, "chat", 1000, DeliveryStatus::Delivered)
             .expect("insert");
         let list = storage.list("chat", 10).expect("list");
         assert_eq!(list.len(), 1);
@@ -419,6 +457,7 @@ mod tests {
                 Direction::Out,
                 "chat-1",
                 1000,
+                DeliveryStatus::Sent,
             )
             .expect("insert");
         storage
@@ -427,6 +466,7 @@ mod tests {
                 Direction::In,
                 "chat-1",
                 2000,
+                DeliveryStatus::Delivered,
             )
             .expect("insert");
         // Чат "chat-2": одно сообщение, свежее — 1500.
@@ -436,6 +476,7 @@ mod tests {
                 Direction::Out,
                 "chat-2",
                 1500,
+                DeliveryStatus::Sent,
             )
             .expect("insert");
 

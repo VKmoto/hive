@@ -1,25 +1,28 @@
 package com.hive.messenger.ui.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -41,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
 import com.hive.messenger.core.Direction
 import com.hive.messenger.core.DropEvent
+import com.hive.messenger.core.DeliveryStatus
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
 import com.hive.messenger.core.PersistentOutbox
@@ -115,7 +120,7 @@ class ChatState(
         }
         // Сообщение сразу в ленте (исходящее) — статус доставки появится
         // позже (этап 2: delivered_to).
-        storage.insert(message, Direction.OUT, chatId, nowSec.toULong())
+        storage.insert(message, Direction.OUT, chatId, nowSec.toULong(), DeliveryStatus.SENT)
         messages.value = messages.value + StoredMessage(
             id = message.id,
             sender = message.sender,
@@ -128,6 +133,7 @@ class ChatState(
             direction = Direction.OUT,
             chatId = chatId,
             createdAt = nowSec.toULong(),
+            deliveryStatus = DeliveryStatus.SENT,
         )
         draft = ""
         drain()
@@ -169,7 +175,7 @@ class ChatState(
             return
         }
         val nowSec = System.currentTimeMillis() / 1000
-        storage.insert(message, Direction.IN, chatId, nowSec.toULong())
+        storage.insert(message, Direction.IN, chatId, nowSec.toULong(), DeliveryStatus.DELIVERED)
         messages.value = messages.value + StoredMessage(
             id = message.id,
             sender = message.sender,
@@ -182,6 +188,7 @@ class ChatState(
             direction = Direction.IN,
             chatId = chatId,
             createdAt = nowSec.toULong(),
+            deliveryStatus = DeliveryStatus.DELIVERED,
         )
     }
 
@@ -242,8 +249,12 @@ fun ChatScreen(state: ChatState) {
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(messages, key = { it.id }) { message ->
-                        MessageBubble(message)
+                    itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                        // Сообщение — последнее в серии, если следующее
+                        // принадлежит другому отправителю (или его нет).
+                        val next = messages.getOrNull(index + 1)
+                        val isLastInSeries = next == null || next.sender != message.sender
+                        MessageBubble(message, isLastInSeries)
                     }
                 }
             }
@@ -314,10 +325,22 @@ private fun EmptyChatHint() {
     }
 }
 
+/**
+ * Пузырь сообщения в стиле Telegram (DESIGN.md §5): скруглённый пузырь
+ * с «хвостиком» у последнего в серии, максимум ~75% ширины, время и
+ * статус доставки (✓/✓✓) внутри пузыря справа внизу.
+ *
+ * Группировка: сообщения одного отправителя подряд объединяются в серию;
+ * «хвостик» (заострённый угол) только у последнего в серии.
+ *
+ * @param isLastInSeries последний ли в серии отправителя (хвостик пузыря).
+ */
 @Composable
-private fun MessageBubble(message: StoredMessage) {
+private fun MessageBubble(
+    message: StoredMessage,
+    isLastInSeries: Boolean,
+) {
     val isOutgoing = message.direction == Direction.OUT
-    val alignment = if (isOutgoing) Alignment.End else Alignment.Start
     val containerColor = if (isOutgoing) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
@@ -329,26 +352,96 @@ private fun MessageBubble(message: StoredMessage) {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    // Скругление: у последнего в серии — «хвостик» (заострённый угол у
+    // края пузыря), у остальных — обычный скруглённый угол.
+    val bubbleShape = if (isLastInSeries) {
+        if (isOutgoing) {
+            RoundedCornerShape(12.dp, 12.dp, 2.dp, 12.dp)
+        } else {
+            RoundedCornerShape(12.dp, 12.dp, 12.dp, 2.dp)
+        }
+    } else {
+        RoundedCornerShape(12.dp)
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = containerColor,
-                contentColor = contentColor,
-            ),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(bubbleShape)
+                .background(containerColor)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
                 text = message.payload.toString(Charsets.UTF_8),
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                color = contentColor,
             )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Время создания (секунды Unix epoch → ЧЧ:ММ).
+                Text(
+                    text = formatTime(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.7f),
+                )
+                // Статус доставки для исходящих (раздел 5.5: ✓/✓✓).
+                if (isOutgoing) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    DeliveryStatusIcon(status = message.deliveryStatus)
+                }
+            }
         }
     }
 }
 
+/**
+ * Индикатор статуса доставки (раздел 5.5): ✓ отправлено, ✓✓ доставлено,
+ * ✓✓ (акцентный) прочитано.
+ */
+@Composable
+private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
+    val text = when (status) {
+        com.hive.messenger.core.DeliveryStatus.SENT -> "✓"
+        com.hive.messenger.core.DeliveryStatus.DELIVERED -> "✓✓"
+        com.hive.messenger.core.DeliveryStatus.READ -> "✓✓"
+    }
+    val color = when (status) {
+        com.hive.messenger.core.DeliveryStatus.SENT ->
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        com.hive.messenger.core.DeliveryStatus.DELIVERED ->
+            MaterialTheme.colorScheme.onSurfaceVariant
+        com.hive.messenger.core.DeliveryStatus.READ ->
+            MaterialTheme.colorScheme.primary
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+    )
+}
+
+/**
+ * Форматирует Unix-время (секунды) в ЧЧ:ММ для пузыря сообщения.
+ */
+private fun formatTime(epochSeconds: ULong): String {
+    val totalSeconds = epochSeconds.toLong()
+    val hours = (totalSeconds / 3600) % 24
+    val minutes = (totalSeconds / 60) % 60
+    return "%02d:%02d".format(hours, minutes)
+}
+
+/**
+ * Поле ввода сообщения в стиле Telegram (DESIGN.md §5): скруглённое поле
+ * + круглая кнопка отправки. Кнопка активна при непустом тексте.
+ */
 @Composable
 private fun MessageInput(
     value: String,
@@ -360,7 +453,7 @@ private fun MessageInput(
         modifier = Modifier
             .fillMaxWidth()
             .imePadding()
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
@@ -369,16 +462,22 @@ private fun MessageInput(
             modifier = Modifier.weight(1f),
             placeholder = { Text(stringResource(R.string.message_input_hint)) },
             singleLine = true,
+            shape = RoundedCornerShape(24.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onSend() }),
         )
         Spacer(modifier = Modifier.width(8.dp))
+        // Круглая кнопка отправки (Telegram-стиль): активна при непустом
+        // тексте; гаснет (disabled) при пустом.
         Button(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSend()
             },
             enabled = value.isNotBlank(),
+            shape = CircleShape,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Send,

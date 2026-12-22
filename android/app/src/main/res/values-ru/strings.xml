@@ -33,4 +33,8 @@
     <string name="dismiss_button">Понятно</string>
     <string name="dm_empty_hint">Личных сообщений пока нет</string>
     <string name="dm_send_button">Отправить</string>
+    <string name="delivery_sent">Отправлено</string>
+    <string name="delivery_delivered">Доставлено</string>
+    <string name="delivery_read">Прочитано</string>
+    <string name="unread_count">%1$d</string>
 </resources>

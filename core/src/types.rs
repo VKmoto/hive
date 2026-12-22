@@ -89,6 +89,22 @@ pub struct ForwardedFrom {
     pub original_sender_id: PeerId,
 }
 
+/// Статус доставки сообщения (раздел 5.5: подтверждения `delivered_to`).
+///
+/// Отражает жизненный цикл исходящего сообщения: отправлено → доставлено
+/// получателю → прочитано. Используется UI для индикаторов ✓/✓✓ в
+/// пузырях сообщений. Входящие сообщения всегда [`DeliveryStatus::Delivered`]
+/// (уже доставлены до хранения).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum DeliveryStatus {
+    /// Отправлено: сообщение принято локальной очередью store-and-forward.
+    Sent,
+    /// Доставлено: получено устройством-получателем (подтверждение `delivered_to`).
+    Delivered,
+    /// Прочитано: получатель открыл сообщение (подтверждение чтения).
+    Read,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

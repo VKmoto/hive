@@ -1,22 +1,24 @@
 package com.hive.messenger.ui.dm
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -146,8 +149,16 @@ private fun DmConversation(
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(messages, key = { it.id }) { message ->
-                        DmBubble(message = message, isOutgoing = message.sender != peerId)
+                    itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                        // Сообщение — последнее в серии, если следующее
+                        // принадлежит другому отправителю (или его нет).
+                        val next = messages.getOrNull(index + 1)
+                        val isLastInSeries = next == null || next.sender != message.sender
+                        DmBubble(
+                            message = message,
+                            isOutgoing = message.sender != peerId,
+                            isLastInSeries = isLastInSeries,
+                        )
                     }
                 }
             }
@@ -162,10 +173,18 @@ private fun DmConversation(
 }
 
 /**
- * Пузырь DM: исходящие вправо, входящие влево.
+ * Пузырь DM в стиле Telegram (DESIGN.md §5): скруглённый пузырь с
+ * «хвостиком» у последнего в серии, максимум ~75% ширины, время внутри
+ * пузыря справа внизу.
+ *
+ * @param isLastInSeries последний ли в серии отправителя (хвостик пузыря).
  */
 @Composable
-private fun DmBubble(message: DirectMessage, isOutgoing: Boolean) {
+private fun DmBubble(
+    message: DirectMessage,
+    isOutgoing: Boolean,
+    isLastInSeries: Boolean,
+) {
     val containerColor = if (isOutgoing) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
@@ -177,28 +196,63 @@ private fun DmBubble(message: DirectMessage, isOutgoing: Boolean) {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    // Скругление: у последнего в серии — «хвостик» (заострённый угол у
+    // края пузыря), у остальных — обычный скруглённый угол.
+    val bubbleShape = if (isLastInSeries) {
+        if (isOutgoing) {
+            RoundedCornerShape(12.dp, 12.dp, 2.dp, 12.dp)
+        } else {
+            RoundedCornerShape(12.dp, 12.dp, 12.dp, 2.dp)
+        }
+    } else {
+        RoundedCornerShape(12.dp)
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
-        Card(
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = containerColor,
-                contentColor = contentColor,
-            ),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(bubbleShape)
+                .background(containerColor)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
                 text = message.payload.toString(Charsets.UTF_8),
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                color = contentColor,
             )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatTime(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = contentColor.copy(alpha = 0.7f),
+                )
+            }
         }
     }
 }
 
 /**
- * Поле ввода DM.
+ * Форматирует Unix-время (секунды) в ЧЧ:ММ для пузыря DM.
+ */
+private fun formatTime(epochSeconds: ULong): String {
+    val totalSeconds = epochSeconds.toLong()
+    val hours = (totalSeconds / 3600) % 24
+    val minutes = (totalSeconds / 60) % 60
+    return "%02d:%02d".format(hours, minutes)
+}
+
+/**
+ * Поле ввода DM в стиле Telegram: скруглённое поле + круглая кнопка
+ * отправки.
  */
 @Composable
 private fun DmInput(
@@ -210,7 +264,7 @@ private fun DmInput(
         modifier = Modifier
             .fillMaxWidth()
             .imePadding()
-            .padding(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
@@ -219,12 +273,17 @@ private fun DmInput(
             modifier = Modifier.weight(1f),
             placeholder = { Text(stringResource(R.string.message_input_hint)) },
             singleLine = true,
+            shape = RoundedCornerShape(24.dp),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
         )
         Spacer(modifier = Modifier.width(8.dp))
+        // Круглая кнопка отправки (Telegram-стиль).
         Button(
             onClick = onSend,
             enabled = value.isNotBlank(),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.Send,
