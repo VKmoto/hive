@@ -50,4 +50,7 @@
     <string name="photo_message_content">Photo · %1$s KB</string>
     <string name="file_message_content">File · %1$s</string>
     <string name="media_send_failed">Could not send media</string>
+    <string name="video_blocked_title">Video cannot be sent</string>
+    <string name="video_blocked_message">Video cannot be sent. Cancel sending?</string>
+    <string name="video_cancel_button">Cancel</string>
 </resources>

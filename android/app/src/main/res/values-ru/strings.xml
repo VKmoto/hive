@@ -50,4 +50,7 @@
     <string name="photo_message_content">Фото · %1$s КБ</string>
     <string name="file_message_content">Файл · %1$s</string>
     <string name="media_send_failed">Не удалось отправить медиа</string>
+    <string name="video_blocked_title">Видео не может быть отправлено</string>
+    <string name="video_blocked_message">Видео не может быть отправлено. Отменить отправку?</string>
+    <string name="video_cancel_button">Отменить</string>
 </resources>

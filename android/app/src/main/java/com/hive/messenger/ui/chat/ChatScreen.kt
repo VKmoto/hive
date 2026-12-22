@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -65,11 +66,15 @@ import com.hive.messenger.core.Dedup
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.Storage
 import com.hive.messenger.core.StoredMessage
+import com.hive.messenger.core.Route
+import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.buildFileMessage
 import com.hive.messenger.core.buildPhotoMessage
+import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
+import com.hive.messenger.core.route
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,6 +123,16 @@ class ChatState(
      *  запрещено). null, если удалений не было. */
     var dropNotice by mutableStateOf<DropEvent?>(null)
         private set
+
+    /** Видео заблокировано: нет Wi-Fi Direct и gateway (spec §4.3). UI
+     *  показывает диалог отмены вместо бесконечной очереди. */
+    var videoBlocked by mutableStateOf(false)
+        private set
+
+    /** Скрывает диалог отмены видео (пользователь нажал «Отменить»). */
+    fun dismissVideoBlocked() {
+        videoBlocked = false
+    }
 
     /** Скрывает уведомление о drop_oldest (кнопка «Понятно»). */
     fun dismissDrop() {
@@ -236,6 +251,36 @@ class ChatState(
         val message = try {
             buildFileMessage(nextMessageId(), "me", chatId, payload)
         } catch (_: Exception) {
+            return false
+        }
+        return enqueue(message)
+    }
+
+    /** Пытается отправить короткое видео (spec §4.3). Проверяет маршрут
+     *  через ядро ([route]): если нет ни Wi-Fi Direct, ни gateway —
+     *  [Route.VideoBlocked], и UI показывает диалог отмены вместо
+     *  постановки в бесконечную очередь. Возвращает true, если видео
+     *  поставлено в очередь; false — если заблокировано или ошибка. */
+    fun sendVideo(payload: ByteArray, durationMs: Long): Boolean {
+        if (payload.isEmpty()) return false
+        val message = try {
+            buildVideoMessage(nextMessageId(), "me", chatId, payload, durationMs.toULong())
+        } catch (_: Exception) {
+            return false
+        }
+        // Маршрутизация по доступным транспортам (spec §4.3). На этапе 2
+        // Wi-Fi Direct/gateway ещё не реализованы в клиенте — availability
+        // состоит только из BLE, поэтому видео блокируется и предлагается
+        // отмена (не ставится в бесконечную очередь).
+        val availability = TransportAvailability(
+            ble = transport?.isRunning() == true,
+            wifiDirect = false,
+            wifiAware = false,
+            gateway = false,
+        )
+        val route = route(message, availability)
+        if (route is Route.VideoBlocked) {
+            videoBlocked = true
             return false
         }
         return enqueue(message)
@@ -408,6 +453,12 @@ fun ChatScreen(state: ChatState) {
             )
         }
 
+        // Диалог отмены видео (spec §4.3): «Видео не может быть отправлено.
+        // Отменить отправку?» — вместо постановки в бесконечную очередь.
+        if (state.videoBlocked) {
+            VideoBlockedDialog(onDismiss = state::dismissVideoBlocked)
+        }
+
         MessageInput(
             value = state.draft,
             onValueChange = state::onDraftChange,
@@ -451,6 +502,26 @@ private fun DropNoticeBanner(
             Text(stringResource(R.string.dismiss_button))
         }
     }
+}
+
+/**
+ * Диалог отмены видео (spec §4.3): «Видео не может быть отправлено.
+ * Отменить отправку?» — показывается, когда нет ни Wi-Fi Direct, ни
+ * gateway ([Route.VideoBlocked]). Вместо бесконечной очереди предлагаётся
+ * отмена.
+ */
+@Composable
+private fun VideoBlockedDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.video_blocked_title)) },
+        text = { Text(stringResource(R.string.video_blocked_message)) },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(stringResource(R.string.video_cancel_button))
+            }
+        },
+    )
 }
 
 @Composable
