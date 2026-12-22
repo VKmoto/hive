@@ -132,12 +132,12 @@ impl DirectMessageStore {
         id: &str,
         sender: &str,
         recipient: &str,
-        payload: &[u8],
+        payload: Vec<u8>,
         created_at: u64,
     ) -> Result<(), DirectMessageStoreError> {
         let key = self.pair_key(sender, recipient);
         let pair_id = pair_id(sender, recipient);
-        let encrypted = encrypt_dm_payload(payload, &pair_id, &key)?;
+        let encrypted = encrypt_dm_payload(&payload, &pair_id, &key)?;
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO direct_messages (
@@ -301,10 +301,10 @@ mod tests {
     fn insert_and_list_roundtrip() {
         let store = store();
         store
-            .insert("dm1", "alice", "bob", b"hello dm", 1000)
+            .insert("dm1", "alice", "bob", b"hello dm".to_vec(), 1000)
             .expect("insert");
         store
-            .insert("dm2", "bob", "alice", b"hi back", 1001)
+            .insert("dm2", "bob", "alice", b"hi back".to_vec(), 1001)
             .expect("insert");
 
         let list = store.list("bob", 10).expect("list");
@@ -319,10 +319,10 @@ mod tests {
     fn list_is_per_peer() {
         let store = store();
         store
-            .insert("dm1", "alice", "bob", b"to bob", 1000)
+            .insert("dm1", "alice", "bob", b"to bob".to_vec(), 1000)
             .expect("insert");
         store
-            .insert("dm2", "alice", "carol", b"to carol", 1001)
+            .insert("dm2", "alice", "carol", b"to carol".to_vec(), 1001)
             .expect("insert");
 
         assert_eq!(store.list("bob", 10).expect("list").len(), 1);
@@ -334,10 +334,10 @@ mod tests {
     fn list_peers_summarises() {
         let store = store();
         store
-            .insert("dm1", "alice", "bob", b"x", 1000)
+            .insert("dm1", "alice", "bob", b"x".to_vec(), 1000)
             .expect("insert");
         store
-            .insert("dm2", "alice", "carol", b"y", 2000)
+            .insert("dm2", "alice", "carol", b"y".to_vec(), 2000)
             .expect("insert");
 
         // Партнёры alice: bob и carol (alice исключена как self).
