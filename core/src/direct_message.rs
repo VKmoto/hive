@@ -23,14 +23,14 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection};
 
-use crate::crypto::{derive_dm_key, decrypt_dm_payload, encrypt_dm_payload, CryptoError};
+use crate::crypto::{decrypt_dm_payload, derive_dm_key, encrypt_dm_payload, CryptoError};
 use crate::types::{GroupId, PeerId};
 
 /// Личное сообщение между двумя участниками (раздел 3).
 ///
 /// Payload хранится в зашифрованном виде; [`DirectMessageStore`] шифрует
 /// его при записи и расшифровывает при чтении.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DirectMessage {
     /// Идентификатор сообщения (уникален).
     pub id: String,
