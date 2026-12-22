@@ -136,8 +136,8 @@ pub fn encode_voice_note(
         .map_err(|_| VoiceError::Codec("too many packets".to_owned()))?;
     out.extend_from_slice(&packet_count.to_le_bytes());
     for p in &packets {
-        let len = u16::try_from(p.len())
-            .map_err(|_| VoiceError::Codec("packet too large".to_owned()))?;
+        let len =
+            u16::try_from(p.len()).map_err(|_| VoiceError::Codec("packet too large".to_owned()))?;
         out.extend_from_slice(&len.to_le_bytes());
         out.extend_from_slice(p);
     }
