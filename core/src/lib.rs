@@ -17,6 +17,7 @@ pub mod dedup;
 pub mod direct_message;
 pub mod groups;
 pub mod identity;
+pub mod identity_store;
 pub mod media;
 pub mod message;
 pub mod persistent_queue;
@@ -42,6 +43,7 @@ pub use identity::{
     build_public_key_exchange_payload, derive_dm_key_ecdh, derive_shared_secret,
     generate_identity_keypair, parse_public_key_exchange_payload, IdentityKeyPair,
 };
+pub use identity_store::{IdentityStore, IdentityStoreError};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use message::{build_direct_message, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
