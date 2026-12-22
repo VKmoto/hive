@@ -147,6 +147,73 @@ pub fn decrypt_message_payload(
         .map_err(|_| CryptoError::DecryptionFailed)
 }
 
+/// Выводит ключ DM для пары участников (раздел 7: «доступ к чужим DM
+/// технически невозможен»).
+///
+/// Соль привязывает ключ к группе, эпохе и паре участников: другая пара —
+/// другой ключ. Ключ одинаков для (A→B) и (B→A) (пары симметричны).
+pub fn derive_dm_key(
+    group_id: &str,
+    epoch: u32,
+    password: &str,
+    peer_a: &str,
+    peer_b: &str,
+) -> [u8; 32] {
+    let (first, second) = if peer_a <= peer_b {
+        (peer_a, peer_b)
+    } else {
+        (peer_b, peer_a)
+    };
+    let salt = format!("roy-dm-key-v1:{group_id}:{epoch}:{first}\u{1}{second}");
+    pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS)
+}
+
+/// Шифрует payload DM ключом пары (AAD — идентификатор пары).
+///
+/// Формат: `[nonce (12) || ciphertext || tag (16)]`. Decryption без
+/// правильного ключа пары невозможен (раздел 7).
+pub fn encrypt_dm_payload(
+    payload: &[u8],
+    pair_id: &str,
+    key: &[u8; 32],
+) -> Result<Vec<u8>, CryptoError> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
+    let mut nonce = [0u8; NONCE_LEN];
+    fill(&mut nonce).map_err(|_| CryptoError::CipherInit)?;
+    let aad = pair_id.as_bytes();
+    let payload = Payload { msg: payload, aad };
+    let nonce = Nonce::try_from(&nonce[..]).map_err(|_| CryptoError::CipherInit)?;
+    let ciphertext = cipher
+        .encrypt(&nonce, payload)
+        .map_err(|_| CryptoError::CipherInit)?;
+    let mut packet = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+    packet.extend_from_slice(&nonce);
+    packet.extend_from_slice(&ciphertext);
+    Ok(packet)
+}
+
+/// Дешифрует payload DM (обратна [`encrypt_dm_payload`]).
+pub fn decrypt_dm_payload(
+    packet: &[u8],
+    pair_id: &str,
+    key: &[u8; 32],
+) -> Result<Vec<u8>, CryptoError> {
+    if packet.len() < NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::PacketTooShort);
+    }
+    let (nonce_bytes, ciphertext) = packet.split_at(NONCE_LEN);
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::CipherInit)?;
+    let aad = pair_id.as_bytes();
+    let payload = Payload {
+        msg: ciphertext,
+        aad,
+    };
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| CryptoError::CipherInit)?;
+    cipher
+        .decrypt(&nonce, payload)
+        .map_err(|_| CryptoError::DecryptionFailed)
+}
+
 /// Шифрует [`Message`] целиком: payload заменяется зашифрованным пакетом,
 /// остальные поля (id, sender, recipient, …) остаются открытыми — они нужны
 /// mesh-маршрутизации и дедупликации (разделы 2.3, 5.2).
@@ -279,5 +346,43 @@ mod tests {
         assert_ne!(enc.payload, msg.payload);
         let dec = decrypt_message(&enc, &key()).expect("decrypt");
         assert_eq!(dec.payload, msg.payload);
+    }
+
+    #[test]
+    fn dm_key_is_pair_symmetric() {
+        // Ключ (alice→bob) == ключ (bob→alice).
+        assert_eq!(
+            derive_dm_key("g", 0, "pw", "alice", "bob"),
+            derive_dm_key("g", 0, "pw", "bob", "alice")
+        );
+    }
+
+    #[test]
+    fn dm_key_depends_on_pair() {
+        assert_ne!(
+            derive_dm_key("g", 0, "pw", "alice", "bob"),
+            derive_dm_key("g", 0, "pw", "alice", "carol")
+        );
+    }
+
+    #[test]
+    fn dm_encrypt_decrypt_roundtrip() {
+        let key = derive_dm_key("g", 0, "pw", "alice", "bob");
+        let pair = "alice\u{1}bob";
+        let packet = encrypt_dm_payload(b"secret dm", pair, &key).expect("encrypt");
+        let plain = decrypt_dm_payload(&packet, pair, &key).expect("decrypt");
+        assert_eq!(plain, b"secret dm");
+    }
+
+    #[test]
+    fn dm_wrong_pair_key_fails() {
+        let key = derive_dm_key("g", 0, "pw", "alice", "bob");
+        let other = derive_dm_key("g", 0, "pw", "alice", "carol");
+        let pair = "alice\u{1}bob";
+        let packet = encrypt_dm_payload(b"secret", pair, &key).expect("encrypt");
+        assert_eq!(
+            decrypt_dm_payload(&packet, pair, &other),
+            Err(CryptoError::DecryptionFailed)
+        );
     }
 }

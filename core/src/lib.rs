@@ -13,6 +13,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod crypto;
+pub mod direct_message;
 pub mod groups;
 pub mod message;
 pub mod persistent_queue;
@@ -23,9 +24,10 @@ pub mod types;
 pub mod wire;
 
 pub use crypto::{
-    decrypt_message, decrypt_message_payload, derive_group_key, encrypt_message,
-    encrypt_message_payload, CryptoError,
+    decrypt_dm_payload, decrypt_message, decrypt_message_payload, derive_dm_key, derive_group_key,
+    encrypt_dm_payload, encrypt_message, encrypt_message_payload, CryptoError,
 };
+pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
 pub use groups::{
     create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
     QrMatrix,
