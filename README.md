@@ -47,7 +47,7 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Локальное хранилище сообщений: `Storage` (SQLite/rusqlite bundled, история чатов, `Direction`/`StoredMessage`/`ChatSummary`)
 - [x] UI чата: список чатов (`list_chats`/`ChatsScreen`) и экран чата (`ChatScreen`) с навигацией
 - [x] Создание группы: экран `CreateGroupScreen` (название + пароль) и QR-рендер матрицы на Canvas (`QrCodeView`)
-- [x] Связка BLE-транспорта с чатом: отправка через `encodeMessage` → `transport.send`, приём через `decodeMessage` → `Storage.insert` → лента; runtime-разрешения BLE
+- [x] Связка BLE-транспорта с чатом: отправка через `Outbox` (store-and-forward, spec §5.1) + `Dedup` (дедупликация, spec §5.2) + `transport.send`; drop_oldest с явным уведомлением в UI
 - [x] Вход по QR: `JoinGroupScreen` (CameraX + ZXing-декодер, парсинг JSON-приглашения, ввод пароля)
 - [ ] Этап 1 (MVP) продолжение: синхронизация состояния группы между устройствами (этап 2 — криптография)
 - [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
