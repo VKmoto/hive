@@ -1,5 +1,9 @@
 package com.hive.messenger.ui.chat
 
+import android.graphics.BitmapFactory
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +52,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
@@ -76,6 +84,7 @@ import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decodeMessage
+import com.hive.messenger.core.decodeVoiceNote
 import com.hive.messenger.core.deriveDmKey
 import com.hive.messenger.core.deriveGroupKey
 import com.hive.messenger.core.deliveryAckAckedId
@@ -89,7 +98,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
+import androidx.compose.foundation.Image
 
 /**
  * Состояние экрана чата (этап 1, spec §11): лента сообщений из [Storage],
@@ -114,6 +125,7 @@ class ChatState(
     private val dmGroupId: String = "group-1",
     private val dmEpoch: UInt = 0u,
     private val dmPassword: String = "",
+    private val cameraPermissionGranted: () -> Boolean = { true },
 ) {
     /** Идентификатор текущего устройства в mesh. TODO(этап 4): настоящий
      *  peer_id из конфигурации устройства (spec §2.3). */
@@ -214,6 +226,10 @@ class ChatState(
     val canRecord: Boolean
         get() = micPermissionGranted()
 
+    /** Можно ли записывать видео (есть ли разрешение CAMERA). */
+    val canCaptureVideo: Boolean
+        get() = cameraPermissionGranted()
+
     private var activeRecorder: VoiceRecorder? = null
     private var recordingJob: kotlinx.coroutines.Job? = null
 
@@ -226,6 +242,21 @@ class ChatState(
      *  показывает диалог отмены вместо бесконечной очереди. */
     var videoBlocked by mutableStateOf(false)
         private set
+
+    /** Открыт ли экран записи видео (spec §4.3). UI показывает
+     *  [VideoCaptureScreen] поверх чата. */
+    var capturingVideo by mutableStateOf(false)
+        private set
+
+    /** Открывает экран записи видео. */
+    fun startVideoCapture() {
+        capturingVideo = true
+    }
+
+    /** Скрывает экран записи видео. */
+    fun stopVideoCapture() {
+        capturingVideo = false
+    }
 
     /** Скрывает диалог отмены видео (пользователь нажал «Отменить»). */
     fun dismissVideoBlocked() {
@@ -420,6 +451,18 @@ class ChatState(
             return false
         }
         return enqueue(message)
+    }
+
+    /** Читает записанное видео из [uri] и отправляет через [sendVideo].
+     *  Длительность [durationMs] приходит из экрана записи (spec §4.3:
+     *  ≤60 с, ≤50 МБ проверяет ядро в [buildVideoMessage]). */
+    fun sendVideoFromUri(
+        context: android.content.Context,
+        uri: Uri,
+        durationMs: Long,
+    ): Boolean {
+        val payload = readBytes(context, uri)
+        return sendVideo(payload, durationMs)
     }
 
     /** Начинает запись голосовой заметки (требует разрешение RECORD_AUDIO,
@@ -714,11 +757,12 @@ fun rememberChatState(
     micPermissionGranted: () -> Boolean = { true },
     groupVault: GroupVault? = null,
     dmStore: DirectMessageStore? = null,
+    cameraPermissionGranted: () -> Boolean = { true },
 ): ChatState {
     return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore) {
         ChatState(
             storage, chatId, transport, wifiTransport, outbox, dedup,
-            micPermissionGranted, groupVault, dmStore,
+            micPermissionGranted, groupVault, dmStore, cameraPermissionGranted,
         )
     }
 }
@@ -732,6 +776,7 @@ fun rememberChatState(
  */
 @Composable
 fun ChatScreen(state: ChatState) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val messages = state.messages.value
 
@@ -784,6 +829,22 @@ fun ChatScreen(state: ChatState) {
             VideoBlockedDialog(onDismiss = state::dismissVideoBlocked)
         }
 
+        // Экран записи видео (spec §4.3): поверх чата при capturingVideo.
+        if (state.capturingVideo) {
+            VideoCaptureScreen(
+                onVideoCaptured = { uri, durationMs ->
+                    state.stopVideoCapture()
+                    state.sendVideoFromUri(context, uri, durationMs)
+                },
+                onError = {
+                    state.stopVideoCapture()
+                },
+                onBack = {
+                    state.stopVideoCapture()
+                },
+            )
+        }
+
         MessageInput(
             value = state.draft,
             onValueChange = state::onDraftChange,
@@ -796,6 +857,8 @@ fun ChatScreen(state: ChatState) {
             },
             onSendPhoto = state::sendPhoto,
             onSendFile = state::sendFile,
+            canCaptureVideo = state.canCaptureVideo,
+            onSendVideo = state::startVideoCapture,
         )
     }
 }
@@ -950,19 +1013,125 @@ private fun MessageBubble(
 }
 
 /**
- * Пузырь голосовой заметки: иконка микрофона и длительность (сек),
- * извлечённая из заголовка Opus-пакета (байты 4..8, LE u32).
+ * Пузырь голосовой заметки (spec §4.2): кнопка воспроизведения (Play/Stop)
+ * и длительность. При нажатии Opus-пакет декодируется ядром
+ * ([decodeVoiceNote] в PCM) и проигрывается через [AudioTrack]; повторное
+ * нажатие останавливает воспроизведение.
  */
 @Composable
 private fun VoiceNoteBubble(message: StoredMessage) {
     val durationSec = voiceDurationSeconds(message.payload)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            Icons.Filled.Mic,
-            contentDescription = stringResource(R.string.voice_record_button),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    // Состояние воспроизведения для этого пузыря.
+    var playing by remember(message.id) { mutableStateOf(false) }
+    var track by remember(message.id) { mutableStateOf<AudioTrack?>(null) }
+
+    fun stopPlayback() {
+        track?.let { t ->
+            try {
+                t.stop()
+            } catch (_: Exception) {
+            }
+            t.release()
+        }
+        track = null
+        playing = false
+    }
+
+    // Останавливаем воспроизведение при уходе пузыря из Composition.
+    DisposableEffect(message.id) {
+        onDispose {
+            track?.let { t ->
+                try {
+                    t.stop()
+                } catch (_: Exception) {
+                }
+                t.release()
+            }
+        }
+    }
+
+    fun togglePlay() {
+        if (playing) {
+            stopPlayback()
+            return
+        }
+        // Декодируем Opus → PCM и проигрываем через AudioTrack.
+        val audio = try {
+            decodeVoiceNote(java.nio.ByteBuffer.wrap(message.payload))
+        } catch (_: Exception) {
+            return
+        }
+        val pcm = audio.pcm
+        if (pcm.isEmpty()) return
+        val sampleRate = audio.sampleRate.toInt()
+        val channels = audio.channels.toInt().coerceAtLeast(1)
+        // PCM f32 [-1, 1] → 16-бит LE PCM для AudioTrack (интерлированные
+        // каналы; для стерео микшируем в моно — AudioTrack настроен на MONO).
+        val frames = pcm.size / channels
+        val pcm16 = ShortArray(frames) { i ->
+            var mixed = 0f
+            for (c in 0 until channels) {
+                mixed += pcm[i * channels + c]
+            }
+            val v = ((mixed / channels) * 32767f).toInt().coerceIn(-32768, 32767)
+            v.toShort()
+        }
+        val bytes = ByteArray(pcm16.size * 2)
+        for (i in pcm16.indices) {
+            val s = pcm16[i].toInt()
+            bytes[i * 2] = (s and 0xFF).toByte()
+            bytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+        }
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        val bufferSize = maxOf(minBuf, bytes.size)
+        val newTrack = try {
+            AudioTrack(
+                AudioManager.STREAM_MUSIC,
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferSize,
+                AudioTrack.MODE_STREAM,
+            )
+        } catch (_: Exception) {
+            return
+        }
+        if (newTrack.state != AudioTrack.STATE_INITIALIZED) {
+            newTrack.release()
+            return
+        }
+        track = newTrack
+        playing = true
+        newTrack.play()
+        // Пишем весь буфер (MODE_STREAM блокирует до записи всего объёма).
+        newTrack.write(bytes, 0, bytes.size)
+        // Длительность = кадры × каналы / частота дискретизации (сек).
+        val durationMs = (pcm.size.toLong() * 1000L) / (sampleRate.toLong() * channels)
+        // Асинхронный стоп: отложенный вызов в корутине UI-потока.
+        kotlinx.coroutines.MainScope().launch {
+            kotlinx.coroutines.delay(durationMs + 100)
+            stopPlayback()
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = { togglePlay() },
+            contentDescription = stringResource(
+                if (playing) R.string.voice_play_stop_button else R.string.voice_play_button
+            ),
+        ) {
+            Icon(
+                if (playing) Icons.Filled.Stop else Icons.Filled.Mic,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = stringResource(R.string.voice_note_content, durationSec),
             style = MaterialTheme.typography.bodyLarge,
@@ -984,31 +1153,84 @@ private fun voiceDurationSeconds(payload: ByteArray): Int {
 }
 
 /**
- * Пузырь медиа-сообщения (фото/файл, spec §4.3): иконка и подпись с
- * размером. Полноценное отображение фото (thumbnail) и предпросмотр файла
- * — следующий шаг; здесь базовое представление по типу и размеру.
+ * Пузырь медиа-сообщения (фото/файл, spec §4.3): для фото — thumbnail
+ * (декодируется из payload ядра/Android) с размером; для файла — иконка и
+ * подпись с размером. Payload фото — сжатые байты (JPEG/PNG); декодируется
+ * [BitmapFactory] с inSampleSize для экономии памяти.
  */
 @Composable
 private fun MediaBubble(message: StoredMessage, isPhoto: Boolean) {
     val sizeKb = message.payload.size / 1024
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            if (isPhoto) Icons.Filled.Image else Icons.Filled.AttachFile,
-            contentDescription = stringResource(
-                if (isPhoto) R.string.attach_photo_button else R.string.attach_file_button
-            ),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = if (isPhoto) {
-                stringResource(R.string.photo_message_content, sizeKb)
+    if (isPhoto) {
+        // Декодируем thumbnail: небольшой размер, чтобы не грузить память.
+        val thumbnail = remember(message.id, message.payload) {
+            decodePhotoThumbnail(message.payload)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail.asImageBitmap(),
+                    contentDescription = stringResource(R.string.attach_photo_button),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(120.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
             } else {
-                stringResource(R.string.file_message_content, sizeKb.toString())
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+                Icon(
+                    Icons.Filled.Image,
+                    contentDescription = stringResource(R.string.attach_photo_button),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = stringResource(R.string.photo_message_content, sizeKb),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.AttachFile,
+                contentDescription = stringResource(R.string.attach_file_button),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.file_message_content, sizeKb.toString()),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Декодирует фото-payload в thumbnail Bitmap (умеренный размер, ~256 px
+ *  по длинной стороне). Возвращает null, если payload не является
+ *  изображением или декодирование не удалось. */
+private fun decodePhotoThumbnail(payload: ByteArray): android.graphics.Bitmap? {
+    if (payload.isEmpty()) return null
+    // Первый проход: узнаём размеры без декодирования пикселей.
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(payload, 0, payload.size, opts)
+    if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+    // inSampleSize: уменьшаем до ~256 px по длинной стороне.
+    val maxSide = maxOf(opts.outWidth, opts.outHeight)
+    var sampleSize = 1
+    while (maxSide / sampleSize > 256) {
+        sampleSize *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inMutable = false
+    }
+    return try {
+        BitmapFactory.decodeByteArray(payload, 0, payload.size, decodeOpts)
+    } catch (_: Exception) {
+        null
     }
 }
 
@@ -1065,6 +1287,8 @@ private fun MessageInput(
     onToggleRecording: () -> Unit,
     onSendPhoto: (ByteArray) -> Boolean,
     onSendFile: (ByteArray) -> Boolean,
+    canCaptureVideo: Boolean,
+    onSendVideo: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -1106,6 +1330,17 @@ private fun MessageInput(
                 Icon(
                     Icons.Filled.AttachFile,
                     contentDescription = stringResource(R.string.attach_file_button),
+                )
+            }
+            // Кнопка записи видео (spec §4.3): открывает экран записи.
+            // Гаснет без разрешения CAMERA.
+            IconButton(
+                onClick = { onSendVideo() },
+                enabled = canCaptureVideo,
+            ) {
+                Icon(
+                    Icons.Filled.Videocam,
+                    contentDescription = stringResource(R.string.video_record_button),
                 )
             }
         }

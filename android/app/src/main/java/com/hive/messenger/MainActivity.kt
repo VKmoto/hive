@@ -231,24 +231,9 @@ fun RoyApp() {
         }
     }
 
-    val chatState = rememberChatState(
-        storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
-        micPermissionGranted = { micPermissionGranted },
-        groupVault = groupVault,
-        dmStore = dmStore,
-    )
-    val createGroupState = rememberCreateGroupState(groupVault)
-    val joinGroupState = rememberJoinGroupState(groupVault)
-    val dmState = rememberDmState(dmStore, "me")
-
-    // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState
-    // уведомляется о приёме и обновляет открытую ленту (onIncomingDm).
-    LaunchedEffect(chatState, dmState) {
-        chatState.dmListener = { dmId, sender -> dmState.onIncomingDm(dmId, sender) }
-        dmState.dmSender = { peer, payload -> chatState.sendDm(peer, payload) }
-    }
-
-    // Разрешение на камеру (QR-сканер входа в группу, spec §3).
+    // Разрешение на камеру (QR-сканер входа в группу, spec §3; запись
+    // видео, spec §4.3). Объявляется до chatState — лямбда-проверка
+    // используется в rememberChatState.
     var cameraPermissionGranted by remember { mutableStateOf(false) }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -265,6 +250,24 @@ fun RoyApp() {
         } else {
             cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
         }
+    }
+
+    val chatState = rememberChatState(
+        storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
+        micPermissionGranted = { micPermissionGranted },
+        groupVault = groupVault,
+        dmStore = dmStore,
+        cameraPermissionGranted = { cameraPermissionGranted },
+    )
+    val createGroupState = rememberCreateGroupState(groupVault)
+    val joinGroupState = rememberJoinGroupState(groupVault)
+    val dmState = rememberDmState(dmStore, "me")
+
+    // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState
+    // уведомляется о приёме и обновляет открытую ленту (onIncomingDm).
+    LaunchedEffect(chatState, dmState) {
+        chatState.dmListener = { dmId, sender -> dmState.onIncomingDm(dmId, sender) }
+        dmState.dmSender = { peer, payload -> chatState.sendDm(peer, payload) }
     }
 
     // Запуск транспорта после получения разрешений; входящие → активный чат;

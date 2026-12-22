@@ -40,6 +40,8 @@
     <!-- Голосовая запись (этап 2, spec §4.1). -->
     <string name="voice_record_button">Record voice note</string>
     <string name="voice_stop_button">Stop recording and send</string>
+    <string name="voice_play_button">Play voice note</string>
+    <string name="voice_play_stop_button">Stop voice note</string>
     <string name="voice_recording_hint">Recording… tap to send</string>
     <string name="voice_note_content">Voice message · %1$ds</string>
     <string name="voice_too_long">Voice note is too long</string>
@@ -53,4 +55,7 @@
     <string name="video_blocked_title">Video cannot be sent</string>
     <string name="video_blocked_message">Video cannot be sent. Cancel sending?</string>
     <string name="video_cancel_button">Cancel</string>
+    <string name="video_record_button">Record video</string>
+    <string name="video_recording_hint">Recording video… up to 60 seconds</string>
+    <string name="video_stop_button">Stop and send</string>
 </resources>

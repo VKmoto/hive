@@ -154,6 +154,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
+    // Видео (spec §4.3): CameraX VideoCapture.
+    implementation("androidx.camera:camera-video:1.4.1")
     implementation("com.google.zxing:core:3.5.3")
 
     // JNA for uniffi Kotlin bindings (required ≥5.12.0, latest is 5.19.1).

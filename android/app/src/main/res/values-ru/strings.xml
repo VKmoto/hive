@@ -40,6 +40,8 @@
     <!-- Голосовая запись (этап 2, spec §4.1). -->
     <string name="voice_record_button">Записать голосовое</string>
     <string name="voice_stop_button">Остановить и отправить</string>
+    <string name="voice_play_button">Воспроизвести голосовое</string>
+    <string name="voice_play_stop_button">Остановить голосовое</string>
     <string name="voice_recording_hint">Идёт запись… нажмите, чтобы отправить</string>
     <string name="voice_note_content">Голосовое сообщение · %1$с</string>
     <string name="voice_too_long">Голосовое сообщение слишком длинное</string>
@@ -53,4 +55,7 @@
     <string name="video_blocked_title">Видео не может быть отправлено</string>
     <string name="video_blocked_message">Видео не может быть отправлено. Отменить отправку?</string>
     <string name="video_cancel_button">Отменить</string>
+    <string name="video_record_button">Записать видео</string>
+    <string name="video_recording_hint">Идёт запись видео… до 60 секунд</string>
+    <string name="video_stop_button">Остановить и отправить</string>
 </resources>
