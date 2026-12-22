@@ -78,6 +78,11 @@ class ChatState(
     var dropNotice by mutableStateOf<DropEvent?>(null)
         private set
 
+    /** Скрывает уведомление о drop_oldest (кнопка «Понятно»). */
+    fun dismissDrop() {
+        dropNotice = null
+    }
+
     /** Отправляет черновик: кладёт в очередь store-and-forward и
      *  запускает drain. */
     fun send() {
@@ -239,7 +244,7 @@ fun ChatScreen(state: ChatState) {
         state.dropNotice?.let { event ->
             DropNoticeBanner(
                 messageId = event.messageId,
-                onDismiss = { state.dropNotice = null },
+                onDismiss = state::dismissDrop,
             )
         }
 
