@@ -262,7 +262,10 @@ mod tests {
             );
         }
         assert_eq!(group.len(), limits::MAX_GROUP_MEMBERS as u64);
-        assert_eq!(group.join("peer-extra".into(), "secret"), JoinResult::GroupFull);
+        assert_eq!(
+            group.join("peer-extra".into(), "secret"),
+            JoinResult::GroupFull
+        );
     }
 
     #[test]

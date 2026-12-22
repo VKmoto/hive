@@ -82,18 +82,19 @@ class JoinGroupState {
             // TODO(этап 2): синхронизация состояния группы между устройствами.
             val group = Group(inv.groupId, password)
             // JoinResult — plain-enum без данных → в Kotlin enum class
-            // (uniffi EnumTemplate: flat enum → enum class).
+            // (uniffi EnumTemplate: flat enum → enum class). Варианты в
+            // SHOUTY_SNAKE_CASE (uniffi enum_variant_name → to_shouty_snake_case).
             when (group.join("me", password)) {
-                JoinResult.Ok -> {
+                JoinResult.OK -> {
                     joinedGroupId = inv.groupId
                     error = null
                     return null
                 }
-                JoinResult.WrongPassword -> {
+                JoinResult.WRONG_PASSWORD -> {
                     error = JoinErrorKind.WrongPassword
                     return error
                 }
-                JoinResult.GroupFull -> {
+                JoinResult.GROUP_FULL -> {
                     error = JoinErrorKind.GroupFull
                     return error
                 }
