@@ -195,14 +195,26 @@ mod tests {
 
     #[test]
     fn derive_key_is_deterministic() {
-        assert_eq!(derive_group_key("g", 1, "pw"), derive_group_key("g", 1, "pw"));
+        assert_eq!(
+            derive_group_key("g", 1, "pw"),
+            derive_group_key("g", 1, "pw")
+        );
     }
 
     #[test]
     fn derive_key_depends_on_epoch_and_password() {
-        assert_ne!(derive_group_key("g", 1, "pw"), derive_group_key("g", 2, "pw"));
-        assert_ne!(derive_group_key("g", 1, "pw"), derive_group_key("g", 1, "other"));
-        assert_ne!(derive_group_key("g", 1, "pw"), derive_group_key("h", 1, "pw"));
+        assert_ne!(
+            derive_group_key("g", 1, "pw"),
+            derive_group_key("g", 2, "pw")
+        );
+        assert_ne!(
+            derive_group_key("g", 1, "pw"),
+            derive_group_key("g", 1, "other")
+        );
+        assert_ne!(
+            derive_group_key("g", 1, "pw"),
+            derive_group_key("h", 1, "pw")
+        );
     }
 
     #[test]
@@ -210,8 +222,7 @@ mod tests {
         let msg = sample();
         let packet = encrypt_message_payload(&msg, &key()).expect("encrypt");
         assert_eq!(packet.len(), NONCE_LEN + msg.payload.len() + TAG_LEN);
-        let plain =
-            decrypt_message_payload(&packet, &msg.id, &key()).expect("decrypt");
+        let plain = decrypt_message_payload(&packet, &msg.id, &key()).expect("decrypt");
         assert_eq!(plain, msg.payload);
     }
 
