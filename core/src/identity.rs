@@ -154,6 +154,37 @@ pub fn derive_dm_key_ecdh(
     .to_vec())
 }
 
+/// Строит payload служебного сообщения `public_key_exchange` (этап 17):
+/// 32 байта публичного ключа X25519 отправителя. Получатель сохраняет ключ
+/// и использует его для вывода DM-секрета через ECDH.
+///
+/// Payload — сырые байты public_key (без заголовков/JSON): минимальный
+/// overhead, ключ уже имеет фиксированную длину 32 байта.
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если public_key невалидной длины
+/// (не 32 байта).
+#[uniffi::export]
+pub fn build_public_key_exchange_payload(public_key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    if public_key.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    Ok(public_key.to_vec())
+}
+
+/// Извлекает публичный ключ X25519 из payload `public_key_exchange`.
+///
+/// Возвращает `None`, если payload невалидной длины (не 32 байта) —
+/// повреждённое или чужое сообщение отбрасывается.
+#[uniffi::export]
+pub fn parse_public_key_exchange_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    if payload.len() != KEY_LEN {
+        return None;
+    }
+    Some(payload.to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +251,21 @@ mod tests {
     fn derive_dm_key_ecdh_invalid_shared_is_error() {
         let short = vec![0u8; 16];
         assert!(derive_dm_key_ecdh(&short, "g", 0, "a", "b").is_err());
+    }
+
+    #[test]
+    fn public_key_exchange_payload_roundtrip() {
+        let kp = generate_identity_keypair().expect("kp");
+        let payload = build_public_key_exchange_payload(&kp.public_key).expect("build");
+        let parsed = parse_public_key_exchange_payload(&payload).expect("parse");
+        assert_eq!(parsed, kp.public_key);
+    }
+
+    #[test]
+    fn public_key_exchange_payload_invalid_is_none() {
+        let short = vec![0u8; 16];
+        assert!(build_public_key_exchange_payload(&short).is_err());
+        assert!(parse_public_key_exchange_payload(&short).is_none());
+        assert!(parse_public_key_exchange_payload(b"").is_none());
     }
 }
