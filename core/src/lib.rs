@@ -36,7 +36,7 @@ pub use groups::{
     QrMatrix,
 };
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
-pub use message::{Dedup, Message};
+pub use message::{build_direct_message, Dedup, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use queue::{DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};

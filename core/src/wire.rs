@@ -177,6 +177,7 @@ fn message_type_index(ty: &MessageType) -> u8 {
         MessageType::GameResult => 13,
         MessageType::GameMove => 14,
         MessageType::GameResign => 15,
+        MessageType::Direct => 16,
     }
 }
 
@@ -199,6 +200,7 @@ fn message_type_from_index(index: u8) -> Result<MessageType, WireFormatError> {
         13 => Ok(MessageType::GameResult),
         14 => Ok(MessageType::GameMove),
         15 => Ok(MessageType::GameResign),
+        16 => Ok(MessageType::Direct),
         _ => Err(WireFormatError::UnknownMessageType),
     }
 }

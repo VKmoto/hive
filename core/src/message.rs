@@ -124,6 +124,21 @@ pub fn delivery_ack_acked_id(message: &Message) -> Option<String> {
     String::from_utf8(message.payload.clone()).ok()
 }
 
+/// Создаёт личное сообщение [`MessageType::Direct`] (разделы 3, 7).
+///
+/// Payload — текст DM. Приоритет высокий (DM — текст, не медиа). DM
+/// шифруются ключом пары отправителя и получателя на стороне клиента
+/// (`derive_dm_key` + `encrypt_message`); ядро только моделирует сообщение.
+#[uniffi::export]
+pub fn build_direct_message(
+    id: String,
+    sender: PeerId,
+    recipient: PeerId,
+    payload: Vec<u8>,
+) -> Message {
+    Message::new(id, sender, recipient, MessageType::Direct, payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +202,15 @@ mod tests {
         // Подменяем payload невалидным UTF-8 (0xFF — не start-байт).
         ack.payload = vec![0xFF, 0xFE];
         assert_eq!(delivery_ack_acked_id(&ack), None);
+    }
+
+    #[test]
+    fn build_direct_message_has_high_priority() {
+        let msg =
+            build_direct_message("dm-1".into(), "alice".into(), "bob".into(), b"secret".to_vec());
+        assert_eq!(msg.message_type, MessageType::Direct);
+        assert_eq!(msg.priority, Priority::High);
+        assert_eq!(msg.payload, b"secret");
+        assert_eq!(msg.size_bytes, 6);
     }
 }

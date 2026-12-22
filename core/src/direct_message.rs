@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{params, Connection};
 
 use crate::crypto::{decrypt_dm_payload, derive_dm_key, encrypt_dm_payload, CryptoError};
-use crate::types::{GroupId, PeerId};
+use crate::types::{DeliveryStatus, GroupId, PeerId};
 
 /// Личное сообщение между двумя участниками (раздел 3).
 ///
@@ -42,6 +42,10 @@ pub struct DirectMessage {
     pub payload: Vec<u8>,
     /// Время создания в секундах Unix epoch.
     pub created_at: u64,
+    /// Статус доставки (раздел 5.5: ✓/✓✓). Для исходящих DM — SENT до
+    /// подтверждения DeliveryAck от получателя, затем DELIVERED. Для
+    /// входящих — всегда DELIVERED (доставлено до хранения).
+    pub delivery_status: DeliveryStatus,
 }
 
 /// Ошибка хранилища DM. Реализует `std::error::Error` и `uniffi::Error`.
@@ -126,7 +130,8 @@ impl DirectMessageStore {
     }
 
     /// Сохраняет личное сообщение: payload шифруется ключом пары и
-    /// сохраняется в зашифрованном виде.
+    /// сохраняется в зашифрованном виде. Статус доставки задаётся
+    /// вызывающим кодом (SENT для исходящих, DELIVERED для входящих).
     pub fn insert(
         &self,
         id: &str,
@@ -134,16 +139,18 @@ impl DirectMessageStore {
         recipient: &str,
         payload: Vec<u8>,
         created_at: u64,
+        delivery_status: DeliveryStatus,
     ) -> Result<(), DirectMessageStoreError> {
         let key = self.pair_key(sender, recipient);
         let pair_id = pair_id(sender, recipient);
         let encrypted = encrypt_dm_payload(&payload, &pair_id, &key)?;
+        let status_code = delivery_status_code(delivery_status);
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO direct_messages (
-                id, sender, recipient, payload, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, sender, recipient, encrypted, created_at as i64],
+                id, sender, recipient, payload, created_at, delivery_status
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, sender, recipient, encrypted, created_at as i64, status_code],
         )?;
         Ok(())
     }
@@ -157,7 +164,7 @@ impl DirectMessageStore {
     ) -> Result<Vec<DirectMessage>, DirectMessageStoreError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT id, sender, recipient, payload, created_at
+            "SELECT id, sender, recipient, payload, created_at, delivery_status
              FROM direct_messages
              WHERE sender = ?1 OR recipient = ?1
              ORDER BY created_at ASC, rowid ASC
@@ -170,12 +177,13 @@ impl DirectMessageStore {
                 row.get::<_, String>(2)?,
                 row.get::<_, Vec<u8>>(3)?,
                 row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         })?;
 
         let mut messages = Vec::new();
         for row in rows {
-            let (id, sender, recipient, encrypted, created_at) = row?;
+            let (id, sender, recipient, encrypted, created_at, status_code) = row?;
             // Ключ пары: для DM sender/recipient фиксируют пару; при чтении
             // используем ту же пару, что и при записи.
             let key = self.pair_key(&sender, &recipient);
@@ -187,6 +195,7 @@ impl DirectMessageStore {
                 recipient,
                 payload,
                 created_at: created_at as u64,
+                delivery_status: delivery_status_from_code(status_code),
             });
         }
         Ok(messages)
@@ -233,6 +242,23 @@ impl DirectMessageStore {
             conn.query_row("SELECT COUNT(*) FROM direct_messages", [], |row| row.get(0))?;
         Ok(count as u64)
     }
+
+    /// Обновляет статус доставки DM по идентификатору (раздел 5.5: ✓ → ✓✓
+    /// после получения DeliveryAck от получателя). Возвращает false, если
+    /// сообщение с таким id не найдено.
+    pub fn set_delivery_status(
+        &self,
+        id: &str,
+        status: DeliveryStatus,
+    ) -> Result<bool, DirectMessageStoreError> {
+        let status_code = delivery_status_code(status);
+        let conn = self.lock()?;
+        let changed = conn.execute(
+            "UPDATE direct_messages SET delivery_status = ?1 WHERE id = ?2",
+            params![status_code, id],
+        )?;
+        Ok(changed > 0)
+    }
 }
 
 impl DirectMessageStore {
@@ -249,7 +275,8 @@ impl DirectMessageStore {
         derive_dm_key(&self.group_id, self.epoch, &self.password, a, b)
     }
 
-    /// Создаёт схему хранилища DM (таблица + индексы).
+    /// Создаёт схему хранилища DM (таблица + индексы). Для существующих БД
+    /// с прошлой схемой добавляет колонку `delivery_status` (миграция).
     fn init_schema(&self) -> Result<(), DirectMessageStoreError> {
         let conn = self.lock()?;
         conn.execute(
@@ -258,10 +285,18 @@ impl DirectMessageStore {
                 sender TEXT NOT NULL,
                 recipient TEXT NOT NULL,
                 payload BLOB NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                delivery_status INTEGER NOT NULL DEFAULT 1
              )",
             [],
         )?;
+        // Миграция: старые БД без колонки delivery_status.
+        if !has_dm_delivery_status_column(&conn) {
+            conn.execute(
+                "ALTER TABLE direct_messages ADD COLUMN delivery_status INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_dm_sender_created
              ON direct_messages (sender, created_at)",
@@ -273,6 +308,34 @@ impl DirectMessageStore {
             [],
         )?;
         Ok(())
+    }
+}
+
+/// Проверяет наличие колонки `delivery_status` в таблице `direct_messages`
+/// (для миграции старых БД).
+fn has_dm_delivery_status_column(conn: &Connection) -> bool {
+    let sql = "SELECT COUNT(*) FROM pragma_table_info('direct_messages') WHERE name = 'delivery_status'";
+    let count: i64 = conn
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap_or(0);
+    count > 0
+}
+
+/// Код [`DeliveryStatus`] в INTEGER (соответствует [`crate::storage`]).
+fn delivery_status_code(status: DeliveryStatus) -> i64 {
+    match status {
+        DeliveryStatus::Sent => 0,
+        DeliveryStatus::Delivered => 1,
+        DeliveryStatus::Read => 2,
+    }
+}
+
+/// Обратное преобразование кода [`DeliveryStatus`].
+fn delivery_status_from_code(code: i64) -> DeliveryStatus {
+    match code {
+        0 => DeliveryStatus::Sent,
+        1 => DeliveryStatus::Delivered,
+        _ => DeliveryStatus::Read,
     }
 }
 
@@ -301,10 +364,24 @@ mod tests {
     fn insert_and_list_roundtrip() {
         let store = store();
         store
-            .insert("dm1", "alice", "bob", b"hello dm".to_vec(), 1000)
+            .insert(
+                "dm1",
+                "alice",
+                "bob",
+                b"hello dm".to_vec(),
+                1000,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert");
         store
-            .insert("dm2", "bob", "alice", b"hi back".to_vec(), 1001)
+            .insert(
+                "dm2",
+                "bob",
+                "alice",
+                b"hi back".to_vec(),
+                1001,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert");
 
         let list = store.list("bob", 10).expect("list");
@@ -316,13 +393,52 @@ mod tests {
     }
 
     #[test]
+    fn set_delivery_status_roundtrip() {
+        let store = store();
+        store
+            .insert(
+                "dm1",
+                "alice",
+                "bob",
+                b"hi".to_vec(),
+                1000,
+                DeliveryStatus::Sent,
+            )
+            .expect("insert");
+        // ACK доставки: SENT → DELIVERED.
+        assert!(store
+            .set_delivery_status("dm1", DeliveryStatus::Delivered)
+            .expect("set status"));
+        let list = store.list("bob", 10).expect("list");
+        assert_eq!(list[0].delivery_status, DeliveryStatus::Delivered);
+        // Несуществующий id: false.
+        assert!(!store
+            .set_delivery_status("no-such-id", DeliveryStatus::Delivered)
+            .expect("set status"));
+    }
+
+    #[test]
     fn list_is_per_peer() {
         let store = store();
         store
-            .insert("dm1", "alice", "bob", b"to bob".to_vec(), 1000)
+            .insert(
+                "dm1",
+                "alice",
+                "bob",
+                b"to bob".to_vec(),
+                1000,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert");
         store
-            .insert("dm2", "alice", "carol", b"to carol".to_vec(), 1001)
+            .insert(
+                "dm2",
+                "alice",
+                "carol",
+                b"to carol".to_vec(),
+                1001,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert");
 
         assert_eq!(store.list("bob", 10).expect("list").len(), 1);
@@ -334,10 +450,24 @@ mod tests {
     fn list_peers_summarises() {
         let store = store();
         store
-            .insert("dm1", "alice", "bob", b"x".to_vec(), 1000)
+            .insert(
+                "dm1",
+                "alice",
+                "bob",
+                b"x".to_vec(),
+                1000,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert");
         store
-            .insert("dm2", "alice", "carol", b"y".to_vec(), 2000)
+            .insert(
+                "dm2",
+                "alice",
+                "carol",
+                b"y".to_vec(),
+                2000,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert");
 
         // Партнёры alice: bob и carol (alice исключена как self).

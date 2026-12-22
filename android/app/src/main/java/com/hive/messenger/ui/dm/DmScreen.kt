@@ -38,11 +38,20 @@ import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessage
 import com.hive.messenger.core.DirectMessageStore
+import com.hive.messenger.core.DeliveryStatus
 
 /**
- * Состояние экрана личных сообщений (DM, spec §7): диалог с партнёром и
- * отправка. DM хранятся в [DirectMessageStore] (отдельная сущность,
- * шифрование ключом пары — «доступ к чужим DM технически невозможен»).
+ * Состояние экрана личных сообщений (DM, spec §7): диалог с партнёром,
+ * отправка через mesh-транспорт и приём входящих DM.
+ *
+ * DM хранятся в [DirectMessageStore] (отдельная сущность, шифрование
+ * ключом пары — «доступ к чужим DM технически невозможен»). Отправка идёт
+ * через очередь store-and-forward и транспорт; DmState делегирует это
+ * [dmSender]-делегату (устанавливается MainActivity: ChatState.sendDm
+ * шифрует ключом пары, ставит в очередь и запускает drain). Приём
+ * маршрутизируется [com.hive.messenger.ui.chat.ChatState.onIncoming] в
+ * [DirectMessageStore], после чего DmState уведомляется через
+ * [onIncomingDm] и обновляет открытую ленту.
  *
  * Список DM-партнёров отображается в [com.hive.messenger.ui.chats.ChatsScreen]
  * (единый список чатов, DESIGN.md §5); здесь — только открытый диалог.
@@ -74,15 +83,20 @@ class DmState(
         messages.value = emptyList()
     }
 
-    /** Отправляет DM партнёру [openPeerId]. */
+    /** Отправляет DM партнёру [openPeerId]: строит [MessageType.DIRECT],
+     *  шифрует ключом пары (через ChatState.encryptDm недоступен здесь —
+     *  используется общий outbox) и кладёт в очередь store-and-forward.
+     *  DM не попадают в групповую ленту/Storage. */
     fun send() {
         val peer = openPeerId ?: return
         val text = draft.trim()
         if (text.isEmpty()) return
         val nowSec = System.currentTimeMillis() / 1000
         val id = "dm-$nowSec-${messages.value.size}"
+        val payload = text.toByteArray()
         try {
-            store.insert(id, selfPeerId, peer, text.toByteArray(), nowSec.toULong())
+            // Сохраняем локально с статусом SENT (отправлено, ждём ACK).
+            store.insert(id, selfPeerId, peer, payload, nowSec.toULong(), DeliveryStatus.SENT)
         } catch (_: Exception) {
             return
         }
@@ -90,15 +104,38 @@ class DmState(
             id = id,
             sender = selfPeerId,
             recipient = peer,
-            payload = text.toByteArray(),
+            payload = payload,
             createdAt = nowSec.toULong(),
+            deliveryStatus = DeliveryStatus.SENT,
         )
         draft = ""
+        // Постановка в очередь и отправка — через ChatState.sendDm (шифрует
+        // ключом пары). DmState делегирует это MainActivity-связке.
+        dmSender?.invoke(peer, payload)
+    }
+
+    /** Делегат отправки DM: MainActivity связывает DmState с ChatState
+     *  (шифрование ключом пары + очередь + drain). Устанавливается
+     *  MainActivity. */
+    var dmSender: ((peer: String, payload: ByteArray) -> Unit)? = null
+
+    /** Уведомление о приёме DM (вызывается ChatState.handleIncomingDm):
+     *  обновляет ленту, если DM относится к открытому диалогу. TODO(этап 4):
+     *  точная маршрутизация по recipient == selfPeerId — после ввода
+     *  настоящего peer_id устройства. */
+    fun onIncomingDm(dmId: String, sender: String) {
+        val peer = openPeerId
+        if (peer != null) {
+            messages.value = store.list(peer, 200u)
+        }
     }
 }
 
 @Composable
-fun rememberDmState(store: DirectMessageStore, selfPeerId: String): DmState {
+fun rememberDmState(
+    store: DirectMessageStore,
+    selfPeerId: String,
+): DmState {
     return remember(store, selfPeerId) {
         DmState(store, selfPeerId)
     }
@@ -235,6 +272,16 @@ private fun DmBubble(
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.7f),
                 )
+                // Статус доставки (spec §5.5): ✓ SENT, ✓✓ DELIVERED — только
+                // для исходящих DM.
+                if (isOutgoing) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (message.deliveryStatus == DeliveryStatus.DELIVERED) "✓✓" else "✓",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.7f),
+                    )
+                }
             }
         }
     }

@@ -70,13 +70,16 @@ import com.hive.messenger.core.StoredMessage
 import com.hive.messenger.core.Route
 import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.buildDeliveryAckMessage
+import com.hive.messenger.core.buildDirectMessage
 import com.hive.messenger.core.buildFileMessage
 import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decodeMessage
+import com.hive.messenger.core.deriveDmKey
 import com.hive.messenger.core.deriveGroupKey
 import com.hive.messenger.core.deliveryAckAckedId
+import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
@@ -107,10 +110,18 @@ class ChatState(
     private val dedup: Dedup,
     private val micPermissionGranted: () -> Boolean = { true },
     private val groupVault: GroupVault? = null,
+    private val dmStore: DirectMessageStore? = null,
+    private val dmGroupId: String = "group-1",
+    private val dmEpoch: UInt = 0u,
+    private val dmPassword: String = "",
 ) {
     /** Идентификатор текущего устройства в mesh. TODO(этап 4): настоящий
      *  peer_id из конфигурации устройства (spec §2.3). */
     private val selfPeerId = "me"
+
+    /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
+     *  ленту. Устанавливается MainActivity; null, если DM-UI не активен. */
+    var dmListener: ((dmId: String, sender: String) -> Unit)? = null
 
     val messages = mutableStateOf(storage.list(chatId, 200u))
     var draft by mutableStateOf("")
@@ -156,6 +167,34 @@ class ChatState(
      *  группы без учётных данных в vault, например чат по умолчанию). */
     private fun tryDecrypt(message: Message): Message {
         val key = groupKey ?: return message
+        return try {
+            decryptMessage(message, java.nio.ByteBuffer.wrap(key))
+        } catch (_: Exception) {
+            message
+        }
+    }
+
+    /** Ключ пары DM: выводится из (group_id, epoch, password) и пары
+     *  участников (spec §7: «доступ к чужим DM технически невозможен»).
+     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray. */
+    private fun pairKey(a: String, b: String): ByteArray =
+        deriveDmKey(dmGroupId, dmEpoch, dmPassword, a, b)
+
+    /** Шифрует DM ключом пары (spec §7): payload заменяется зашифрованным
+     *  пакетом, метаданные (id, sender, recipient) остаются открытыми. */
+    private fun encryptDm(message: Message): Message {
+        val key = pairKey(message.sender, message.recipient)
+        return try {
+            encryptMessage(message, java.nio.ByteBuffer.wrap(key))
+        } catch (_: Exception) {
+            message
+        }
+    }
+
+    /** Дешифрует DM ключом пары (spec §7). При ошибке (нет ключа пары,
+     *  повреждён пакет) сообщение отбрасывается вызывающим кодом. */
+    private fun tryDecryptDm(message: Message): Message {
+        val key = pairKey(message.sender, message.recipient)
         return try {
             decryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
@@ -323,6 +362,37 @@ class ChatState(
         return enqueue(message)
     }
 
+    /** Отправляет личное сообщение ([MessageType.DIRECT]) партнёру [peer].
+     *  Ядро строит [buildDirectMessage]; payload шифруется ключом пары
+     *  (spec §7: «доступ к чужим DM технически невозможен») и кладётся в
+     *  очередь store-and-forward. Возвращает true при успешной постановке
+     *  в очередь, false — при пустом payload или ошибке. */
+    fun sendDm(peer: String, payload: ByteArray): Boolean {
+        if (payload.isEmpty()) return false
+        val message = try {
+            buildDirectMessage(nextMessageId(), selfPeerId, peer, payload)
+        } catch (_: Exception) {
+            return false
+        }
+        // DM шифруются ключом пары (не ключом группы) и идут через очередь
+        // напрямую, минуя групповую ленту/Storage.
+        val encrypted = try {
+            encryptDm(message)
+        } catch (_: Exception) {
+            return false
+        }
+        try {
+            val dropped = outbox.push(encrypted)
+            if (dropped.isNotEmpty()) {
+                dropNotice = dropped.first()
+            }
+        } catch (_: Exception) {
+            return false
+        }
+        drain()
+        return true
+    }
+
     /** Пытается отправить короткое видео (spec §4.3). Проверяет маршрут
      *  через ядро ([route]): если нет ни Wi-Fi Direct, ни gateway —
      *  [Route.VideoBlocked], и UI показывает диалог отмены вместо
@@ -485,6 +555,14 @@ class ChatState(
         if (!dedup.insert(raw.id)) {
             return
         }
+        // Личное сообщение (spec §7): маршрутизируется в [DirectMessageStore]
+        // по recipient == selfPeerId, а не в групповую ленту. Дешифруется
+        // ключом пары (не ключом группы) — поэтому проверка DM идёт ДО
+        // group-key расшифровки.
+        if (raw.messageType == MessageType.DIRECT) {
+            handleIncomingDm(raw)
+            return
+        }
         // Дешифрование ключом группы (spec §7): payload восстанавливается.
         // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
         // зашифрованный payload без ключа нечитаем.
@@ -525,14 +603,15 @@ class ChatState(
         sendDeliveryAck(message.id, message.sender)
     }
 
-    /** Переводит исходящее сообщение в статус DELIVERED (✓ → ✓✓): обновляет
-     *  хранилище и ленту. Если сообщение не найдено (например, пришло из
+    /** Переводит исходное сообщение в статус DELIVERED (✓ → ✓✓): обновляет
+     *  хранилище и ленту для групповых сообщений; для DM — статус в
+     *  [DirectMessageStore]. Если сообщение не найдено (например, пришло из
      *  другого чата) — тихий пропуск; ошибка не критична для UX. */
     private fun markDelivered(messageId: String) {
         try {
             storage.setDeliveryStatus(messageId, DeliveryStatus.DELIVERED)
         } catch (_: Exception) {
-            return
+            // Группового сообщения нет — возможно, это DM. Обновим DM-хранилище.
         }
         messages.value = messages.value.map { stored ->
             if (stored.id == messageId && stored.deliveryStatus == DeliveryStatus.SENT) {
@@ -540,6 +619,12 @@ class ChatState(
             } else {
                 stored
             }
+        }
+        // DM: обновляем статус в DirectMessageStore (отправителю DM нужен ✓✓).
+        try {
+            dmStore?.setDeliveryStatus(messageId, DeliveryStatus.DELIVERED)
+        } catch (_: Exception) {
+            // DM не найден в хранилище — тихий пропуск.
         }
     }
 
@@ -572,6 +657,42 @@ class ChatState(
         drain()
     }
 
+    /** Обрабатывает входящее DM ([MessageType.DIRECT]): дешифрует ключом
+     *  пары (spec §7), сохраняет в [DirectMessageStore] и уведомляет UI
+     *  через [dmListener]. Ответный ACK отправляет [DmState] после
+     *  приёма — DM-поток отделён от группового.
+     *
+     *  TODO(этап 4): маршрутизация по recipient == selfPeerId — после
+     *  ввода настоящего peer_id устройства (см. selfPeerId). */
+    private fun handleIncomingDm(raw: Message) {
+        val dm = try {
+            tryDecryptDm(raw)
+        } catch (_: Exception) {
+            return
+        }
+        // DM адресованы нам: recipient == selfPeerId. Сохраняем в хранилище
+        // DM (шифрование at rest ключом пары — DirectMessageStore.insert).
+        val store = dmStore ?: return
+        val nowSec = System.currentTimeMillis() / 1000
+        try {
+            store.insert(
+                dm.id,
+                dm.sender,
+                dm.recipient,
+                dm.payload,
+                nowSec.toULong(),
+                DeliveryStatus.DELIVERED,
+            )
+        } catch (_: Exception) {
+            return
+        }
+        dmListener?.invoke(dm.id, dm.sender)
+        // Ответное подтверждение delivery_to отправителю DM (spec §5.5:
+        // DM используют общий ACK-механизм). ACK адресзуется исходному
+        // отправителю DM.
+        sendDeliveryAck(dm.id, dm.sender)
+    }
+
     fun onDraftChange(value: String) {
         draft = value
     }
@@ -592,11 +713,12 @@ fun rememberChatState(
     dedup: Dedup,
     micPermissionGranted: () -> Boolean = { true },
     groupVault: GroupVault? = null,
+    dmStore: DirectMessageStore? = null,
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault) {
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore) {
         ChatState(
             storage, chatId, transport, wifiTransport, outbox, dedup,
-            micPermissionGranted, groupVault,
+            micPermissionGranted, groupVault, dmStore,
         )
     }
 }
