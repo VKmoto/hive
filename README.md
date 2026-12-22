@@ -66,3 +66,7 @@ Push в `main` или pull request запускает workflow **CI**:
 ## Пакетные имена
 
 - Android applicationId: `com.hive.messenger` (см. `android/app/build.gradle.kts`).
+
+## Лицензия
+
+Проект распространяется под лицензией **Apache License 2.0** — см. файл [LICENSE](LICENSE).
