@@ -2,17 +2,20 @@
 //!
 //! Голосовая заметка — сообщение [`MessageType::Voice`] с приоритетом
 //! **high** (раздел 4.2: голос идёт по BLE, не вытесняется bulk-медиа).
-//! Payload — Opus-пакет (RFC 6716), закодированный чистым Rust-кодеком
+//! Payload — Opus-потоки (RFC 6716), закодированные чистым Rust-кодеком
 //! [`opus_pure`] (без нативных зависимостей).
 //!
 //! ## Формат payload
 //!
 //! ```text
 //! [magic "ROYV" (4) || duration_ms (u32 LE) || sample_rate (u32 LE)
-//!  || channels (u16 LE) || opus_packet ( остальное )]
+//!  || channels (u16 LE) || packet_count (u16 LE)
+//!  || (packet_len (u16 LE) || opus_packet)*]
 //! ```
 //!
-//! Заголовок несёт метаданные для воспроизведения; Opus-пакет — сам звук.
+//! Заголовок несёт метаданные для воспроизведения; дальше — список
+//! Opus-пакетов по 20 мс (стандартный размер кадра голосовых заметок),
+//! каждый с 2-байтовым префиксом длины.
 
 use opus_pure::{Application, OpusDecoder, OpusEncoder};
 
@@ -20,10 +23,12 @@ use crate::message::Message;
 use crate::types::{MessageType, PeerId};
 
 /// Размер заголовка голосовой заметки: magic(4) + duration(4) + rate(4) +
-/// channels(2) = 14 байт.
-const HEADER_LEN: usize = 14;
+/// channels(2) + packet_count(2) = 16 байт.
+const HEADER_LEN: usize = 16;
 /// Магическая метка голосовой заметки.
 const MAGIC: &[u8; 4] = b"ROYV";
+/// Длительность кадра Opus: 20 мс (стандарт для голосовых заметок).
+const FRAME_MS: usize = 20;
 
 /// Максимальная длительность голосовой заметки: 5 минут (защита от
 /// переполнения очереди, раздел 5.1).
@@ -61,15 +66,17 @@ impl From<opus_pure::Error> for VoiceError {
     }
 }
 
-/// Кодирует PCM-сэмпла (f32, диапазон [-1, 1]) в Opus-пакет с заголовком
-/// голосовой заметки «Рой».
+/// Кодирует PCM-сэмпла (f32, диапазон [-1, 1]) в Opus-потоки голосовой
+/// заметки «Рой».
 ///
 /// `pcm` — интерлированные сэмплы (L, R, L, R, ... для стерео).
-/// `sample_rate` — частота дискретизации (支持 8000/12000/16000/24000/48000).
+/// `sample_rate` — частота дискретизации (поддерживаются 8000/12000/16000/
+/// 24000/48000).
 /// `channels` — 1 (моно) или 2 (стерео).
 /// `duration_ms` — длительность в миллисекундах (для заголовка).
 ///
-/// Возвращает пакет вида `[magic || duration || rate || channels || opus]`.
+/// Возвращает пакет вида `[заголовок || (len || opus_packet)*]` с кадрами
+/// по 20 мс; хвост PCM дополняется тишиной до полного кадра.
 pub fn encode_voice_note(
     pcm: &[f32],
     sample_rate: u32,
@@ -83,26 +90,61 @@ pub fn encode_voice_note(
         return Err(VoiceError::Codec("channels must be 1 or 2".to_owned()));
     }
 
-    // Кодируем весь PCM одним Opus-энкодером. Opus кодирует блоками по
-    // 2.5/5/10/20/40/60 мс; для простоты этап 2 кодируем одним блоком
-    // (pcm.len() / channels сэмплов на канал).
-    let frame = pcm.len() / channels as usize;
-    let mut encoder = OpusEncoder::new(sample_rate as i32, channels as usize, Application::Audio)?;
-    let mut packet = vec![0u8; opus_pure::MAX_PACKET_BYTES];
-    let n = encoder.encode(pcm, frame, &mut packet)?;
-    let opus_packet = &packet[..n];
+    let channels_us = channels as usize;
+    // Сэмплов на канал в кадре 20 мс (например, 960 при 48 кГц).
+    let frame_samples = (sample_rate as usize * FRAME_MS) / 1000;
+    if frame_samples == 0 {
+        return Err(VoiceError::Codec("unsupported sample rate".to_owned()));
+    }
 
-    // Собираем заголовок + Opus-пакет.
-    let mut out = Vec::with_capacity(HEADER_LEN + opus_packet.len());
+    let mut encoder = OpusEncoder::new(
+        sample_rate as i32,
+        channels_us,
+        // Voip: SILK-смещение для речи — голосовые заметки это речь.
+        Application::Voip,
+    )?;
+    // Битрейт: 32 кбит/с моно, 64 кбит/с стерео — достаточно для речи,
+    // экономит очередь (раздел 5.1).
+    encoder.bitrate_bps = if channels == 1 { 32_000 } else { 64_000 };
+
+    // Дополняем PCM тишиной до полного кадра (хвост короче 20 мс).
+    let block = frame_samples * channels_us;
+    let mut padded = pcm.to_vec();
+    padded.resize(pcm.len().div_ceil(block) * block, 0.0);
+
+    // Кодируем кадрами по 20 мс.
+    let mut packets: Vec<Vec<u8>> = Vec::new();
+    let mut packet = vec![0u8; opus_pure::MAX_PACKET_BYTES];
+    for chunk in padded.chunks(block) {
+        let n = encoder.encode(chunk, frame_samples, &mut packet)?;
+        packets.push(packet[..n].to_vec());
+    }
+    if packets.is_empty() {
+        // Пустой PCM: один кадр тишины, чтобы декодер вернулся.
+        let silent = vec![0.0f32; block];
+        let n = encoder.encode(&silent, frame_samples, &mut packet)?;
+        packets.push(packet[..n].to_vec());
+    }
+
+    // Собираем заголовок + пакеты с префиксами длин.
+    let mut out = Vec::with_capacity(HEADER_LEN + packets.len() * 2 + packet.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&duration_ms.to_le_bytes());
     out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(opus_packet);
+    out.extend_from_slice(u16::try_from(packets.len()).map_err(|_| {
+        VoiceError::Codec("too many packets".to_owned())
+    })?);
+    for p in &packets {
+        out.extend_from_slice(u16::try_from(p.len()).map_err(|_| {
+            VoiceError::Codec("packet too large".to_owned())
+        })?);
+        out.extend_from_slice(p);
+    }
     Ok(out)
 }
 
-/// Декодирует Opus-пакет голосовой заметки «Рой» в PCM-сэмплa (f32).
+/// Декодирует Opus-потоки голосовой заметки «Рой» в PCM-сэмплa (f32).
 ///
 /// Возвращает `(pcm, sample_rate, channels)`.
 pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceError> {
@@ -115,23 +157,42 @@ pub fn decode_voice_note(payload: &[u8]) -> Result<(Vec<f32>, u32, u16), VoiceEr
     let duration_ms = u32::from_le_bytes(payload[4..8].try_into().unwrap());
     let sample_rate = u32::from_le_bytes(payload[8..12].try_into().unwrap());
     let channels = u16::from_le_bytes(payload[12..14].try_into().unwrap());
-    let opus_packet = &payload[HEADER_LEN..];
-
-    let mut decoder = OpusDecoder::new(sample_rate as i32, channels as usize)?;
-    // Максимальный размер выхода: 120 мс * 48 кГц * 2 канала = 11520 сэмплов.
-    let max_samples = 120 * 48 * 2;
-    let mut pcm = vec![0.0f32; max_samples];
-    let n = decoder.decode(opus_packet, &mut pcm, false)?;
-    pcm.truncate(n);
-    // Проверяем, что длительность в допустимых пределах.
+    let packet_count = u16::from_le_bytes(payload[14..16].try_into().unwrap());
     if duration_ms > MAX_VOICE_DURATION_MS {
         return Err(VoiceError::DurationTooLong);
+    }
+
+    let channels_us = channels as usize;
+    let frame_samples = (sample_rate as usize * FRAME_MS) / 1000;
+    if frame_samples == 0 || channels_us == 0 {
+        return Err(VoiceError::Codec("unsupported format".to_owned()));
+    }
+    let mut decoder = OpusDecoder::new(sample_rate as i32, channels_us)?;
+
+    let mut pcm = Vec::new();
+    let mut offset = HEADER_LEN;
+    for _ in 0..packet_count {
+        if offset + 2 > payload.len() {
+            return Err(VoiceError::PacketTooShort);
+        }
+        let len = u16::from_le_bytes(payload[offset..offset + 2].try_into().unwrap()) as usize;
+        offset += 2;
+        if offset + len > payload.len() {
+            return Err(VoiceError::PacketTooShort);
+        }
+        // Выход на кадр: 120 мс максимум на пакет (защита от мусора).
+        let max_frame = (sample_rate as usize * 120) / 1000;
+        let mut frame = vec![0.0f32; max_frame * channels_us];
+        let n = decoder.decode(&payload[offset..offset + len], frame_samples, &mut frame)?;
+        frame.truncate(n);
+        pcm.extend_from_slice(&frame);
+        offset += len;
     }
     Ok((pcm, sample_rate, channels))
 }
 
 /// Создаёт голосовое сообщение [`MessageType::Voice`] с приоритетом high
-/// (раздел 4.2). `payload` — Opus-пакет из [`encode_voice_note`].
+/// (раздел 4.2). `payload` — пакет из [`encode_voice_note`].
 pub fn build_voice_message(
     id: String,
     sender: PeerId,
@@ -153,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_decode_roundtrip() {
+    fn encode_decode_roundtrip_mono() {
         // 20 мс при 48 кГц моно = 960 сэмплов.
         let pcm = sample_pcm(960);
         let payload = encode_voice_note(&pcm, 48_000, 1, 20).expect("encode");
@@ -162,6 +223,16 @@ mod tests {
         assert_eq!(channels, 1);
         // Opus — lossy: точное совпадение не гарантировано, но декодер
         // должен вернуть непустой PCM.
+        assert!(!decoded.is_empty());
+    }
+
+    #[test]
+    fn encode_decode_roundtrip_stereo() {
+        // 40 мс стерео = 3840 сэмплов (2 канала × 1920).
+        let pcm = sample_pcm(3840);
+        let payload = encode_voice_note(&pcm, 48_000, 2, 40).expect("encode");
+        let (decoded, _, channels) = decode_voice_note(&payload).expect("decode");
+        assert_eq!(channels, 2);
         assert!(!decoded.is_empty());
     }
 
