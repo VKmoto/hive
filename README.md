@@ -6,7 +6,7 @@
 - **Ядро:** Rust (кросс-компиляция через rust-android-gradle, C-ABI через uniffi 0.33 proc-macros).
 - **Клиент:** Kotlin + Jetpack Compose.
 - **Режим:** гибридный mesh (BLE + Wi-Fi Direct, опционально Wi-Fi Aware) + опциональный интернет-релей; постоянный сервер не требуется.
-- **Спецификация:** [docs/spec-v2.1.md](docs/spec-v2.1.md) — v2.3 (v2.2 + патч раздела 15 «Дополнительные функции»), финальная версия к передаче в разработку.
+- **Спецификация:** [docs/spec-v2.1.md](docs/spec-v2.1.md) — v2.6 (v2.3 + патч v2.4 «конвейер плагинов» + патч v2.6 «решения этапа 1 + BYO GitHub»), финальная версия к передаче в разработку.
 - **Репозиторий:** [github.com/VKmoto/hive](https://github.com/VKmoto/hive).
 
 ## Структура репозитория
@@ -36,7 +36,7 @@ Push в `main` или pull request запускает workflow **CI**:
 
 Этап 1 — логика ядра + интеграция с Kotlin. Этапы разработки — раздел 11 спецификации v2.1:
 
-- [x] Спецификация v2.3 зафиксирована (v2.2 + патч раздела 15 «Дополнительные функции»)
+- [x] Спецификация v2.6 зафиксирована (v2.3 + патч v2.4 «конвейер плагинов» + патч v2.6 «решения этапа 1 + BYO GitHub»)
 - [x] Структура репозитория, CI, Git
 - [x] Rust-ядро: контракты данных, очередь store-and-forward, дедупликация, маршрутизация
 - [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
@@ -47,7 +47,7 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Локальное хранилище сообщений: `Storage` (SQLite/rusqlite bundled, история чатов, `Direction`/`StoredMessage`/`ChatSummary`)
 - [x] UI чата: список чатов (`list_chats`/`ChatsScreen`) и экран чата (`ChatScreen`) с навигацией
 - [x] Создание группы: экран `CreateGroupScreen` (название + пароль) и QR-рендер матрицы на Canvas (`QrCodeView`)
-- [x] Связка BLE-транспорта с чатом: отправка через `Outbox` (store-and-forward, spec §5.1) + `Dedup` (дедупликация, spec §5.2) + `transport.send`; drop_oldest с явным уведомлением в UI
+- [x] Связка BLE-транспорта с чатом: отправка через `PersistentOutbox` (персистентная store-and-forward в SQLite, spec §5.1.1) + `Dedup` (дедупликация, spec §5.2.1) + `transport.send`; drop_oldest с явным уведомлением в UI
 - [x] Вход по QR: `JoinGroupScreen` (CameraX + ZXing-декодер, парсинг JSON-приглашения, ввод пароля)
 - [ ] Этап 1 (MVP) продолжение: синхронизация состояния группы между устройствами (этап 2 — криптография)
 - [ ] Этапы 2–9: медиа, гибрид/gateway, видео, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
