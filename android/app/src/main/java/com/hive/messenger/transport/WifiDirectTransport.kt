@@ -5,14 +5,12 @@ import android.content.Context
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
-import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.p2p.WifiP2pManager.ActionListener
 import android.net.wifi.p2p.WifiP2pManager.Channel
 import android.net.wifi.p2p.WifiP2pManager.ChannelListener
 import android.net.wifi.p2p.WifiP2pManager.ConnectionInfoListener
-import android.net.wifi.p2p.WifiP2pManager.GroupInfoListener
 import android.net.wifi.p2p.WifiP2pManager.PeerListListener
 import android.os.Handler
 import android.os.Looper
@@ -42,6 +40,12 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
     private val wifiP2pManager =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
+    
+    private val channelListener = ChannelListener {
+        // Channel disconnected — транспорт остановлен.
+        Log.w(TAG, "P2P channel disconnected")
+    }
+    
     private val channel: Channel = wifiP2pManager.initialize(context, Looper.getMainLooper(), channelListener)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -86,12 +90,13 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
         // 1. Discovery: ищем Roy-узлы через P2P peer discovery.
         wifiP2pManager.discoverPeers(channel, object : ActionListener {
-            override fun onResult(reasonCode: Int) {
-                if (reasonCode != WifiP2pManager.ERROR) {
-                    Log.i(TAG, "Peer discovery started")
-                } else {
-                    onError(Exception("Peer discovery failed"))
-                }
+            override fun onSuccess() {
+                Log.i(TAG, "Peer discovery started")
+            }
+
+            override fun onFailure(reasonCode: Int) {
+                Log.w(TAG, "Peer discovery failed: $reasonCode")
+                onError(Exception("Peer discovery failed"))
             }
         })
 
@@ -105,6 +110,10 @@ class WifiDirectTransport(private val context: Context) : Transport {
     }
 
     private val peerListListener = PeerListListener { deviceList: WifiP2pDeviceList ->
+        handlePeerList(deviceList)
+    }
+
+    private fun handlePeerList(deviceList: WifiP2pDeviceList) {
         val devices = deviceList.deviceList
         if (devices.isNotEmpty()) {
             val firstDevice = devices.first()
@@ -128,18 +137,18 @@ class WifiDirectTransport(private val context: Context) : Transport {
             groupOwnerIntent = 0
         }
         wifiP2pManager.connect(channel, config, object : ActionListener {
-            override fun onResult(reasonCode: Int) {
-                if (reasonCode == WifiP2pManager.ERROR) {
-                    connecting = false
-                    Log.w(TAG, "Connection failed: $reasonCode")
-                    onStartError?.invoke(Exception("P2P connection failed"))
-                } else {
-                    // Подключение запущено — ждём requestConnectionInfo.
-                    Log.i(TAG, "Connection request sent")
-                    mainHandler.postDelayed({
-                        wifiP2pManager.requestConnectionInfo(channel, connectionInfoListener)
-                    }, 3_000L)
-                }
+            override fun onSuccess() {
+                // Подключение запущено — ждём requestConnectionInfo.
+                Log.i(TAG, "Connection request sent")
+                mainHandler.postDelayed({
+                    wifiP2pManager.requestConnectionInfo(channel, connectionInfoListener)
+                }, 3_000L)
+            }
+
+            override fun onFailure(reasonCode: Int) {
+                connecting = false
+                Log.w(TAG, "Connection failed: $reasonCode")
+                onStartError?.invoke(Exception("P2P connection failed"))
             }
         })
     }
@@ -161,7 +170,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
         }
     }
 
-    private fun connectToGroupOwner(address: InetSocketAddress?) {
+    private fun connectToGroupOwner(address: java.net.InetAddress?) {
         if (address == null) {
             connecting = false
             return
@@ -169,7 +178,8 @@ class WifiDirectTransport(private val context: Context) : Transport {
         Thread {
             try {
                 clientSocket = Socket()
-                clientSocket?.connect(address, 5_000)
+                // Подключаемся к group owner на порт serverPort.
+                clientSocket?.connect(InetSocketAddress(address, serverPort), 5_000)
                 connected = true
                 connecting = false
                 Log.i(TAG, "Connected to group owner")
