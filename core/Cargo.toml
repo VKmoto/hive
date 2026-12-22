@@ -22,6 +22,7 @@ aes-gcm = "0.11"
 pbkdf2 = { version = "0.13", features = ["hmac", "sha2"] }
 getrandom = "0.4"
 opus-pure = "0.2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [dev-dependencies]
 proptest = "1"
