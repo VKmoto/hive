@@ -327,7 +327,7 @@ fn topo_sort(events: &[DagEvent]) -> Option<Vec<DagEvent>> {
             if by_id.contains_key(p.as_str()) {
                 indegree.entry(id).or_insert(0);
                 *indegree.get_mut(id).unwrap() += 1;
-                children.entry(p.as_str()).or_insert_with(Vec::new).push(id);
+                children.entry(p.as_str()).or_default().push(id);
                 deg += 1;
             }
         }
@@ -576,7 +576,7 @@ fn get_event(conn: &Connection, event_id: &str) -> Result<Option<DagEvent>, DagE
     let Some(event) = rows.next()? else {
         return Ok(None);
     };
-    let mut ev = read_event(&event)?;
+    let mut ev = read_event(event)?;
     // Рёбра: предки события.
     let mut edge_stmt = conn.prepare("SELECT parent_id FROM dag_edges WHERE child_id = ?1")?;
     let mut edge_rows = edge_stmt.query(params![ev.event_id])?;
