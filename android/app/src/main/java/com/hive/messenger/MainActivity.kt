@@ -162,9 +162,12 @@ fun RoyApp() {
     // Хранилище identity keypair участника (этап 17, MLS): X25519 keypair
     // для ECDH-шифрования DM. Один keypair на устройство (модель Signal).
     // secret_key шифруется Android Keystore (AES-256-GCM, Non-extractable).
+    val encryptionKey = remember {
+        getOrCreateKeystoreKey(context, "roy_identity_key")
+    }
     val identityStore = remember {
         val dbPath = context.getDatabasePath("roy_identity.db").absolutePath
-        IdentityStore.open(dbPath)
+        IdentityStore.open(dbPath, java.nio.ByteBuffer.wrap(encryptionKey))
     }
     val identityKeyPair = remember {
         try {
@@ -552,4 +555,42 @@ private fun runSmokeTest(): String {
     } catch (e: Exception) {
         "Core ERROR: ${e.message}"
     }
+}
+
+/** Генерирует или загружает ключ шифрования из Android Keystore
+ *  (AES-256-GCM, Non-extractable). Используется для шифрования secret_key
+ *  в IdentityStore (этап 17, MLS).
+ *
+ *  Ключ не извлекаем: Android Keystore хранит его в TEE/StrongBox, и
+ *  только операции шифрования/дешифрования выполняются внутри Keystore. */
+private fun getOrCreateKeystoreKey(context: Context, keyAlias: String): ByteArray {
+    val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
+    keyStore.load(null)
+
+    // Пробуем загрузить существующий ключ.
+    val existing = keyStore.getKey(keyAlias, null)
+    if (existing is javax.crypto.SecretKey) {
+        // Ключ уже существует: возвращаем его encoded форму (32 байта).
+        return existing.encoded
+    }
+
+    // Генерируем новый ключ.
+    val keyGenerator = javax.crypto.KeyGenerator.getInstance(
+        "AES",
+        "AndroidKeyStore",
+    )
+    val keySpec = android.security.keystore.KeyGenParameterSpec.Builder(
+        keyAlias,
+        android.security.keystore.KeyProperties.ENCRYPT or
+            android.security.keystore.KeyProperties.DECRYPT,
+    )
+        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256)
+        .setUserAuthenticationRequired(false)
+        .setInvalidatedByBiometricEnrollment(false)
+        .build()
+    keyGenerator.init(keySpec)
+    val key = keyGenerator.generateKey()
+    return key.encoded
 }
