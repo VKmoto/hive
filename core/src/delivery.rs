@@ -104,7 +104,9 @@ impl DeliveryRegistry {
         let mut stmt = conn.prepare(
             "SELECT peer_id FROM acks WHERE message_id = ?1 AND kind = ?2 ORDER BY peer_id",
         )?;
-        let rows = stmt.query_map(params![message_id, kind_code], |row| row.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![message_id, kind_code], |row| {
+            row.get::<_, String>(0)
+        })?;
         let mut peers = Vec::new();
         for row in rows {
             peers.push(row?);
@@ -155,9 +157,7 @@ pub enum RegistryStatus {
 
 impl DeliveryRegistry {
     /// Берёт блокировку соединения; паника только при отравленном мьютексе.
-    fn lock(
-        &self,
-    ) -> Result<std::sync::MutexGuard<'_, Connection>, DeliveryRegistryError> {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, DeliveryRegistryError> {
         self.conn
             .lock()
             .map_err(|_| DeliveryRegistryError::Database("mutex poisoned".to_owned()))
