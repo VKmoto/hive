@@ -145,16 +145,6 @@ fun RoyApp() {
         Dedup.open(dbPath)
     }
 
-    // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
-    // шифрование at rest ключом пары. Параметры группы (group_id, epoch,
-    // password) используются только для salt в derive_dm_key_ecdh; ключ
-    // DM выводится из ECDH shared secret (этап 17, MLS).
-    // group_id = "group-1" (default, пока нет реального чата).
-    val dmStore = remember {
-        val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
-        DirectMessageStore.open(dbPath, "group-1", 0u, "")
-    }
-
     // Хранилище учётных данных групп (spec §7): group_id, пароль, эпоха.
     // Нужно для вывода ключа шифрования mesh-пакетов при каждом запуске.
     val groupVault = remember {
@@ -177,6 +167,18 @@ fun RoyApp() {
         } catch (_: Exception) {
             null
         }
+    }
+
+    // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
+    // шифрование at rest **устройство-специфичным** ключом (этап 17, MLS).
+    // Ключ выводится из device_secret (X25519 secret_key, расшифрованный
+    // в RAM из Android Keystore) и device_public_key (для соли). Каждый
+    // участник шифрует свои DM только своим ключом; другой участник,
+    // получивший БД, не может её расшифровать (у него нет device_secret).
+    val dmStore = remember {
+        val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
+        val devicePublicKey = identityKeyPair?.publicKey ?: ByteArray(32)
+        DirectMessageStore.open(dbPath, devicePublicKey)
     }
 
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
@@ -292,7 +294,7 @@ fun RoyApp() {
     )
     val createGroupState = rememberCreateGroupState(groupVault)
     val joinGroupState = rememberJoinGroupState(groupVault)
-    val dmState = rememberDmState(dmStore, "me")
+    val dmState = rememberDmState(dmStore, "me", identityKeyPair)
     val settingsState = rememberSettingsState(outbox)
 
     // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState

@@ -177,6 +177,49 @@ pub fn derive_dm_key(
     pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS).to_vec()
 }
 
+/// Выводит **устройство-специфичный** at-rest ключ DM (этап 17, MLS).
+///
+/// Ключ выводится из секретного ключа устройства (X25519 secret_key,
+/// расшифрованный в RAM из Android Keystore) и публичного ключа
+/// устройства (для соли). Ключ **персональный**, не парный: каждый
+/// участник шифрует свои DM только своим ключом. Другой участник,
+/// получивший БД, **не может** её расшифровать (у него нет device_secret).
+///
+/// Формула: `PBKDF2(device_secret, salt="roy-dm-at-rest-v1:{device_public_hex}")`.
+/// Итерации=100 000 (OWASP), как [`derive_group_key`].
+///
+/// Отличается от [`derive_dm_key`]: тот выводил ключ из пароля группы
+/// (вся группа могла дешифровать чужие DM). Этот — только из личных
+/// ключей устройства (Signal-подход для at-rest).
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если device_secret или device_public_key
+/// невалидной длины (не 32 байта).
+#[uniffi::export]
+pub fn derive_dm_at_rest_key(
+    device_secret: &[u8],
+    device_public_key: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    if device_secret.len() != 32 {
+        return Err(CryptoError::KeyDerivation);
+    }
+    if device_public_key.len() != 32 {
+        return Err(CryptoError::KeyDerivation);
+    }
+    // Сооль = публичные байты устройства (hex для читаемости в логах,
+    // но бинарно не важно — просто стабильная строка).
+    let public_hex: String = device_public_key
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let salt = format!("roy-dm-at-rest-v1:{public_hex}");
+    // PBKDF2 с итерациями=100k (OWASP), как derive_group_key.
+    Ok(
+        pbkdf2_hmac_array::<Sha256, 32>(device_secret, salt.as_bytes(), PBKDF2_ROUNDS).to_vec(),
+    )
+}
+
 /// Шифрует payload DM ключом пары (AAD — идентификатор пары).
 ///
 /// Формат: `[nonce (12) || ciphertext || tag (16)]`. Decryption без

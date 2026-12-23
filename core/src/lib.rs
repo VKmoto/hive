@@ -30,8 +30,9 @@ pub mod voice;
 pub mod wire;
 
 pub use crypto::{
-    decrypt_dm_payload, decrypt_message, decrypt_message_payload, derive_dm_key, derive_group_key,
-    encrypt_dm_payload, encrypt_message, encrypt_message_payload, CryptoError,
+    decrypt_dm_payload, decrypt_message, decrypt_message_payload, derive_dm_at_rest_key,
+    derive_dm_key, derive_group_key, encrypt_dm_payload, encrypt_message, encrypt_message_payload,
+    CryptoError,
 };
 pub use dedup::{Dedup, DedupError};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};

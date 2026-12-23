@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{params, Connection};
 
-use crate::crypto::{decrypt_dm_payload, derive_dm_key, encrypt_dm_payload, CryptoError};
-use crate::types::{DeliveryStatus, GroupId, PeerId};
+use crate::crypto::{decrypt_dm_payload, derive_dm_at_rest_key, encrypt_dm_payload, CryptoError};
+use crate::types::{DeliveryStatus, PeerId};
 
 /// Личное сообщение между двумя участниками (раздел 3).
 ///
@@ -99,39 +99,46 @@ pub struct PeerSummary {
 #[derive(Debug, uniffi::Object)]
 pub struct DirectMessageStore {
     conn: Mutex<Connection>,
-    /// Ключ шифрования DM: выводится из пароля группы и эпохи.
-    group_id: GroupId,
-    epoch: u32,
-    password: String,
+    /// Публичный ключ устройства (X25519) — для вывода at-rest ключа.
+    device_public_key: Vec<u8>,
 }
 
 #[uniffi::export]
 impl DirectMessageStore {
     /// Открывает (или создаёт) хранилище DM по пути к файлу SQLite.
     ///
-    /// `group_id`, `epoch`, `password` — параметры группы для вывода ключа
-    /// DM (раздел 7): одна и та же пара участников даёт один ключ.
+    /// `device_public_key` — публичный ключ устройства (X25519, 32 байта).
+    /// Используется для вывода **устройство-специфичного** at-rest ключа DM
+    /// ([`crate::crypto::derive_dm_at_rest_key`]): каждый участник шифрует
+    /// свои DM только своим ключом; другой участник, получивший БД, не может
+    /// её расшифровать (у него нет device_secret).
     #[uniffi::constructor]
     pub fn open(
         path: &str,
-        group_id: &str,
-        epoch: u32,
-        password: &str,
+        device_public_key: &[u8],
     ) -> Result<Arc<Self>, DirectMessageStoreError> {
+        if device_public_key.len() != 32 {
+            return Err(DirectMessageStoreError::Crypto(
+                "device_public_key must be 32 bytes".to_owned(),
+            ));
+        }
         let conn = Connection::open(path)?;
         let store = Arc::new(Self {
             conn: Mutex::new(conn),
-            group_id: group_id.to_owned(),
-            epoch,
-            password: password.to_owned(),
+            device_public_key: device_public_key.to_vec(),
         });
         store.init_schema()?;
         Ok(store)
     }
 
-    /// Сохраняет личное сообщение: payload шифруется ключом пары и
-    /// сохраняется в зашифрованном виде. Статус доставки задаётся
-    /// вызывающим кодом (SENT для исходящих, DELIVERED для входящих).
+    /// Сохраняет личное сообщение: payload шифруется **устройство-специфичным**
+    /// at-rest ключом ([`crate::crypto::derive_dm_at_rest_key`]) и сохраняется
+    /// в зашифрованном виде. Статус доставки задаётся вызывающим кодом
+    /// (SENT для исходящих, DELIVERED для входящих).
+    ///
+    /// Ключ at-rest выводится из device_secret (приватный ключ устройства,
+    /// расшифрованный в RAM из Android Keystore). Другой участник, получивший
+    /// БД, не может её расшифровать (у него нет device_secret).
     pub fn insert(
         &self,
         id: &str,
@@ -140,10 +147,10 @@ impl DirectMessageStore {
         payload: Vec<u8>,
         created_at: u64,
         delivery_status: DeliveryStatus,
+        device_secret: &[u8],
     ) -> Result<(), DirectMessageStoreError> {
-        let key = self.pair_key(sender, recipient);
-        let pair_id = pair_id(sender, recipient);
-        let encrypted = encrypt_dm_payload(&payload, &pair_id, &key)?;
+        let key = self.at_rest_key(device_secret)?;
+        let encrypted = encrypt_dm_payload(&payload, id, &key)?;
         let status_code = delivery_status_code(delivery_status);
         let conn = self.lock()?;
         conn.execute(
@@ -164,10 +171,14 @@ impl DirectMessageStore {
 
     /// Возвращает сообщения DM с партнёром `peer_id` в порядке создания
     /// (старые сначала), расшифровывая payload.
+    ///
+    /// Ключ at-rest выводится из device_secret (приватный ключ устройства).
+    /// Другой участник, получивший БД, не может её расшифровать.
     pub fn list(
         &self,
         peer_id: &str,
         limit: u32,
+        device_secret: &[u8],
     ) -> Result<Vec<DirectMessage>, DirectMessageStoreError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
@@ -191,11 +202,9 @@ impl DirectMessageStore {
         let mut messages = Vec::new();
         for row in rows {
             let (id, sender, recipient, encrypted, created_at, status_code) = row?;
-            // Ключ пары: для DM sender/recipient фиксируют пару; при чтении
-            // используем ту же пару, что и при записи.
-            let key = self.pair_key(&sender, &recipient);
-            let pair_id = pair_id(&sender, &recipient);
-            let payload = decrypt_dm_payload(&encrypted, &pair_id, &key)?;
+            // Ключ at-rest: устройство-специфичный, выводится из device_secret.
+            let key = self.at_rest_key(device_secret)?;
+            let payload = decrypt_dm_payload(&encrypted, &id, &key)?;
             messages.push(DirectMessage {
                 id,
                 sender,
@@ -276,10 +285,14 @@ impl DirectMessageStore {
             .map_err(|_| DirectMessageStoreError::Database("mutex poisoned".to_owned()))
     }
 
-    /// Ключ DM для пары участников: вывод из пароля группы, эпохи и пары
-    /// ([`crate::crypto::derive_dm_key`]).
-    fn pair_key(&self, a: &str, b: &str) -> Vec<u8> {
-        derive_dm_key(&self.group_id, self.epoch, &self.password, a, b)
+    /// **Устройство-специфичный** at-rest ключ DM: выводится из device_secret
+    /// ([`crate::crypto::derive_dm_at_rest_key`]). Ключ **персональный**, не
+    /// парный: каждый участник шифрует свои DM только своим ключом. Другой
+    /// участник, получивший БД, не может её расшифровать (у него нет
+    /// device_secret).
+    fn at_rest_key(&self, device_secret: &[u8]) -> Result<Vec<u8>, DirectMessageStoreError> {
+        derive_dm_at_rest_key(device_secret, &self.device_public_key)
+            .map_err(DirectMessageStoreError::from)
     }
 
     /// Создаёт схему хранилища DM (таблица + индексы). Для существующих БД
@@ -356,8 +369,16 @@ fn pair_id(a: &str, b: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Фиктивный device keypair для тестов (32 байта каждый).
+    fn test_device_keys() -> (Vec<u8>, Vec<u8>) {
+        let secret = vec![0x42u8; 32];
+        let public = vec![0x13u8; 32];
+        (secret, public)
+    }
+
     fn store() -> Arc<DirectMessageStore> {
-        DirectMessageStore::open(":memory:", "group-1", 0, "secret").expect("open dm store")
+        let (_, public) = test_device_keys();
+        DirectMessageStore::open(":memory:", &public).expect("open dm store")
     }
 
     #[test]
@@ -369,6 +390,7 @@ mod tests {
     #[test]
     fn insert_and_list_roundtrip() {
         let store = store();
+        let (secret, _) = test_device_keys();
         store
             .insert(
                 "dm1",
@@ -377,6 +399,7 @@ mod tests {
                 b"hello dm".to_vec(),
                 1000,
                 DeliveryStatus::Delivered,
+                &secret,
             )
             .expect("insert");
         store
@@ -387,10 +410,11 @@ mod tests {
                 b"hi back".to_vec(),
                 1001,
                 DeliveryStatus::Delivered,
+                &secret,
             )
             .expect("insert");
 
-        let list = store.list("bob", 10).expect("list");
+        let list = store.list("bob", 10, &secret).expect("list");
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, "dm1");
         assert_eq!(list[0].payload, b"hello dm");
@@ -401,6 +425,7 @@ mod tests {
     #[test]
     fn set_delivery_status_roundtrip() {
         let store = store();
+        let (secret, _) = test_device_keys();
         store
             .insert(
                 "dm1",
@@ -409,13 +434,14 @@ mod tests {
                 b"hi".to_vec(),
                 1000,
                 DeliveryStatus::Sent,
+                &secret,
             )
             .expect("insert");
         // ACK доставки: SENT → DELIVERED.
         assert!(store
             .set_delivery_status("dm1", DeliveryStatus::Delivered)
             .expect("set status"));
-        let list = store.list("bob", 10).expect("list");
+        let list = store.list("bob", 10, &secret).expect("list");
         assert_eq!(list[0].delivery_status, DeliveryStatus::Delivered);
         // Несуществующий id: false.
         assert!(!store
@@ -426,6 +452,7 @@ mod tests {
     #[test]
     fn list_is_per_peer() {
         let store = store();
+        let (secret, _) = test_device_keys();
         store
             .insert(
                 "dm1",
@@ -434,6 +461,7 @@ mod tests {
                 b"to bob".to_vec(),
                 1000,
                 DeliveryStatus::Delivered,
+                &secret,
             )
             .expect("insert");
         store
@@ -444,17 +472,19 @@ mod tests {
                 b"to carol".to_vec(),
                 1001,
                 DeliveryStatus::Delivered,
+                &secret,
             )
             .expect("insert");
 
-        assert_eq!(store.list("bob", 10).expect("list").len(), 1);
-        assert_eq!(store.list("carol", 10).expect("list").len(), 1);
-        assert_eq!(store.list("dave", 10).expect("list").len(), 0);
+        assert_eq!(store.list("bob", 10, &secret).expect("list").len(), 1);
+        assert_eq!(store.list("carol", 10, &secret).expect("list").len(), 1);
+        assert_eq!(store.list("dave", 10, &secret).expect("list").len(), 0);
     }
 
     #[test]
     fn list_peers_summarises() {
         let store = store();
+        let (secret, _) = test_device_keys();
         store
             .insert(
                 "dm1",
@@ -463,6 +493,7 @@ mod tests {
                 b"x".to_vec(),
                 1000,
                 DeliveryStatus::Delivered,
+                &secret,
             )
             .expect("insert");
         store
@@ -473,6 +504,7 @@ mod tests {
                 b"y".to_vec(),
                 2000,
                 DeliveryStatus::Delivered,
+                &secret,
             )
             .expect("insert");
 

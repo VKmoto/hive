@@ -939,8 +939,10 @@ class ChatState(
             return
         }
         // DM адресованы нам: recipient == selfPeerId. Сохраняем в хранилище
-        // DM (шифрование at rest ключом пары — DirectMessageStore.insert).
+        // DM (шифрование at rest **устройство-специфичным** ключом —
+        // DirectMessageStore.insert с device_secret из identityKeyPair).
         val store = dmStore ?: return
+        val deviceSecret = identityKeyPair?.secretKey ?: return
         val nowSec = System.currentTimeMillis() / 1000
         try {
             store.insert(
@@ -950,6 +952,7 @@ class ChatState(
                 dm.payload,
                 nowSec.toULong(),
                 DeliveryStatus.DELIVERED,
+                deviceSecret,
             )
         } catch (_: Exception) {
             return

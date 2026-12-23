@@ -59,6 +59,7 @@ import com.hive.messenger.core.DeliveryStatus
 class DmState(
     private val store: DirectMessageStore,
     private val selfPeerId: String,
+    private val identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
 ) {
     var draft by mutableStateOf("")
         private set
@@ -75,7 +76,8 @@ class DmState(
 
     fun openPeer(peerId: String) {
         openPeerId = peerId
-        messages.value = store.list(peerId, 200u)
+        val deviceSecret = identityKeyPair?.secretKey ?: return
+        messages.value = store.list(peerId, 200u, deviceSecret)
     }
 
     fun closePeer() {
@@ -96,7 +98,17 @@ class DmState(
         val payload = text.toByteArray()
         try {
             // Сохраняем локально с статусом SENT (отправлено, ждём ACK).
-            store.insert(id, selfPeerId, peer, payload, nowSec.toULong(), DeliveryStatus.SENT)
+            // Шифрование at rest — устройство-специфичный ключ (device_secret).
+            val deviceSecret = identityKeyPair?.secretKey ?: return
+            store.insert(
+                id,
+                selfPeerId,
+                peer,
+                payload,
+                nowSec.toULong(),
+                DeliveryStatus.SENT,
+                deviceSecret,
+            )
         } catch (_: Exception) {
             return
         }
@@ -126,7 +138,8 @@ class DmState(
     fun onIncomingDm(dmId: String, sender: String) {
         val peer = openPeerId
         if (peer != null) {
-            messages.value = store.list(peer, 200u)
+            val deviceSecret = identityKeyPair?.secretKey ?: return
+            messages.value = store.list(peer, 200u, deviceSecret)
         }
     }
 }
@@ -135,9 +148,10 @@ class DmState(
 fun rememberDmState(
     store: DirectMessageStore,
     selfPeerId: String,
+    identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
 ): DmState {
-    return remember(store, selfPeerId) {
-        DmState(store, selfPeerId)
+    return remember(store, selfPeerId, identityKeyPair) {
+        DmState(store, selfPeerId, identityKeyPair)
     }
 }
 
