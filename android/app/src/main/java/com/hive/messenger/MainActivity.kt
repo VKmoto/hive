@@ -178,7 +178,7 @@ fun RoyApp() {
     val dmStore = remember {
         val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
         val devicePublicKey = identityKeyPair?.publicKey ?: ByteArray(32)
-        DirectMessageStore.open(dbPath, devicePublicKey)
+        DirectMessageStore.open(dbPath, java.nio.ByteBuffer.wrap(devicePublicKey))
     }
 
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;

@@ -215,9 +215,7 @@ pub fn derive_dm_at_rest_key(
         .collect();
     let salt = format!("roy-dm-at-rest-v1:{public_hex}");
     // PBKDF2 с итерациями=100k (OWASP), как derive_group_key.
-    Ok(
-        pbkdf2_hmac_array::<Sha256, 32>(device_secret, salt.as_bytes(), PBKDF2_ROUNDS).to_vec(),
-    )
+    Ok(pbkdf2_hmac_array::<Sha256, 32>(device_secret, salt.as_bytes(), PBKDF2_ROUNDS).to_vec())
 }
 
 /// Шифрует payload DM ключом пары (AAD — идентификатор пары).

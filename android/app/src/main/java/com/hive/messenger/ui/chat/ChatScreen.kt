@@ -952,7 +952,7 @@ class ChatState(
                 dm.payload,
                 nowSec.toULong(),
                 DeliveryStatus.DELIVERED,
-                deviceSecret,
+                java.nio.ByteBuffer.wrap(deviceSecret),
             )
         } catch (_: Exception) {
             return

@@ -77,7 +77,7 @@ class DmState(
     fun openPeer(peerId: String) {
         openPeerId = peerId
         val deviceSecret = identityKeyPair?.secretKey ?: return
-        messages.value = store.list(peerId, 200u, deviceSecret)
+        messages.value = store.list(peerId, 200u, java.nio.ByteBuffer.wrap(deviceSecret))
     }
 
     fun closePeer() {
@@ -107,7 +107,7 @@ class DmState(
                 payload,
                 nowSec.toULong(),
                 DeliveryStatus.SENT,
-                deviceSecret,
+                java.nio.ByteBuffer.wrap(deviceSecret),
             )
         } catch (_: Exception) {
             return
@@ -139,7 +139,7 @@ class DmState(
         val peer = openPeerId
         if (peer != null) {
             val deviceSecret = identityKeyPair?.secretKey ?: return
-            messages.value = store.list(peer, 200u, deviceSecret)
+            messages.value = store.list(peer, 200u, java.nio.ByteBuffer.wrap(deviceSecret))
         }
     }
 }
