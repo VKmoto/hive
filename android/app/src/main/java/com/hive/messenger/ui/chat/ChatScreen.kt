@@ -104,6 +104,7 @@ import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.deliveryAckIsRead
 import com.hive.messenger.core.parseEpochSecret
 import com.hive.messenger.core.parseReaction
+import com.hive.messenger.core.EpochSecretInput
 import com.hive.messenger.core.ReactionData
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.DeliveryRegistry
@@ -1481,15 +1482,17 @@ class ChatState(
         }
         val message = try {
             buildEpochSecretMessage(
-                nextMessageId(),
-                selfPeerId,
-                peer,
-                chatId,
-                creds.epoch,
-                memberSecret.ciphertext,
-                wrapped,
-                java.nio.ByteBuffer.wrap(keyPair.secretSigningKey),
-                java.nio.ByteBuffer.wrap(keyPair.secretSigningKeyPq),
+                EpochSecretInput(
+                    id = nextMessageId(),
+                    sender = selfPeerId,
+                    recipient = peer,
+                    groupId = chatId,
+                    epoch = creds.epoch,
+                    kemCiphertext = memberSecret.ciphertext,
+                    wrapped = wrapped,
+                    signingKey = keyPair.secretSigningKey,
+                    signingKeyPq = keyPair.secretSigningKeyPq,
+                )
             )
         } catch (_: Exception) {
             return

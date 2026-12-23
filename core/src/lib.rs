@@ -54,7 +54,7 @@ pub use media::{build_file_message, build_photo_message, build_video_message, Me
 pub use message::{
     build_delivery_ack_message, build_direct_message, build_epoch_secret_message,
     build_reaction_message, delivery_ack_acked_id, delivery_ack_is_read, parse_epoch_secret,
-    parse_reaction, EpochSecretData, Message, ReactionData,
+    parse_reaction, EpochSecretData, EpochSecretInput, Message, ReactionData,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

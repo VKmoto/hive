@@ -178,6 +178,26 @@ pub struct EpochSecretData {
     pub wrapped: Vec<u8>,
 }
 
+/// Входные данные для построения [`MessageType::EpochSecret`]
+/// (welcome-звезда, этап B / §24). Record вместо 9 аргументов функции —
+/// idiomatic для uniffi и обходит clippy `too_many_arguments`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EpochSecretInput {
+    pub id: String,
+    pub sender: PeerId,
+    pub recipient: PeerId,
+    pub group_id: String,
+    pub epoch: u32,
+    /// ML-KEM ciphertext (инкапсулирован под ML-KEM ключ получателя).
+    pub kem_ciphertext: Vec<u8>,
+    /// Секрет эпохи, упакованный под общий ML-KEM секрет.
+    pub wrapped: Vec<u8>,
+    /// Приватный ключ Ed25519 отправителя (32 байта).
+    pub signing_key: Vec<u8>,
+    /// Приватный seed ML-DSA отправителя (32 байта).
+    pub signing_key_pq: Vec<u8>,
+}
+
 /// Префикс-домен подписи секрета эпохи: отделяет материал подписи от
 /// других подписываемых структур (domain separation).
 const EPOCH_SECRET_SIGN_PREFIX: &[u8] = b"roy-epoch-secret-v1";
@@ -210,39 +230,32 @@ fn epoch_secret_material(kem_ciphertext: &[u8], wrapped: &[u8]) -> Vec<u8> {
 /// [`CryptoError::KeyDerivation`] — подписные ключи невалидной длины или
 /// ошибка ML-DSA подписи.
 #[uniffi::export]
-pub fn build_epoch_secret_message(
-    id: String,
-    sender: PeerId,
-    recipient: PeerId,
-    group_id: String,
-    epoch: u32,
-    kem_ciphertext: Vec<u8>,
-    wrapped: Vec<u8>,
-    signing_key: &[u8],
-    signing_key_pq: &[u8],
-) -> Result<Message, CryptoError> {
-    let material = epoch_secret_material(&kem_ciphertext, &wrapped);
+pub fn build_epoch_secret_message(input: EpochSecretInput) -> Result<Message, CryptoError> {
+    let material = epoch_secret_material(&input.kem_ciphertext, &input.wrapped);
     let sk = SigningKey::from_bytes(
-        signing_key
+        input
+            .signing_key
+            .as_slice()
             .try_into()
             .map_err(|_| CryptoError::KeyDerivation)?,
     );
     let sig_classical = sk.sign(&material).to_bytes().to_vec();
-    let sig_pq = ml_dsa_sign(signing_key_pq, &material).map_err(|_| CryptoError::KeyDerivation)?;
+    let sig_pq =
+        ml_dsa_sign(&input.signing_key_pq, &material).map_err(|_| CryptoError::KeyDerivation)?;
     let payload = serde_json::json!({
-        "group_id": group_id,
-        "epoch": epoch,
-        "kem_ciphertext": STANDARD.encode(&kem_ciphertext),
-        "wrapped": STANDARD.encode(&wrapped),
+        "group_id": input.group_id,
+        "epoch": input.epoch,
+        "kem_ciphertext": STANDARD.encode(&input.kem_ciphertext),
+        "wrapped": STANDARD.encode(&input.wrapped),
         "sig_ed25519": STANDARD.encode(&sig_classical),
         "sig_mldsa": STANDARD.encode(&sig_pq),
     })
     .to_string()
     .into_bytes();
     Ok(Message::new(
-        id,
-        sender,
-        recipient,
+        input.id,
+        input.sender,
+        input.recipient,
         MessageType::EpochSecret,
         payload,
     ))
@@ -445,20 +458,18 @@ mod tests {
     fn build_epoch_secret_message_roundtrip() {
         use crate::identity::generate_identity_keypair;
         let kp = generate_identity_keypair().expect("keypair");
-        let ct = vec![0xBBu8; 1088];
-        let wrapped = vec![0xAAu8; 40];
-        let msg = build_epoch_secret_message(
-            "e-1".into(),
-            "alice".into(),
-            "bob".into(),
-            "group-1".into(),
-            5,
-            ct.clone(),
-            wrapped.clone(),
-            &kp.secret_signing_key,
-            &kp.secret_signing_key_pq,
-        )
-        .expect("build");
+        let input = EpochSecretInput {
+            id: "e-1".into(),
+            sender: "alice".into(),
+            recipient: "bob".into(),
+            group_id: "group-1".into(),
+            epoch: 5,
+            kem_ciphertext: vec![0xBBu8; 1088],
+            wrapped: vec![0xAAu8; 40],
+            signing_key: kp.secret_signing_key.clone(),
+            signing_key_pq: kp.secret_signing_key_pq.clone(),
+        };
+        let msg = build_epoch_secret_message(input.clone()).expect("build");
         assert_eq!(msg.message_type, MessageType::EpochSecret);
         assert_eq!(msg.priority, Priority::High);
         // Проверка подписи по публичным ключам отправителя — проходит.
@@ -468,8 +479,8 @@ mod tests {
             Some(EpochSecretData {
                 group_id: "group-1".to_string(),
                 epoch: 5,
-                kem_ciphertext: ct,
-                wrapped,
+                kem_ciphertext: input.kem_ciphertext,
+                wrapped: input.wrapped,
             })
         );
     }
@@ -479,18 +490,18 @@ mod tests {
         use crate::identity::generate_identity_keypair;
         let kp = generate_identity_keypair().expect("keypair");
         let other = generate_identity_keypair().expect("other keypair");
-        let msg = build_epoch_secret_message(
-            "e-1".into(),
-            "alice".into(),
-            "bob".into(),
-            "group-1".into(),
-            5,
-            vec![0u8; 1088],
-            vec![0u8; 40],
-            &kp.secret_signing_key,
-            &kp.secret_signing_key_pq,
-        )
-        .expect("build");
+        let input = EpochSecretInput {
+            id: "e-1".into(),
+            sender: "alice".into(),
+            recipient: "bob".into(),
+            group_id: "group-1".into(),
+            epoch: 5,
+            kem_ciphertext: vec![0u8; 1088],
+            wrapped: vec![0u8; 40],
+            signing_key: kp.secret_signing_key.clone(),
+            signing_key_pq: kp.secret_signing_key_pq.clone(),
+        };
+        let msg = build_epoch_secret_message(input).expect("build");
         // Подпись проверять по ЧУЖОМУ ключу → не проходит.
         assert!(
             parse_epoch_secret(&msg, &other.public_signing_key, &kp.public_signing_key_pq)
