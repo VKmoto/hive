@@ -139,6 +139,7 @@ impl DirectMessageStore {
     /// Ключ at-rest выводится из device_secret (приватный ключ устройства,
     /// расшифрованный в RAM из Android Keystore). Другой участник, получивший
     /// БД, не может её расшифровать (у него нет device_secret).
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &self,
         id: &str,
@@ -358,13 +359,6 @@ fn delivery_status_from_code(code: i64) -> DeliveryStatus {
     }
 }
 
-/// Идентификатор пары участников (для AAD шифрования DM): упорядоченная
-/// пара peer_id, чтобы ключ/AAD были одинаковы для (A→B) и (B→A).
-fn pair_id(a: &str, b: &str) -> String {
-    let (first, second) = if a <= b { (a, b) } else { (b, a) };
-    format!("{first}\u{1}{second}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,11 +510,5 @@ mod tests {
         assert_eq!(peers[0].last_message_at, 2000);
         assert_eq!(peers[1].peer_id, "bob");
         assert_eq!(peers[1].last_message_at, 1000);
-    }
-
-    #[test]
-    fn pair_id_is_order_independent() {
-        assert_eq!(pair_id("alice", "bob"), pair_id("bob", "alice"));
-        assert_ne!(pair_id("alice", "bob"), pair_id("alice", "carol"));
     }
 }
