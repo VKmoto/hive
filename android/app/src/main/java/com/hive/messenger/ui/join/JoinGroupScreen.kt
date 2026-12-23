@@ -69,6 +69,7 @@ enum class JoinErrorKind {
  */
 class JoinGroupState(
     private val vault: GroupVault? = null,
+    private val selfPeerId: String = "me",
 ) {
     var invite by mutableStateOf<InviteQrContent?>(null)
     var password by mutableStateOf("")
@@ -93,7 +94,7 @@ class JoinGroupState(
             // JoinResult — plain-enum без данных → в Kotlin enum class
             // (uniffi EnumTemplate: flat enum → enum class). Варианты в
             // SHOUTY_SNAKE_CASE (uniffi enum_variant_name → to_shouty_snake_case).
-            when (group.join("me", password)) {
+            when (group.join(selfPeerId, password)) {
                 JoinResult.OK -> {
                     joinedGroupId = inv.groupId
                     error = null
@@ -118,8 +119,8 @@ class JoinGroupState(
 }
 
 @Composable
-fun rememberJoinGroupState(vault: GroupVault? = null): JoinGroupState {
-    return remember(vault) { JoinGroupState(vault) }
+fun rememberJoinGroupState(vault: GroupVault? = null, selfPeerId: String = "me"): JoinGroupState {
+    return remember(vault, selfPeerId) { JoinGroupState(vault, selfPeerId) }
 }
 
 /**

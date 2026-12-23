@@ -100,6 +100,7 @@ import com.hive.messenger.core.deriveDmKeyEcdh
 import com.hive.messenger.core.deriveDmKeyHybrid
 import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
+import com.hive.messenger.core.derivePeerId
 import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.deliveryAckIsRead
 import com.hive.messenger.core.parseEpochSecret
@@ -170,9 +171,17 @@ class ChatState(
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
-    /** Идентификатор текущего устройства в mesh. TODO(этап 4): настоящий
-     *  peer_id из конфигурации устройства (spec §2.3). */
-    private val selfPeerId = "me"
+    /** Идентификатор текущего устройства в mesh: выводится из device-ключей
+     *  (spec §26.2 — «peer_id участника, выведенному из его device-ключей»).
+     *  Стабилен (одно устройство → один peer_id), не раскрывает приватный
+     *  ключ. Если ключей нет (identityKeyPair = null) — placeholder "me"
+     *  (обратная совместимость: чат без identity, например до генерации
+     *  ключей). */
+    private val selfPeerId: String = try {
+        identityKeyPair?.let { derivePeerId(java.nio.ByteBuffer.wrap(it.publicKey)) } ?: "me"
+    } catch (_: Exception) {
+        "me"
+    }
 
     /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
      *  ленту. Устанавливается MainActivity; null, если DM-UI не активен. */
@@ -566,7 +575,7 @@ class ChatState(
         enqueue(
             Message(
                 id = nextMessageId(),
-                sender = "me",
+                sender = selfPeerId,
                 recipient = chatId,
                 messageType = MessageType.TEXT,
                 priority = Priority.HIGH,
@@ -646,7 +655,7 @@ class ChatState(
         enqueue(
             Message(
                 id = nextMessageId(),
-                sender = "me",
+                sender = selfPeerId,
                 recipient = chatId,
                 messageType = MessageType.VOICE,
                 priority = Priority.HIGH,
@@ -663,7 +672,7 @@ class ChatState(
     fun sendPhoto(payload: ByteArray): Boolean {
         if (payload.isEmpty()) return false
         val message = try {
-            buildPhotoMessage(nextMessageId(), "me", chatId, payload)
+            buildPhotoMessage(nextMessageId(), selfPeerId, chatId, payload)
         } catch (_: Exception) {
             return false
         }
@@ -675,7 +684,7 @@ class ChatState(
     fun sendFile(payload: ByteArray): Boolean {
         if (payload.isEmpty()) return false
         val message = try {
-            buildFileMessage(nextMessageId(), "me", chatId, payload)
+            buildFileMessage(nextMessageId(), selfPeerId, chatId, payload)
         } catch (_: Exception) {
             return false
         }
@@ -724,7 +733,7 @@ class ChatState(
     fun sendVideo(payload: ByteArray, durationMs: Long): Boolean {
         if (payload.isEmpty()) return false
         val message = try {
-            buildVideoMessage(nextMessageId(), "me", chatId, payload, durationMs.toULong())
+            buildVideoMessage(nextMessageId(), selfPeerId, chatId, payload, durationMs.toULong())
         } catch (_: Exception) {
             return false
         }
@@ -1636,8 +1645,8 @@ class ChatState(
      *  через [dmListener]. Ответный ACK отправляет [DmState] после
      *  приёма — DM-поток отделён от группового.
      *
-     *  TODO(этап 4): маршрутизация по recipient == selfPeerId — после
-     *  ввода настоящего peer_id устройства (см. selfPeerId). */
+     *  Маршрутизация по recipient == selfPeerId: peer_id выводится из
+     *  device-ключей (spec §26.2, см. selfPeerId). */
     private fun handleIncomingDm(raw: Message) {
         val dm = try {
             tryDecryptDm(raw) ?: return

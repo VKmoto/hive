@@ -56,6 +56,7 @@
 use ed25519_dalek::{Signer, SigningKey};
 use getrandom::fill;
 use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
+use sha2::Digest;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::crypto::CryptoError;
@@ -183,6 +184,41 @@ pub fn public_keys_from_identity(keypair: &IdentityKeyPair) -> PublicKeys {
         ed25519_public: keypair.public_signing_key.clone(),
         mldsa_public: keypair.public_signing_key_pq.clone(),
     }
+}
+
+/// Префикс домена для вывода peer_id (domain separation: peer_id не
+/// пересекается с другими хеш-материалами проекта).
+const PEER_ID_PREFIX: &[u8] = b"roy-peer-id-v1";
+
+/// Выводит стабильный `peer_id` устройства из его device-ключей (spec §26.2:
+/// «peer_id участника, выведенному из его device-ключей»).
+///
+/// `peer_id` = hex(SHA-256(`PEER_ID_PREFIX` ‖ x25519_public)) — детерминирован
+/// (одно устройство → один peer_id), не раскрывает приватный ключ (односторонняя
+/// функция) и не привязан к аппаратным идентификаторам (IMEI/Android ID).
+/// X25519 public_key уже передаётся участникам в обмене ключей, поэтому
+/// peer_id стабилен и совпадает у всех участников для одного устройства.
+///
+/// Используется как `sender`/`author` в сообщениях и DAG-событиях (замена
+/// placeholder `"me"`).
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если `x25519_public` не 32 байта.
+#[uniffi::export]
+pub fn derive_peer_id(x25519_public: &[u8]) -> Result<String, CryptoError> {
+    if x25519_public.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let mut material = Vec::with_capacity(PEER_ID_PREFIX.len() + KEY_LEN);
+    material.extend_from_slice(PEER_ID_PREFIX);
+    material.extend_from_slice(x25519_public);
+    let digest = Sha256::digest(&material);
+    Ok(digest.iter().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+    }))
 }
 
 /// Выводит общий секрет ECDH из личного secret_key и публичного ключа
@@ -598,5 +634,31 @@ mod tests {
         let last = payload.len() - 1;
         payload[last] ^= 0xFF;
         assert!(parse_public_key_exchange(&payload).is_none());
+    }
+
+    #[test]
+    fn derive_peer_id_is_deterministic() {
+        let kp = generate_identity_keypair().expect("kp");
+        let id1 = derive_peer_id(&kp.public_key).expect("peer id");
+        let id2 = derive_peer_id(&kp.public_key).expect("peer id");
+        assert_eq!(id1, id2);
+        // hex(SHA-256) = 64 символа.
+        assert_eq!(id1.len(), 64);
+    }
+
+    #[test]
+    fn derive_peer_id_differs_per_device() {
+        let a = generate_identity_keypair().expect("a");
+        let b = generate_identity_keypair().expect("b");
+        let id_a = derive_peer_id(&a.public_key).expect("peer a");
+        let id_b = derive_peer_id(&b.public_key).expect("peer b");
+        assert_ne!(id_a, id_b);
+    }
+
+    #[test]
+    fn derive_peer_id_invalid_length_is_error() {
+        let short = vec![0u8; 16];
+        assert!(derive_peer_id(&short).is_err());
+        assert!(derive_peer_id(b"").is_err());
     }
 }

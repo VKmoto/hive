@@ -70,6 +70,7 @@ import com.hive.messenger.core.IdentityStore
 import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.DagStore
+import com.hive.messenger.core.derivePeerId
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
 import com.hive.messenger.core.generateMlDsaKeypair
@@ -179,6 +180,17 @@ fun RoyApp() {
         }
     }
 
+    // Peer_id устройства: выводится из device-ключей (spec §26.2). Стабилен
+    // (одно устройство → один peer_id), используется как sender/author в
+    // сообщениях и DAG-событиях. Placeholder "me" — если ключей нет.
+    val selfPeerId = remember(identityKeyPair) {
+        try {
+            identityKeyPair?.let { derivePeerId(java.nio.ByteBuffer.wrap(it.publicKey)) } ?: "me"
+        } catch (_: Exception) {
+            "me"
+        }
+    }
+
     // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
     // шифрование at rest **устройство-специфичным** ключом (этап 17, MLS).
     // Ключ выводится из device_secret (X25519 secret_key, расшифрованный
@@ -256,7 +268,7 @@ fun RoyApp() {
     var showJoinGroup by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
-    val chatsState = rememberChatsState(storage, dmStore, "me")
+    val chatsState = rememberChatsState(storage, dmStore, selfPeerId)
 
     // Разрешение на микрофон (голосовые заметки, spec §4.1). Запрашивается
     // при старте; голосовая запись недоступна без него. Объявлено до
@@ -318,8 +330,8 @@ fun RoyApp() {
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
     )
     val createGroupState = rememberCreateGroupState(groupVault)
-    val joinGroupState = rememberJoinGroupState(groupVault)
-    val dmState = rememberDmState(dmStore, "me", identityKeyPair)
+    val joinGroupState = rememberJoinGroupState(groupVault, selfPeerId)
+    val dmState = rememberDmState(dmStore, selfPeerId, identityKeyPair)
     val settingsState = rememberSettingsState(outbox)
 
     // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState
