@@ -60,8 +60,8 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::crypto::CryptoError;
 use crate::post_quantum::{
-    MlDsaKeyPair, MlKemKeyPair, PostQuantumError, generate_ml_dsa_keypair,
-    generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
+    generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify, MlDsaKeyPair,
+    MlKemKeyPair, PostQuantumError,
 };
 
 /// Длина ключа X25519 / Ed25519 (32 байта, стандарт RFC7748/RFC8032).
@@ -386,7 +386,9 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
             Some(ParsedPublicKeyExchange {
                 public_keys: PublicKeys {
                     x25519_public: key_material[..KEY_LEN].to_vec(),
-                    mlkem_public: key_material[KEY_LEN..KEY_LEN + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN].to_vec(),
+                    mlkem_public: key_material
+                        [KEY_LEN..KEY_LEN + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN]
+                        .to_vec(),
                     ed25519_public: ed25519_pk.to_vec(),
                     mldsa_public: mldsa_vk.to_vec(),
                 },
@@ -499,8 +501,7 @@ mod tests {
 
         // classical = ECDH(alice_secret, bob_pk); pq-секрет пары одинаков
         // у обоих участников (один KEM-обмен).
-        let classical =
-            derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ecdh");
+        let classical = derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ecdh");
         let pq = vec![0x5au8; KEY_LEN];
 
         let key_ab = derive_dm_key_hybrid(&classical, &pq, "g", 1, "alice", "bob").expect("key ab");

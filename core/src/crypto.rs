@@ -614,8 +614,7 @@ mod tests {
     fn wrap_unwrap_group_secret_roundtrip() {
         let secret = generate_group_epoch_secret().expect("secret");
         let member_key = vec![0x77u8; GROUP_EPOCH_SECRET_LEN];
-        let wrapped =
-            wrap_group_secret_for_member(&secret, &member_key, "g", 3).expect("wrap");
+        let wrapped = wrap_group_secret_for_member(&secret, &member_key, "g", 3).expect("wrap");
         assert_eq!(wrapped.len(), NONCE_LEN + secret.len() + TAG_LEN);
         let unwrapped =
             unwrap_group_secret_for_member(&wrapped, &member_key, "g", 3).expect("unwrap");
@@ -626,8 +625,7 @@ mod tests {
     fn wrap_group_secret_wrong_key_or_epoch_fails() {
         let secret = generate_group_epoch_secret().expect("secret");
         let member_key = vec![0x77u8; GROUP_EPOCH_SECRET_LEN];
-        let wrapped =
-            wrap_group_secret_for_member(&secret, &member_key, "g", 3).expect("wrap");
+        let wrapped = wrap_group_secret_for_member(&secret, &member_key, "g", 3).expect("wrap");
         // Другой ключ участника.
         let other_key = vec![0x88u8; GROUP_EPOCH_SECRET_LEN];
         assert_eq!(

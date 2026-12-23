@@ -84,11 +84,13 @@ import com.hive.messenger.core.buildGroupKeyRotatePayload
 import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
+import com.hive.messenger.core.decryptMessagePayload
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.decodeVoiceNote
 import com.hive.messenger.core.deriveGroupKey
 import com.hive.messenger.core.deriveGroupKeyPq
 import com.hive.messenger.core.unwrapGroupSecretForMember
+import com.hive.messenger.core.deriveDmKeyEcdh
 import com.hive.messenger.core.deriveDmKeyHybrid
 import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
@@ -105,6 +107,7 @@ import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
+import com.hive.messenger.core.encryptMessagePayload
 import com.hive.messenger.core.generateGroupEpochSecret
 import com.hive.messenger.core.mlKemEncapsulate
 import com.hive.messenger.core.mlKemDecapsulate
@@ -402,7 +405,7 @@ class ChatState(
         val pair = establishDmPair(mySecret, peerKeys, peer) ?: return null
         val (ct, key) = pair
         val body = try {
-            encryptMessage(message, java.nio.ByteBuffer.wrap(key))
+            encryptMessagePayload(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
             return null
         }
@@ -462,12 +465,18 @@ class ChatState(
             key = derivePairKey(mySecret, peerKeys, secret, peer) ?: return null
         }
         val bodyStart = if (hasKem) 1 + 1088 else 1
-        val body = message.copy(payload = frame.copyOfRange(bodyStart, frame.size))
-        return try {
-            decryptMessage(body, java.nio.ByteBuffer.wrap(key))
+        val bodyPacket = frame.copyOfRange(bodyStart, frame.size)
+        val plainPayload = try {
+            decryptMessagePayload(
+                java.nio.ByteBuffer.wrap(bodyPacket),
+                message.id,
+                java.nio.ByteBuffer.wrap(key),
+            )
         } catch (_: Exception) {
-            null
+            return null
         }
+        val sizeBytes = plainPayload.size.toULong()
+        return message.copy(payload = plainPayload, sizeBytes = sizeBytes)
     }
 
     /** Идёт ли запись голосовой заметки (для UI: кнопка «стоп»). */
