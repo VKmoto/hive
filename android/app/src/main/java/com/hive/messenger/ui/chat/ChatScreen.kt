@@ -1081,7 +1081,8 @@ class ChatState(
         if (parsed.groupId != chatId || parsed.epoch != creds.epoch) return
         val secretKemSeed = identityKeyPair?.secretKemSeed ?: return
         // Дешифруем ML-KEM ciphertext своим приватным seed → общий секрет.
-        val shared = try {
+        // mlKemDecapsulate возвращает ByteArray (не Record).
+        val sharedSecret = try {
             mlKemDecapsulate(
                 java.nio.ByteBuffer.wrap(secretKemSeed),
                 java.nio.ByteBuffer.wrap(parsed.kemCiphertext),
@@ -1093,7 +1094,7 @@ class ChatState(
         val secret = try {
             unwrapGroupSecretForMember(
                 java.nio.ByteBuffer.wrap(parsed.wrapped),
-                java.nio.ByteBuffer.wrap(shared.sharedSecret),
+                java.nio.ByteBuffer.wrap(sharedSecret),
                 chatId,
                 creds.epoch.toUInt(),
             )

@@ -3,8 +3,8 @@
 //! Дедупликация вынесена в персистентный [`crate::dedup::Dedup`] (SQLite,
 //! переживает рестарт приложения).
 
-use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 
@@ -186,9 +186,8 @@ const EPOCH_SECRET_SIGN_PREFIX: &[u8] = b"roy-epoch-secret-v1";
 /// Подпись покрывает все передаваемые байты секрета — подмена любого из
 /// них делает подпись невалидной.
 fn epoch_secret_material(kem_ciphertext: &[u8], wrapped: &[u8]) -> Vec<u8> {
-    let mut material = Vec::with_capacity(
-        EPOCH_SECRET_SIGN_PREFIX.len() + kem_ciphertext.len() + wrapped.len(),
-    );
+    let mut material =
+        Vec::with_capacity(EPOCH_SECRET_SIGN_PREFIX.len() + kem_ciphertext.len() + wrapped.len());
     material.extend_from_slice(EPOCH_SECRET_SIGN_PREFIX);
     material.extend_from_slice(kem_ciphertext);
     material.extend_from_slice(wrapped);
@@ -240,7 +239,13 @@ pub fn build_epoch_secret_message(
     })
     .to_string()
     .into_bytes();
-    Ok(Message::new(id, sender, recipient, MessageType::EpochSecret, payload))
+    Ok(Message::new(
+        id,
+        sender,
+        recipient,
+        MessageType::EpochSecret,
+        payload,
+    ))
 }
 
 /// Разбирает и **проверяет подпись** payload [`MessageType::EpochSecret`].
@@ -260,7 +265,9 @@ pub fn parse_epoch_secret(
     let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
     let group_id = json.get("group_id")?.as_str()?.to_string();
     let epoch = json.get("epoch")?.as_u64()? as u32;
-    let kem_ciphertext = STANDARD.decode(json.get("kem_ciphertext")?.as_str()?).ok()?;
+    let kem_ciphertext = STANDARD
+        .decode(json.get("kem_ciphertext")?.as_str()?)
+        .ok()?;
     let wrapped = STANDARD.decode(json.get("wrapped")?.as_str()?).ok()?;
     let sig_classical = STANDARD.decode(json.get("sig_ed25519")?.as_str()?).ok()?;
     let sig_pq = STANDARD.decode(json.get("sig_mldsa")?.as_str()?).ok()?;
@@ -455,11 +462,7 @@ mod tests {
         assert_eq!(msg.message_type, MessageType::EpochSecret);
         assert_eq!(msg.priority, Priority::High);
         // Проверка подписи по публичным ключам отправителя — проходит.
-        let parsed = parse_epoch_secret(
-            &msg,
-            &kp.public_signing_key,
-            &kp.public_signing_key_pq,
-        );
+        let parsed = parse_epoch_secret(&msg, &kp.public_signing_key, &kp.public_signing_key_pq);
         assert_eq!(
             parsed,
             Some(EpochSecretData {
@@ -489,11 +492,15 @@ mod tests {
         )
         .expect("build");
         // Подпись проверять по ЧУЖОМУ ключу → не проходит.
-        assert!(parse_epoch_secret(&msg, &other.public_signing_key, &kp.public_signing_key_pq)
-            .is_none());
+        assert!(
+            parse_epoch_secret(&msg, &other.public_signing_key, &kp.public_signing_key_pq)
+                .is_none()
+        );
         // И по ЧУЖОМУ ML-DSA ключу → не проходит.
-        assert!(parse_epoch_secret(&msg, &kp.public_signing_key, &other.public_signing_key_pq)
-            .is_none());
+        assert!(
+            parse_epoch_secret(&msg, &kp.public_signing_key, &other.public_signing_key_pq)
+                .is_none()
+        );
     }
 
     #[test]
