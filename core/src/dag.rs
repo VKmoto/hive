@@ -368,7 +368,7 @@ fn topo_sort(events: &[DagEvent]) -> Option<Vec<DagEvent>> {
                         // Вставляем с сохранением порядка (lamport, event_id).
                         let pos = queue
                             .iter()
-                            .position(|&(kid2, l2)| (kl, kid2) < (l2, *kid2))
+                            .position(|&(kid2, l2)| (kl, kid2) < (l2, kid2))
                             .unwrap_or(queue.len());
                         queue.insert(pos, (kid, kl));
                     }
