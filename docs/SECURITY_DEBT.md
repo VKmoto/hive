@@ -70,8 +70,9 @@ TODO-комментарий в коде (AGENTS.md §3). Запись снима
   secrecy. Поэтому join-rotation реализуется ПОСЛЕ этапов 16/17.
 - **Условие снятия:** этапы 16 (DAG) и 17 (membership-лог) реализованы →
   join/leave-rotation как предписывает §24.6.
-- **План:** этап 16 (DAG + анти-entropy) — см. ARCHITECTURE.md; этап 17 —
-  membership-лог; этап 25 — §24.6 churn-ротация.
+- **План:** этап 16 (DAG + анти-entropy) — ✅ РЕАЛИЗОВАН (ядро + клиент,
+  см. ARCHITECTURE.md §5.1); этап 17 — membership-лог (join/leave события +
+  Sender Keys); этап 25 — §24.6 churn-ротация.
 
 ---
 

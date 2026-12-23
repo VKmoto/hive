@@ -117,6 +117,11 @@ import com.hive.messenger.core.ParsedPublicKeyExchange
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
 import com.hive.messenger.core.parsePublicKeyExchange
+import com.hive.messenger.core.DagStore
+import com.hive.messenger.core.DagEvent
+import com.hive.messenger.core.buildDagSyncMessage
+import com.hive.messenger.core.parseDagSync
+import com.hive.messenger.core.verifyDagEvent
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
@@ -161,6 +166,7 @@ class ChatState(
     private val identityStore: IdentityStore? = null,
     private val identityKeyPair: IdentityKeyPair? = null,
     private val deliveryRegistry: DeliveryRegistry? = null,
+    private val dagStore: DagStore? = null,
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
@@ -907,6 +913,14 @@ class ChatState(
             handleEpochSecret(raw)
             return
         }
+        // Синхронизация DAG (этап 16, spec §23.7): манифест владения или
+        // досылка событий (анти-entropy). Payload НЕ шифруется ключом группы
+        // (содержимое — подписанные события + хеши манифеста), поэтому
+        // обрабатывается ДО group-key расшифровки.
+        if (raw.messageType == MessageType.DAG_SYNC) {
+            handleDagSync(raw)
+            return
+        }
         // Дешифрование ключом группы (spec §7): payload восстанавливается.
         // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
         // зашифрованный payload без ключа нечитаем.
@@ -1182,6 +1196,113 @@ class ChatState(
             outbox.push(encrypted)
         } catch (_: Exception) {
             return
+        }
+        drain()
+    }
+
+    /** Обрабатывает синхронизацию DAG ([MessageType.DAG_SYNC], этап 16,
+     *  spec §23.7): извлекает события из payload, проверяет подписи по
+     *  ключам автора из [IdentityStore] и вставляет их в [DagStore].
+     *  После вставки отправляет свой манифест в ответ (обмен манифестами
+     *  при контакте — анти-entropy: каждый узел сообщает, чем владеет, и
+     *  синхронизируется). Невалидный payload или ошибка — тихий пропуск
+     *  (DAG — инфраструктура, не критична для UX). */
+    private fun handleDagSync(message: Message) {
+        val store = dagStore ?: return
+        val parsed = try {
+            parseDagSync(message)
+        } catch (_: Exception) {
+            null
+        } ?: return
+        if (parsed.groupId != chatId) return
+        // Досылка событий: проверяем подписи по ключам автора из
+        // IdentityStore и вставляем в DagStore.
+        for (event in parsed.events) {
+            val authorKeys = try {
+                identityStore?.getPeerPublicKeys(event.author)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val valid = try {
+                verifyDagEvent(
+                    event,
+                    java.nio.ByteBuffer.wrap(authorKeys.ed25519Public),
+                    java.nio.ByteBuffer.wrap(authorKeys.mldsaPublic),
+                )
+            } catch (_: Exception) {
+                false
+            }
+            if (!valid) continue
+            try {
+                store.insert(event)
+            } catch (_: Exception) {
+                // Ошибка вставки (дубликат, БД) — пропускаем.
+            }
+        }
+        // Обмен манифестами при контакте: отправляем свой манифест в ответ,
+        // чтобы отправитель синхронизировался с нами (анти-entropy).
+        sendDagManifest()
+    }
+
+    /** Отправляет манифест владения группы (список event_id, которыми
+     *  владеет это устройство) всем участникам ([MessageType.DAG_SYNC],
+     *  этап 16). Вызывается при открытии чата (анти-entropy: обмен
+     *  манифестами при контакте). */
+    fun sendDagManifest() {
+        val store = dagStore ?: return
+        val manifest = try {
+            store.manifest(chatId)
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val message = try {
+            buildDagSyncMessage(
+                nextMessageId(),
+                selfPeerId,
+                chatId,
+                chatId,
+                manifest.eventIds,
+                emptyList(),
+            )
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            outbox.push(message)
+        } catch (_: Exception) {
+            // Ошибка очереди — манифест не отправлен (повтор при следующем
+            // контакте).
+        }
+        drain()
+    }
+
+    /** Отправляет недостающие DAG-события ([MessageType.DAG_SYNC]) по запросу
+     *  участника [peer]: выбирает из [DagStore] события с указанными
+     *  event_id и досылает. */
+    fun sendDagSync(peer: String, eventIds: List<String>) {
+        val store = dagStore ?: return
+        val events = try {
+            store.eventsByIds(eventIds)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (events.isEmpty()) return
+        val message = try {
+            buildDagSyncMessage(
+                nextMessageId(),
+                selfPeerId,
+                peer,
+                chatId,
+                emptyList(),
+                events,
+            )
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            outbox.push(message)
+        } catch (_: Exception) {
+            // Ошибка очереди — досылка не отправлена.
         }
         drain()
     }
@@ -1576,10 +1697,11 @@ fun rememberChatState(
     identityStore: IdentityStore? = null,
     identityKeyPair: IdentityKeyPair? = null,
     deliveryRegistry: DeliveryRegistry? = null,
+    dagStore: DagStore? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry) {
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -1594,6 +1716,7 @@ fun rememberChatState(
             identityStore = identityStore,
             identityKeyPair = identityKeyPair,
             deliveryRegistry = deliveryRegistry,
+            dagStore = dagStore,
             keystoreEncrypt = keystoreEncrypt,
             keystoreDecrypt = keystoreDecrypt,
         )

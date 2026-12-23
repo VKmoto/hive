@@ -69,6 +69,7 @@ import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.IdentityStore
 import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
+import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
 import com.hive.messenger.core.generateMlDsaKeypair
@@ -190,6 +191,13 @@ fun RoyApp() {
         DirectMessageStore.open(dbPath, java.nio.ByteBuffer.wrap(devicePublicKey))
     }
 
+    // Хранилище DAG (этап 16, spec §23.7): append-only события membership
+    // (join/leave/remove/rotate) с топосортировкой и анти-entropy-синхронизацией.
+    val dagStore = remember {
+        val dbPath = context.getDatabasePath("roy_dag.db").absolutePath
+        DagStore.open(dbPath)
+    }
+
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
     // legacy до API 30: ACCESS_FINE_LOCATION). Без них транспорт не стартует.
     val blePermissions = buildList {
@@ -305,6 +313,7 @@ fun RoyApp() {
         identityStore = identityStore,
         identityKeyPair = identityKeyPair,
         deliveryRegistry = deliveryRegistry,
+        dagStore = dagStore,
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
     )
@@ -334,6 +343,10 @@ fun RoyApp() {
                     currentChatState.value.drain()
                     // Отправка публичного ключа при подключении (этап 17, MLS).
                     currentChatState.value.sendPublicKeyExchange()
+                    // Обмен манифестами DAG при подключении (этап 16,
+                    // анти-entropy): каждый узел сообщает, какими событиями
+                    // владеет; недостающие досылаются.
+                    currentChatState.value.sendDagManifest()
                 },
                 onError = { _ -> },
             )
