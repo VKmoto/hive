@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.ui.theme.RoyTheme
 import com.hive.messenger.core.Dedup
+import com.hive.messenger.core.DeliveryRegistry
 import com.hive.messenger.core.PersistentOutbox
 import com.hive.messenger.core.Outbox
 import com.hive.messenger.core.QueueLimits

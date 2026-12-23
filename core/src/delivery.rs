@@ -221,7 +221,8 @@ mod tests {
     #[test]
     fn read_ack_takes_priority_over_delivered() {
         let reg = registry();
-        reg.record_ack("m1", "alice", AckKind::Delivered).expect("record");
+        reg.record_ack("m1", "alice", AckKind::Delivered)
+            .expect("record");
         reg.record_ack("m1", "bob", AckKind::Read).expect("record");
         assert_eq!(reg.status("m1").expect("status"), RegistryStatus::Read);
         assert_eq!(
@@ -237,7 +238,9 @@ mod tests {
     #[test]
     fn record_ack_is_idempotent() {
         let reg = registry();
-        assert!(reg.record_ack("m1", "alice", AckKind::Read).expect("record"));
+        assert!(reg
+            .record_ack("m1", "alice", AckKind::Read)
+            .expect("record"));
         assert!(!reg
             .record_ack("m1", "alice", AckKind::Read)
             .expect("record"));

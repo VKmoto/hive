@@ -159,7 +159,10 @@ mod tests {
         assert_eq!(ack.message_type, MessageType::DeliveryAck);
         assert_eq!(ack.priority, Priority::High);
         // Payload — [kind:u8][acked_id:UTF-8].
-        assert_eq!(ack.payload, vec![0u8, b'o', b'r', b'i', b'g', b'-', b'4', b'2']);
+        assert_eq!(
+            ack.payload,
+            vec![0u8, b'o', b'r', b'i', b'g', b'-', b'4', b'2']
+        );
         // Извлечение обратно.
         assert_eq!(delivery_ack_acked_id(&ack), Some("orig-42".to_string()));
         assert_eq!(delivery_ack_is_read(&ack), Some(false));
