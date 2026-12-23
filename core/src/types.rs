@@ -56,6 +56,10 @@ pub enum MessageType {
     /// Payload — 32 байта public_key отправителя. Получатель сохраняет ключ
     /// для вывода DM-секрет via ECDH. Добавлен в конец списка (wire-правило).
     PublicKeyExchange,
+    /// Реакция на сообщение (раздел 15.9): эмодзи-отметка участника.
+    /// Payload — JSON `{"message_id": id, "emoji": "👍"}`. Добавлен в конец
+    /// списка (wire-правило).
+    Reaction,
 }
 
 impl MessageType {

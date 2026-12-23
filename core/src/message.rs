@@ -116,6 +116,39 @@ pub fn build_direct_message(
     Message::new(id, sender, recipient, MessageType::Direct, payload)
 }
 
+/// Создаёт сообщение реакции [`MessageType::Reaction`] (раздел 15.9).
+///
+/// `message_id` — id сообщения, на которое ставится реакция; `emoji` —
+/// символ эмодзи. Payload — JSON `{"message_id": id, "emoji": "👍"}`.
+/// Реакция адресует всем участникам чата (`recipient` = `group_id` или
+/// peer_id DM-партнёра). Приоритет высокий (служебное, как ACK).
+#[uniffi::export]
+pub fn build_reaction_message(
+    id: String,
+    sender: PeerId,
+    recipient: PeerId,
+    message_id: String,
+    emoji: String,
+) -> Message {
+    let payload = serde_json::json!({
+        "message_id": message_id,
+        "emoji": emoji,
+    })
+    .to_string()
+    .into_bytes();
+    Message::new(id, sender, recipient, MessageType::Reaction, payload)
+}
+
+/// Парсит payload [`MessageType::Reaction`]: (message_id, emoji).
+/// Возвращает `None`, если payload не валидный JSON или не содержит полей.
+#[uniffi::export]
+pub fn parse_reaction(message: &Message) -> Option<(String, String)> {
+    let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
+    let message_id = json.get("message_id")?.as_str()?.to_string();
+    let emoji = json.get("emoji")?.as_str()?.to_string();
+    Some((message_id, emoji))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +253,44 @@ mod tests {
         assert_eq!(msg.priority, Priority::High);
         assert_eq!(msg.payload, b"secret");
         assert_eq!(msg.size_bytes, 6);
+    }
+
+    #[test]
+    fn build_reaction_message_roundtrip() {
+        let msg = build_reaction_message(
+            "r-1".into(),
+            "alice".into(),
+            "group-1".into(),
+            "orig-42".into(),
+            "👍".to_string(),
+        );
+        assert_eq!(msg.message_type, MessageType::Reaction);
+        assert_eq!(msg.priority, Priority::High);
+        let parsed = parse_reaction(&msg);
+        assert_eq!(parsed, Some(("orig-42".to_string(), "👍".to_string())));
+    }
+
+    #[test]
+    fn parse_reaction_invalid_json_is_none() {
+        let msg = Message::new(
+            "r-1".into(),
+            "alice".into(),
+            "group-1".into(),
+            MessageType::Reaction,
+            b"not json".to_vec(),
+        );
+        assert_eq!(parse_reaction(&msg), None);
+    }
+
+    #[test]
+    fn parse_reaction_missing_fields_is_none() {
+        let msg = Message::new(
+            "r-1".into(),
+            "alice".into(),
+            "group-1".into(),
+            MessageType::Reaction,
+            br#"{"message_id":"orig-42"}"#.to_vec(),
+        );
+        assert_eq!(parse_reaction(&msg), None);
     }
 }

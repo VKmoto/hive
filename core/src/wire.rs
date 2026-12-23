@@ -179,6 +179,7 @@ fn message_type_index(ty: &MessageType) -> u8 {
         MessageType::GameResign => 15,
         MessageType::Direct => 16,
         MessageType::PublicKeyExchange => 17,
+        MessageType::Reaction => 18,
     }
 }
 
@@ -203,6 +204,7 @@ fn message_type_from_index(index: u8) -> Result<MessageType, WireFormatError> {
         15 => Ok(MessageType::GameResign),
         16 => Ok(MessageType::Direct),
         17 => Ok(MessageType::PublicKeyExchange),
+        18 => Ok(MessageType::Reaction),
         _ => Err(WireFormatError::UnknownMessageType),
     }
 }
@@ -347,6 +349,7 @@ mod tests {
             MessageType::GameResign,
             MessageType::Direct,
             MessageType::PublicKeyExchange,
+            MessageType::Reaction,
         ] {
             let message = Message::new("m".into(), "a".into(), "b".into(), ty, vec![7]);
             let encoded = encode_message(&message).expect("encode");
