@@ -157,7 +157,7 @@ impl PersistentOutbox {
     /// (молчаливое удаление запрещено).
     pub fn drop_expired(&self) -> Result<Vec<DropEvent>, QueueStoreError> {
         let conn = self.lock()?;
-        let cutoff = now_secs().saturating_sub(limits::SENDER_QUEUE_TTL.as_secs());
+        let cutoff = now_secs().saturating_sub(limits::SENDER_QUEUE_TTL.as_secs()) as i64;
         let mut stmt = conn.prepare("SELECT id, recipient FROM outbox WHERE queued_at < ?1")?;
         let expired: Vec<(String, String)> = stmt
             .query_map(params![cutoff], |row| {

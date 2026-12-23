@@ -53,7 +53,7 @@
 //! для хранения в SQLite/файле). Приватные ключи (secret_*) **никогда не
 //! передаются по сети** — только публичные.
 
-use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey};
 use getrandom::fill;
 use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -503,16 +503,14 @@ mod tests {
             derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ecdh");
         let pq = vec![0x5au8; KEY_LEN];
 
-        let key_ab =
-            derive_dm_key_hybrid(&classical, &pq, "g", 1, "alice", "bob").expect("key ab");
+        let key_ab = derive_dm_key_hybrid(&classical, &pq, "g", 1, "alice", "bob").expect("key ab");
         let key_ba = derive_dm_key_hybrid(&classical, &pq, "g", 1, "bob", "alice").expect("key ba");
         assert_eq!(key_ab, key_ba);
         assert_eq!(key_ab.len(), KEY_LEN);
 
         // Другая пара — другой ключ.
         let carol = generate_identity_keypair().expect("carol");
-        let classical2 =
-            derive_shared_secret(&alice.secret_key, &carol.public_key).expect("ecdh2");
+        let classical2 = derive_shared_secret(&alice.secret_key, &carol.public_key).expect("ecdh2");
         let key_ac =
             derive_dm_key_hybrid(&classical2, &pq, "g", 1, "alice", "carol").expect("key ac");
         assert_ne!(key_ab, key_ac);
@@ -546,7 +544,10 @@ mod tests {
         assert_eq!(parsed.public_keys.mlkem_public, kp.public_kem_key);
         assert_eq!(parsed.public_keys.ed25519_public, kp.public_signing_key);
         assert_eq!(parsed.public_keys.mldsa_public, kp.public_signing_key_pq);
-        assert_eq!(parsed.signature_classical.len(), ed25519_dalek::SIGNATURE_LENGTH);
+        assert_eq!(
+            parsed.signature_classical.len(),
+            ed25519_dalek::SIGNATURE_LENGTH
+        );
         assert_eq!(
             parsed.signature_post_quantum.len(),
             crate::post_quantum::ML_DSA_SIGNATURE_LEN

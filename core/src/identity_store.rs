@@ -430,9 +430,7 @@ impl IdentityStore {
                 .map(|n| n > 0)?;
             if !exists {
                 conn.execute(
-                    &format!(
-                        "ALTER TABLE peer_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"
-                    ),
+                    &format!("ALTER TABLE peer_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"),
                     [],
                 )?;
             }
@@ -514,7 +512,9 @@ mod tests {
     #[test]
     fn peer_public_keys_roundtrip() {
         let store = IdentityStore::open(":memory:").expect("open");
-        store.save_peer_public_keys("alice", peer_keys()).expect("save");
+        store
+            .save_peer_public_keys("alice", peer_keys())
+            .expect("save");
         let loaded = store
             .get_peer_public_keys("alice")
             .expect("get")
