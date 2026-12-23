@@ -32,7 +32,7 @@
 //! Новый подход (этот модуль) — DM-ключ только у пары участников; пароль
 //! группы не участвует в выводе. Это Signal-подход (раздел 7 спецификации).
 
-use ed25519_dalek::{SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use getrandom::fill;
 use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
