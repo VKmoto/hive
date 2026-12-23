@@ -21,6 +21,7 @@ pub mod identity_store;
 pub mod media;
 pub mod message;
 pub mod persistent_queue;
+pub mod post_quantum;
 pub mod queue;
 pub mod routing;
 pub mod storage;
@@ -31,8 +32,9 @@ pub mod wire;
 
 pub use crypto::{
     decrypt_dm_payload, decrypt_message, decrypt_message_payload, derive_dm_at_rest_key,
-    derive_dm_key, derive_group_key, encrypt_dm_payload, encrypt_message, encrypt_message_payload,
-    CryptoError,
+    derive_dm_key, derive_dm_key_pq, derive_group_key, encrypt_dm_payload, encrypt_message,
+    encrypt_message_payload, generate_group_epoch_secret, unwrap_group_secret_for_member,
+    wrap_group_secret_for_member, CryptoError,
 };
 pub use dedup::{Dedup, DedupError};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
@@ -41,13 +43,19 @@ pub use groups::{
     QrMatrix,
 };
 pub use identity::{
-    build_public_key_exchange_payload, derive_dm_key_ecdh, derive_shared_secret,
-    generate_identity_keypair, parse_public_key_exchange_payload, IdentityKeyPair,
+    build_public_key_exchange_payload_v2, derive_dm_key_ecdh, derive_dm_key_hybrid,
+    derive_shared_secret, generate_identity_keypair, parse_public_key_exchange,
+    public_keys_from_identity, IdentityKeyPair, ParsedPublicKeyExchange, PublicKeys,
 };
-pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError};
+pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use message::{build_direct_message, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
+pub use post_quantum::{
+    generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
+    ml_kem_decapsulate, ml_kem_encapsulate, MlDsaKeyPair, MlKemEncapsulation, MlKemKeyPair,
+    PostQuantumError,
+};
 pub use queue::{default_queue_limits, DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
 pub use storage::{ChatSummary, Direction, Storage, StorageError, StoredMessage};

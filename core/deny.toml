@@ -1,0 +1,36 @@
+# Конфигурация `cargo deny` для roy/hive (supply-chain проверка в CI).
+#
+# Три секции: licenses, bans, sources. CI вызывает
+# `cargo deny check licenses bans sources`.
+#
+# Лицензии: проект «Рой» — Apache-2.0. Разрешаем пермиссивные лицензии
+# и слакий copyleft (MPL-2.0 — файловый copyleft, совместим с
+# комбинированием). Запрещаем strong copyleft (GPL/AGPL) и неизвестные
+# лицензии.
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-DFS-2016",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "Zlib",
+    "CC0-1.0",
+    "0BSD",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

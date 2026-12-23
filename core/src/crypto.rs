@@ -46,9 +46,15 @@ use crate::message::Message;
 /// 100 000 — OWASP-рекомендация для PBKDF2-HMAC-SHA256).
 const PBKDF2_ROUNDS: u32 = 100_000;
 
+/// Длина секрета эпохи группы (32 байта, этап B).
+const GROUP_EPOCH_SECRET_LEN: usize = 32;
+
 /// Префикс соли вывода ключа: версионирует схему, чтобы будущая смена
 /// алгоритма не смешивалась со старыми ключами.
 const KEY_SALT_PREFIX: &str = "roy-group-key-v1";
+
+/// Префикс соли вывода PQ-ключа группы (этап B).
+const GROUP_KEY_PQ_SALT_PREFIX: &str = "roy-group-key-pq-v1";
 
 /// Длина nonce AES-GCM (12 байт, стандарт GCM).
 const NONCE_LEN: usize = 12;
@@ -175,6 +181,133 @@ pub fn derive_dm_key(
     };
     let salt = format!("roy-dm-key-v1:{group_id}:{epoch}:{first}\u{1}{second}");
     pbkdf2_hmac_array::<Sha256, 32>(password.as_bytes(), salt.as_bytes(), PBKDF2_ROUNDS).to_vec()
+}
+
+/// Генерирует секрет эпохи группы (этап B, PQ-схема, звезда): 32
+/// случайных байта (getrandom).
+///
+/// Секрет эпохи — общий PQ-материал группы: он доставляется каждому
+/// участнику зашифрованным под его ML-KEM публичный ключ
+/// ([`wrap_group_secret_for_member`]), а групповой ключ выводится из
+/// `(password, secret)` ([`derive_group_key_pq`]).
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если getrandom недоступен.
+#[uniffi::export]
+pub fn generate_group_epoch_secret() -> Result<Vec<u8>, CryptoError> {
+    let mut secret = vec![0u8; GROUP_EPOCH_SECRET_LEN];
+    fill(&mut secret).map_err(|_| CryptoError::KeyDerivation)?;
+    Ok(secret)
+}
+
+/// Выводит **PQ-ключ группы** из пароля и секрета эпохи (этап B).
+///
+/// `group_key` = PBKDF2(password || pq_secret,
+/// salt="roy-group-key-pq-v1:{group_id}:{epoch}"). Секрет эпохи делает
+/// ключ группы независимым от классического [`derive_group_key`]: у старой
+/// и новой схемы разные соли и разный вход, ключи не пересекаются.
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если pq_secret невалидной длины
+/// (не 32 байта).
+#[uniffi::export]
+pub fn derive_group_key_pq(
+    password: &str,
+    group_id: &str,
+    epoch: u32,
+    pq_secret: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    if pq_secret.len() != GROUP_EPOCH_SECRET_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let salt = format!("{GROUP_KEY_PQ_SALT_PREFIX}:{group_id}:{epoch}");
+    let mut material = Vec::with_capacity(password.len() + GROUP_EPOCH_SECRET_LEN);
+    material.extend_from_slice(password.as_bytes());
+    material.extend_from_slice(pq_secret);
+    Ok(pbkdf2_hmac_array::<Sha256, 32>(&material, salt.as_bytes(), PBKDF2_ROUNDS).to_vec())
+}
+
+/// Упаковывает секрет эпохи для участника группы (этап B, звезда):
+/// AES-256-GCM под **ML-KEM общим секретом** участника (32 байта — готовый
+/// AES-256 ключ; участник знает его только после дешифровки ciphertext
+/// своим приватным ML-KEM ключом).
+///
+/// Формат: `[nonce (12) || ciphertext || tag (16)]`. AAD привязывает
+/// пакет к группе и эпохе: пакет другой группы/эпохи не пройдёт проверку.
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если секрет или ключ участника
+/// невалидной длины; [`CryptoError::CipherInit`] — если AES-GCM не
+/// инициализируется.
+#[uniffi::export]
+pub fn wrap_group_secret_for_member(
+    secret: &[u8],
+    member_shared_secret: &[u8],
+    group_id: &str,
+    epoch: u32,
+) -> Result<Vec<u8>, CryptoError> {
+    if secret.len() != GROUP_EPOCH_SECRET_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    if member_shared_secret.len() != GROUP_EPOCH_SECRET_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let cipher = Aes256Gcm::new_from_slice(member_shared_secret)
+        .map_err(|_| CryptoError::CipherInit)?;
+    let mut nonce = [0u8; NONCE_LEN];
+    fill(&mut nonce).map_err(|_| CryptoError::CipherInit)?;
+    let aad = format!("roy-group-epoch-wrap-v1:{group_id}:{epoch}");
+    let payload = Payload {
+        msg: secret,
+        aad: aad.as_bytes(),
+    };
+    let nonce = Nonce::try_from(&nonce[..]).map_err(|_| CryptoError::CipherInit)?;
+    let ciphertext = cipher
+        .encrypt(&nonce, payload)
+        .map_err(|_| CryptoError::CipherInit)?;
+    let mut packet = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+    packet.extend_from_slice(&nonce);
+    packet.extend_from_slice(&ciphertext);
+    Ok(packet)
+}
+
+/// Распаковывает секрет эпохи участника (обратна
+/// [`wrap_group_secret_for_member`]). [`CryptoError::DecryptionFailed`] —
+/// пакет не аутентичен (чужой ключ/группа/эпоха, повреждение или подмена).
+///
+/// # Errors
+///
+/// [`CryptoError::PacketTooShort`] — пакет короче nonce+tag;
+/// [`CryptoError::KeyDerivation`] — ключ участника невалидной длины;
+/// [`CryptoError::DecryptionFailed`] — тег не прошёл проверку.
+#[uniffi::export]
+pub fn unwrap_group_secret_for_member(
+    wrapped: &[u8],
+    member_shared_secret: &[u8],
+    group_id: &str,
+    epoch: u32,
+) -> Result<Vec<u8>, CryptoError> {
+    if wrapped.len() < NONCE_LEN + TAG_LEN {
+        return Err(CryptoError::PacketTooShort);
+    }
+    if member_shared_secret.len() != GROUP_EPOCH_SECRET_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let (nonce_bytes, ciphertext) = wrapped.split_at(NONCE_LEN);
+    let cipher = Aes256Gcm::new_from_slice(member_shared_secret)
+        .map_err(|_| CryptoError::CipherInit)?;
+    let aad = format!("roy-group-epoch-wrap-v1:{group_id}:{epoch}");
+    let payload = Payload {
+        msg: ciphertext,
+        aad: aad.as_bytes(),
+    };
+    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| CryptoError::CipherInit)?;
+    cipher
+        .decrypt(&nonce, payload)
+        .map_err(|_| CryptoError::DecryptionFailed)
 }
 
 /// Выводит **устройство-специфичный** at-rest ключ DM (этап 17, MLS).
@@ -437,6 +570,81 @@ mod tests {
         assert_eq!(
             decrypt_dm_payload(&packet, pair, &other),
             Err(CryptoError::DecryptionFailed)
+        );
+    }
+
+    #[test]
+    fn group_epoch_secret_is_random_and_correct_length() {
+        let a = generate_group_epoch_secret().expect("secret a");
+        let b = generate_group_epoch_secret().expect("secret b");
+        assert_eq!(a.len(), GROUP_EPOCH_SECRET_LEN);
+        assert_eq!(b.len(), GROUP_EPOCH_SECRET_LEN);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn derive_group_key_pq_depends_on_password_and_secret() {
+        let secret = vec![0x11u8; GROUP_EPOCH_SECRET_LEN];
+        let base = derive_group_key_pq("pw", "g", 1, &secret).expect("key");
+        assert_eq!(base.len(), 32);
+        assert_ne!(base, derive_group_key_pq("other", "g", 1, &secret).expect("key"));
+        assert_ne!(
+            base,
+            derive_group_key_pq("pw", "g", 2, &secret).expect("key")
+        );
+        assert_ne!(
+            base,
+            derive_group_key_pq("pw", "h", 1, &secret).expect("key")
+        );
+        let other_secret = vec![0x22u8; GROUP_EPOCH_SECRET_LEN];
+        assert_ne!(
+            base,
+            derive_group_key_pq("pw", "g", 1, &other_secret).expect("key")
+        );
+        // PQ-ключ не совпадает с классическим ключом группы.
+        assert_ne!(base, derive_group_key("g", 1, "pw"));
+        // Невалидная длина секрета — ошибка.
+        assert!(derive_group_key_pq("pw", "g", 1, &[0u8; 16]).is_err());
+    }
+
+    #[test]
+    fn wrap_unwrap_group_secret_roundtrip() {
+        let secret = generate_group_epoch_secret().expect("secret");
+        let member_key = vec![0x77u8; GROUP_EPOCH_SECRET_LEN];
+        let wrapped =
+            wrap_group_secret_for_member(&secret, &member_key, "g", 3).expect("wrap");
+        assert_eq!(wrapped.len(), NONCE_LEN + secret.len() + TAG_LEN);
+        let unwrapped =
+            unwrap_group_secret_for_member(&wrapped, &member_key, "g", 3).expect("unwrap");
+        assert_eq!(unwrapped, secret);
+    }
+
+    #[test]
+    fn wrap_group_secret_wrong_key_or_epoch_fails() {
+        let secret = generate_group_epoch_secret().expect("secret");
+        let member_key = vec![0x77u8; GROUP_EPOCH_SECRET_LEN];
+        let wrapped =
+            wrap_group_secret_for_member(&secret, &member_key, "g", 3).expect("wrap");
+        // Другой ключ участника.
+        let other_key = vec![0x88u8; GROUP_EPOCH_SECRET_LEN];
+        assert_eq!(
+            unwrap_group_secret_for_member(&wrapped, &other_key, "g", 3),
+            Err(CryptoError::DecryptionFailed)
+        );
+        // Другая эпоха.
+        assert_eq!(
+            unwrap_group_secret_for_member(&wrapped, &member_key, "g", 4),
+            Err(CryptoError::DecryptionFailed)
+        );
+        // Другая группа.
+        assert_eq!(
+            unwrap_group_secret_for_member(&wrapped, &member_key, "h", 3),
+            Err(CryptoError::DecryptionFailed)
+        );
+        // Короткий пакет.
+        assert_eq!(
+            unwrap_group_secret_for_member(&[0u8; 10], &member_key, "g", 3),
+            Err(CryptoError::PacketTooShort)
         );
     }
 }

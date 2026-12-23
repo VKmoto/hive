@@ -31,6 +31,31 @@ jobs:
       - name: cargo test
         run: cargo test
 
+  supply-chain:
+    name: Supply chain (audit + deny)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # Cargo.lock не коммитится; audit/deny работают по сгенерированному
+      # лок-файлу (актуальные версии с crates.io).
+      - name: Generate Cargo.lock
+        run: cargo generate-lockfile
+      # cargo-audit: проверка Cargo.lock на известные уязвимости (RustSec DB).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+      # cargo-deny: лицензии, дубликаты версий, источники зависимостей
+      # (конфигурация — core/deny.toml).
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny check
+
   android:
     name: Android debug APK
     runs-on: ubuntu-latest

@@ -1,20 +1,23 @@
-//! Хранилище identity keypair участника (этап 17, MLS).
+//! Хранилище identity keypair участника (этап 17, MLS; этап B: PQ).
 //!
 //! `IdentityStore` — SQLite-таблица `identity_keys` (отдельный файл
-//! `roy_identity.db`). Хранит **один** keypair на устройство (модель Signal).
+//! `roy_identity.db`). Хранит **один** keypair на устройство (модель Signal)
+//! и полный набор публичных ключей участников (peer store).
 //!
 //! ## Безопасность (secret_key at rest)
 //!
-//! Приватные ключи (`secret_key`, `secret_signing_key`) хранятся в БД
-//! **только в зашифрованном виде**: Kotlin-клиент шифрует их AES-256-GCM
-//! ключом из Android Keystore (Non-extractable, TEE/StrongBox) до записи
-//! и расшифровывает только в памяти процесса. Rust-ядро operates с
+//! Приватные ключи (`secret_blob`, `secret_signing_blob`, `secret_kem_blob`,
+//! `secret_signing_pq_blob`) и KEM-секреты пар хранятся в БД **только в
+//! зашифрованном виде**: Kotlin-клиент шифрует их AES-256-GCM ключом из
+//! Android Keystore (Non-extractable, TEE/StrongBox) до записи и
+//! расшифровывает только в памяти процесса. Rust-ядро operates с
 //! непрозрачным blob'ом: при чтении из БД plaintext секретов не существует.
 //! Доступ к БД-файлу без ключа Keystore не даёт ни одного секрета
 //! (spec §7: «доступ к чужим DM технически невозможен»).
 //!
-//! Публичные ключи (`public_key`, `public_signing_key`) хранятся открыто —
-//! они и предназначены для передачи другим участникам.
+//! Публичные ключи (`public_key`, `public_signing_key`, `public_kem_key`,
+//! `public_signing_key_pq` и полный набор публичных ключей участников)
+//! хранятся открыто — они и предназначены для передачи другим участникам.
 //!
 //! ## Экспорт
 //!
@@ -50,9 +53,13 @@ impl From<rusqlite::Error> for IdentityStoreError {
 
 /// Зашифрованные приватные ключи + открытые публичные ключи участника.
 ///
-/// `secret_blob` / `secret_signing_blob` — ciphertext (nonce || ciphertext
-/// || tag), зашифрованный ключом Android Keystore на стороне клиента.
-/// Rust-ядро не расшифровывает их — только хранит и отдаёт обратно.
+/// Все `secret_*` — ciphertext (nonce || ciphertext || tag), зашифрованный
+/// ключом Android Keystore на стороне клиента. Rust-ядро не расшифровывает
+/// их — только хранит и отдаёт обратно.
+///
+/// PQ-поля добавлены на этапе B (ML-KEM-768 + ML-DSA-65). Для старого
+/// keypair (до этапа B) PQ-поля пусты: клиент регенерирует PQ-пары и
+/// перезаписывает запись (см. migration в Kotlin-клиенте).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IdentityBlobs {
     /// Зашифрованный X25519 secret_key (nonce || ciphertext || tag).
@@ -63,6 +70,29 @@ pub struct IdentityBlobs {
     pub secret_signing_blob: Vec<u8>,
     /// Публичный ключ Ed25519 (открыто).
     pub public_signing_key: Vec<u8>,
+    /// Зашифрованный приватный seed ML-KEM (64 байта; этап B).
+    pub secret_kem_blob: Vec<u8>,
+    /// Публичный encapsulation key ML-KEM (открыто; этап B).
+    pub public_kem_key: Vec<u8>,
+    /// Зашифрованный приватный seed ML-DSA (32 байта; этап B).
+    pub secret_signing_pq_blob: Vec<u8>,
+    /// Публичный verifying key ML-DSA (открыто; этап B).
+    pub public_signing_key_pq: Vec<u8>,
+}
+
+/// Полный публичный набор ключей участника (этап B) — для peer store.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PeerPublicKeys {
+    /// Идентификатор участника.
+    pub peer_id: String,
+    /// Публичный ключ X25519 (32 байта).
+    pub x25519_public: Vec<u8>,
+    /// Публичный encapsulation key ML-KEM (1184 байта).
+    pub mlkem_public: Vec<u8>,
+    /// Публичный ключ Ed25519 (32 байта).
+    pub ed25519_public: Vec<u8>,
+    /// Публичный verifying key ML-DSA (1952 байта).
+    pub mldsa_public: Vec<u8>,
 }
 
 /// Хранилище identity keypair участника.
@@ -94,13 +124,19 @@ impl IdentityStore {
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO identity_keys
-             (id, secret_blob, public_key, secret_signing_blob, public_signing_key)
-             VALUES (1, ?1, ?2, ?3, ?4)",
+             (id, secret_blob, public_key, secret_signing_blob, public_signing_key,
+              secret_kem_blob, public_kem_key, secret_signing_pq_blob,
+              public_signing_key_pq)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 identities.secret_blob,
                 identities.public_key,
                 identities.secret_signing_blob,
-                identities.public_signing_key
+                identities.public_signing_key,
+                identities.secret_kem_blob,
+                identities.public_kem_key,
+                identities.secret_signing_pq_blob,
+                identities.public_signing_key_pq
             ],
         )?;
         Ok(())
@@ -112,7 +148,9 @@ impl IdentityStore {
     pub fn load_identities(&self) -> Result<Option<IdentityBlobs>, IdentityStoreError> {
         let conn = self.lock()?;
         let result: Result<IdentityBlobs, rusqlite::Error> = conn.query_row(
-            "SELECT secret_blob, public_key, secret_signing_blob, public_signing_key
+            "SELECT secret_blob, public_key, secret_signing_blob, public_signing_key,
+                    secret_kem_blob, public_kem_key, secret_signing_pq_blob,
+                    public_signing_key_pq
              FROM identity_keys WHERE id = 1",
             [],
             |row| {
@@ -121,6 +159,10 @@ impl IdentityStore {
                     public_key: row.get(1)?,
                     secret_signing_blob: row.get(2)?,
                     public_signing_key: row.get(3)?,
+                    secret_kem_blob: row.get(4)?,
+                    public_kem_key: row.get(5)?,
+                    secret_signing_pq_blob: row.get(6)?,
+                    public_signing_key_pq: row.get(7)?,
                 })
             },
         );
@@ -142,23 +184,81 @@ impl IdentityStore {
         Ok(count > 0)
     }
 
-    /// Сохраняет публичный ключ участника (этап 17, MLS): peer_id →
-    /// public_key (X25519, 32 байта). Используется для ECDH при шифровании DM.
+    /// Сохраняет полный публичный набор ключей участника (этап B):
+    /// peer_id → {x25519_pk, mlkem_ek, ed25519_pk, mldsa_vk}. Используется
+    /// для ECDH при шифровании DM и для инкапсуляции ML-KEM.
+    /// Перезаписывает существующий набор (обновление при повторном exchange).
+    pub fn save_peer_public_keys(
+        &self,
+        peer_id: &str,
+        keys: PeerPublicKeys,
+    ) -> Result<(), IdentityStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO peer_keys
+             (peer_id, public_key, mlkem_public, ed25519_public, mldsa_public)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                peer_id,
+                keys.x25519_public,
+                keys.mlkem_public,
+                keys.ed25519_public,
+                keys.mldsa_public
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Возвращает полный публичный набор ключей участника или `None`, если
+    /// ключи не найдены.
+    pub fn get_peer_public_keys(
+        &self,
+        peer_id: &str,
+    ) -> Result<Option<PeerPublicKeys>, IdentityStoreError> {
+        let conn = self.lock()?;
+        let result: Result<PeerPublicKeys, rusqlite::Error> = conn.query_row(
+            "SELECT peer_id, public_key, mlkem_public, ed25519_public, mldsa_public
+             FROM peer_keys WHERE peer_id = ?1",
+            params![peer_id],
+            |row| {
+                Ok(PeerPublicKeys {
+                    peer_id: row.get(0)?,
+                    x25519_public: row.get(1)?,
+                    mlkem_public: row.get(2)?,
+                    ed25519_public: row.get(3)?,
+                    mldsa_public: row.get(4)?,
+                })
+            },
+        );
+        match result {
+            Ok(keys) => Ok(Some(keys)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
+        }
+    }
+
+    /// Сохраняет только X25519-ключ участника (этап 17): peer_id →
+    /// public_key (X25519, 32 байта). Используется старым клиентом до
+    /// этапа B (ECDH без PQ). PQ-колонки заполняются пустыми.
     /// Перезаписывает существующий ключ (обновление при повторном exchange).
     pub fn save_peer_key(
         &self,
         peer_id: &str,
         public_key: &[u8],
     ) -> Result<(), IdentityStoreError> {
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO peer_keys (peer_id, public_key) VALUES (?1, ?2)",
-            params![peer_id, public_key],
-        )?;
-        Ok(())
+        self.save_peer_public_keys(
+            peer_id,
+            PeerPublicKeys {
+                peer_id: peer_id.to_owned(),
+                x25519_public: public_key.to_vec(),
+                mlkem_public: vec![],
+                ed25519_public: vec![],
+                mldsa_public: vec![],
+            },
+        )
     }
 
-    /// Возвращает публичный ключ участника или `None`, если ключ не найден.
+    /// Возвращает X25519-ключ участника или `None`, если ключ не найден.
     pub fn get_peer_key(&self, peer_id: &str) -> Result<Option<Vec<u8>>, IdentityStoreError> {
         let conn = self.lock()?;
         let result: Result<Vec<u8>, rusqlite::Error> = conn.query_row(
@@ -182,6 +282,82 @@ impl IdentityStore {
             .collect::<Result<Vec<String>, _>>()?;
         Ok(peers)
     }
+
+    /// Сохраняет KEM-секрет пары (этап B): participant_a/participant_b →
+    /// зашифрованный blob (ML-KEM общий секрет, nonce || ciphertext ||
+    /// tag, шифруется Android Keystore на стороне клиента).
+    ///
+    /// Ключ пары симметричен: оба участника хранят один и тот же секрет под
+    /// одним и тем же упорядоченным парным идентификатором (peer_a <=
+    /// peer_b). При повторном сохранении (новый exchange/ротация) —
+    /// перезапись.
+    pub fn save_dm_shared_secret(
+        &self,
+        participant_a: &str,
+        participant_b: &str,
+        secret_blob: &[u8],
+    ) -> Result<(), IdentityStoreError> {
+        let (first, second) = if participant_a <= participant_b {
+            (participant_a, participant_b)
+        } else {
+            (participant_b, participant_a)
+        };
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO dm_shared_secrets
+             (participant_a, participant_b, secret_blob) VALUES (?1, ?2, ?3)",
+            params![first, second, secret_blob],
+        )?;
+        Ok(())
+    }
+
+    /// Возвращает зашифрованный KEM-секрет пары или `None`, если секрет не
+    /// сохранялся.
+    pub fn get_dm_shared_secret(
+        &self,
+        participant_a: &str,
+        participant_b: &str,
+    ) -> Result<Option<Vec<u8>>, IdentityStoreError> {
+        let (first, second) = if participant_a <= participant_b {
+            (participant_a, participant_b)
+        } else {
+            (participant_b, participant_a)
+        };
+        let conn = self.lock()?;
+        let result: Result<Vec<u8>, rusqlite::Error> = conn.query_row(
+            "SELECT secret_blob FROM dm_shared_secrets
+             WHERE participant_a = ?1 AND participant_b = ?2",
+            params![first, second],
+            |row| row.get(0),
+        );
+        match result {
+            Ok(blob) => Ok(Some(blob)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
+        }
+    }
+
+    /// Удаляет KEM-секрет пары (этап B). Используется при ротации ключей
+    /// пары: старый секрет становится невалидным и не должен пережить
+    /// ротацию.
+    pub fn delete_dm_shared_secret(
+        &self,
+        participant_a: &str,
+        participant_b: &str,
+    ) -> Result<(), IdentityStoreError> {
+        let (first, second) = if participant_a <= participant_b {
+            (participant_a, participant_b)
+        } else {
+            (participant_b, participant_a)
+        };
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM dm_shared_secrets
+             WHERE participant_a = ?1 AND participant_b = ?2",
+            params![first, second],
+        )?;
+        Ok(())
+    }
 }
 
 impl IdentityStore {
@@ -201,17 +377,74 @@ impl IdentityStore {
                 secret_blob BLOB NOT NULL,
                 public_key BLOB NOT NULL,
                 secret_signing_blob BLOB NOT NULL,
-                public_signing_key BLOB NOT NULL
+                public_signing_key BLOB NOT NULL,
+                secret_kem_blob BLOB NOT NULL,
+                public_kem_key BLOB NOT NULL,
+                secret_signing_pq_blob BLOB NOT NULL,
+                public_signing_key_pq BLOB NOT NULL
              )",
             [],
         )?;
-        // Таблица публичных ключей других участников (этап 17, MLS):
-        // peer_id → public_key (X25519, 32 байта). Используется для ECDH
-        // при шифровании DM.
+        // Миграция БД этапа 17 (старые установки): добавляем PQ-колонки,
+        // если их ещё нет. Для новой БД все колонки уже есть в CREATE.
+        for column in [
+            "secret_kem_blob",
+            "public_kem_key",
+            "secret_signing_pq_blob",
+            "public_signing_key_pq",
+        ] {
+            let exists: bool = conn
+                .prepare(&format!(
+                    "SELECT COUNT(*) FROM pragma_table_info('identity_keys') WHERE name = '{column}'"
+                ))?
+                .query_row([], |row| row.get::<_, i64>(0))
+                .map(|n| n > 0)?;
+            if !exists {
+                conn.execute(
+                    &format!(
+                        "ALTER TABLE identity_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"
+                    ),
+                    [],
+                )?;
+            }
+        }
+        // Таблица публичных ключей других участников (этап 17, MLS; этап B):
+        // peer_id → полный набор публичных ключей. PQ-колонки пустые, если
+        // ключи получены в обмене v1.
         conn.execute(
             "CREATE TABLE IF NOT EXISTS peer_keys (
                 peer_id TEXT PRIMARY KEY,
-                public_key BLOB NOT NULL
+                public_key BLOB NOT NULL,
+                mlkem_public BLOB NOT NULL,
+                ed25519_public BLOB NOT NULL,
+                mldsa_public BLOB NOT NULL
+             )",
+            [],
+        )?;
+        for column in ["mlkem_public", "ed25519_public", "mldsa_public"] {
+            let exists: bool = conn
+                .prepare(&format!(
+                    "SELECT COUNT(*) FROM pragma_table_info('peer_keys') WHERE name = '{column}'"
+                ))?
+                .query_row([], |row| row.get::<_, i64>(0))
+                .map(|n| n > 0)?;
+            if !exists {
+                conn.execute(
+                    &format!(
+                        "ALTER TABLE peer_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"
+                    ),
+                    [],
+                )?;
+            }
+        }
+        // KEM-секреты пар DM (этап B): упорядоченная пара участников →
+        // зашифрованный ML-KEM общий секрет (Keystore на стороне клиента).
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS dm_shared_secrets (
+                participant_a TEXT NOT NULL,
+                participant_b TEXT NOT NULL,
+                secret_blob BLOB NOT NULL,
+                PRIMARY KEY (participant_a, participant_b)
              )",
             [],
         )?;
@@ -229,6 +462,20 @@ mod tests {
             public_key: vec![4; 32],
             secret_signing_blob: vec![5, 6, 7],
             public_signing_key: vec![8; 32],
+            secret_kem_blob: vec![9, 10, 11],
+            public_kem_key: vec![12; 1184],
+            secret_signing_pq_blob: vec![13, 14, 15],
+            public_signing_key_pq: vec![16; 1952],
+        }
+    }
+
+    fn peer_keys() -> PeerPublicKeys {
+        PeerPublicKeys {
+            peer_id: "alice".to_owned(),
+            x25519_public: vec![1u8; 32],
+            mlkem_public: vec![2u8; 1184],
+            ed25519_public: vec![3u8; 32],
+            mldsa_public: vec![4u8; 1952],
         }
     }
 
@@ -265,6 +512,26 @@ mod tests {
     }
 
     #[test]
+    fn peer_public_keys_roundtrip() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        store.save_peer_public_keys("alice", peer_keys()).expect("save");
+        let loaded = store
+            .get_peer_public_keys("alice")
+            .expect("get")
+            .expect("present");
+        assert_eq!(loaded, peer_keys());
+        assert!(store.get_peer_public_keys("bob").expect("get missing").is_none());
+        // save_peer_key затирает PQ-колонки пустыми (старый клиент).
+        store.save_peer_key("alice", &[7u8; 32]).expect("overwrite");
+        let overwritten = store
+            .get_peer_public_keys("alice")
+            .expect("get")
+            .expect("present");
+        assert_eq!(overwritten.x25519_public, vec![7u8; 32]);
+        assert!(overwritten.mlkem_public.is_empty());
+    }
+
+    #[test]
     fn list_peers_returns_sorted() {
         let store = IdentityStore::open(":memory:").expect("open");
         let key = vec![1u8; 32];
@@ -272,5 +539,48 @@ mod tests {
         store.save_peer_key("alice", &key).expect("save alice");
         let peers = store.list_peers().expect("list");
         assert_eq!(peers, vec!["alice".to_string(), "bob".to_string()]);
+    }
+
+    #[test]
+    fn dm_shared_secret_roundtrip() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        let secret = vec![0xAAu8; 48];
+        assert!(store.get_dm_shared_secret("alice", "bob").expect("get").is_none());
+        store
+            .save_dm_shared_secret("alice", "bob", &secret)
+            .expect("save");
+        let loaded = store
+            .get_dm_shared_secret("alice", "bob")
+            .expect("get")
+            .expect("present");
+        assert_eq!(loaded, secret);
+        // Порядок участников в паре не важен (симметричный ключ пары).
+        let loaded_rev = store
+            .get_dm_shared_secret("bob", "alice")
+            .expect("get rev")
+            .expect("present rev");
+        assert_eq!(loaded_rev, secret);
+        // Перезапись (новая ротация) обновляет секрет.
+        let new_secret = vec![0xBBu8; 48];
+        store
+            .save_dm_shared_secret("alice", "bob", &new_secret)
+            .expect("overwrite");
+        let overwritten = store
+            .get_dm_shared_secret("alice", "bob")
+            .expect("get")
+            .expect("present");
+        assert_eq!(overwritten, new_secret);
+    }
+
+    #[test]
+    fn delete_dm_shared_secret() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        store
+            .save_dm_shared_secret("alice", "bob", &[0xAAu8; 48])
+            .expect("save");
+        store
+            .delete_dm_shared_secret("bob", "alice")
+            .expect("delete");
+        assert!(store.get_dm_shared_secret("alice", "bob").expect("get").is_none());
     }
 }

@@ -57,6 +57,10 @@ pub struct GroupCredentials {
     pub password: String,
     /// Эпоха ключа (0 — начальная; растёт при ротации).
     pub epoch: u32,
+    /// PQ-секрет эпохи группы (32 байта; этап B, звезда). Пустой, если
+    /// группа создана до этапа B (тогда PQ-ключ группы не выводится —
+    /// клиент регенерирует секрет при ротации).
+    pub pq_secret: Vec<u8>,
 }
 
 /// Хранилище учётных данных групп (раздел 7).
@@ -100,7 +104,7 @@ impl GroupVault {
     pub fn get(&self, group_id: &str) -> Result<Option<GroupCredentials>, GroupVaultError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT group_id, password, epoch FROM group_credentials WHERE group_id = ?1",
+            "SELECT group_id, password, epoch, pq_secret FROM group_credentials WHERE group_id = ?1",
         )?;
         let mut rows = stmt.query(params![group_id])?;
         match rows.next()? {
@@ -108,18 +112,42 @@ impl GroupVault {
                 group_id: row.get(0)?,
                 password: row.get(1)?,
                 epoch: row.get::<_, i64>(2)? as u32,
+                pq_secret: row.get(3)?,
             })),
             None => Ok(None),
         }
     }
 
     /// Обновляет эпоху ключа группы (ротация пароля/состава, раздел 3).
+    /// При смене эпохи PQ-секрет сбрасывается в пустой: новый секрет
+    /// эпохи клиент должен получить (welcome DM или QR) и сохранить через
+    /// [`set_pq_secret`](Self::set_pq_secret).
     pub fn set_epoch(&self, group_id: &str, epoch: u32) -> Result<(), GroupVaultError> {
         let conn = self.lock()?;
         conn.execute(
-            "UPDATE group_credentials SET epoch = ?1 WHERE group_id = ?2",
+            "UPDATE group_credentials SET epoch = ?1, pq_secret = x'' WHERE group_id = ?2",
             params![epoch as i64, group_id],
         )?;
+        Ok(())
+    }
+
+    /// Сохраняет PQ-секрет эпохи группы (этап B). Вызывается клиентом при
+    /// получении секрета (welcome DM / QR) и при ротации.
+    pub fn set_pq_secret(
+        &self,
+        group_id: &str,
+        pq_secret: &[u8],
+    ) -> Result<(), GroupVaultError> {
+        let conn = self.lock()?;
+        let changed = conn.execute(
+            "UPDATE group_credentials SET pq_secret = ?1 WHERE group_id = ?2",
+            params![pq_secret, group_id],
+        )?;
+        if changed == 0 {
+            return Err(GroupVaultError::Database(format!(
+                "group not found: {group_id}"
+            )));
+        }
         Ok(())
     }
 
@@ -166,10 +194,24 @@ impl GroupVault {
             "CREATE TABLE IF NOT EXISTS group_credentials (
                 group_id TEXT PRIMARY KEY,
                 password TEXT NOT NULL,
-                epoch INTEGER NOT NULL
+                epoch INTEGER NOT NULL,
+                pq_secret BLOB NOT NULL
              )",
             [],
         )?;
+        // Миграция БД до этапа B: добавляем pq_secret, если его ещё нет.
+        let exists: bool = conn
+            .prepare(
+                "SELECT COUNT(*) FROM pragma_table_info('group_credentials') WHERE name = 'pq_secret'",
+            )?
+            .query_row([], |row| row.get::<_, i64>(0))
+            .map(|n| n > 0)?;
+        if !exists {
+            conn.execute(
+                "ALTER TABLE group_credentials ADD COLUMN pq_secret BLOB NOT NULL DEFAULT x''",
+                [],
+            )?;
+        }
         Ok(())
     }
 }
@@ -195,6 +237,8 @@ mod tests {
         assert_eq!(creds.group_id, "group-1");
         assert_eq!(creds.password, "secret");
         assert_eq!(creds.epoch, 0);
+        // PQ-секрет по умолчанию пуст (этап B секреты приходят отдельно).
+        assert!(creds.pq_secret.is_empty());
     }
 
     #[test]
@@ -214,12 +258,26 @@ mod tests {
     }
 
     #[test]
-    fn set_epoch_updates_epoch() {
+    fn set_epoch_updates_epoch_and_resets_pq_secret() {
         let vault = vault();
         vault.save("group-1", "secret", 0).expect("save");
+        vault
+            .set_pq_secret("group-1", &[0x11u8; 32])
+            .expect("set pq secret");
+        let creds = vault.get("group-1").expect("get").expect("present");
+        assert_eq!(creds.pq_secret, vec![0x11u8; 32]);
+        // Ротация эпохи сбрасывает PQ-секрет: секрет новой эпохи клиент
+        // должен получить заново.
         vault.set_epoch("group-1", 5).expect("set epoch");
         let creds = vault.get("group-1").expect("get").expect("present");
         assert_eq!(creds.epoch, 5);
+        assert!(creds.pq_secret.is_empty());
+    }
+
+    #[test]
+    fn set_pq_secret_missing_group_errors() {
+        let vault = vault();
+        assert!(vault.set_pq_secret("nope", &[0u8; 32]).is_err());
     }
 
     #[test]
