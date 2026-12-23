@@ -73,4 +73,6 @@
     <string name="settings_save_failed">Could not save limits</string>
     <!-- Синхронизация состояния группы (этап 2, spec §7): ротация ключа. -->
     <string name="chat_rotate_key">Rotate group key</string>
+    <!-- Постквантовая ротация ключа группы (этап B): PQ-секрет эпохи. -->
+    <string name="chat_rotate_key_pq">Rotate post-quantum group key</string>
 </resources>

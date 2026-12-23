@@ -87,17 +87,27 @@ import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.decodeVoiceNote
 import com.hive.messenger.core.deriveGroupKey
+import com.hive.messenger.core.deriveGroupKeyPq
+import com.hive.messenger.core.unwrapGroupSecretForMember
+import com.hive.messenger.core.deriveDmKeyHybrid
+import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
-import com.hive.messenger.core.deriveDmKeyEcdh
 import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.IdentityStore
+import com.hive.messenger.core.IdentityBlobs
+import com.hive.messenger.core.PeerPublicKeys
+import com.hive.messenger.core.PublicKeys
+import com.hive.messenger.core.ParsedPublicKeyExchange
 import com.hive.messenger.core.IdentityKeyPair
-import com.hive.messenger.core.buildPublicKeyExchangePayload
-import com.hive.messenger.core.parsePublicKeyExchangePayload
+import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
+import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
 import com.hive.messenger.core.encryptMessage
+import com.hive.messenger.core.generateGroupEpochSecret
+import com.hive.messenger.core.mlKemEncapsulate
+import com.hive.messenger.core.mlKemDecapsulate
 import com.hive.messenger.core.parseGroupKeyRotatePayload
 import com.hive.messenger.core.route
 import kotlinx.coroutines.CoroutineScope
@@ -134,6 +144,8 @@ class ChatState(
     private val cameraPermissionGranted: () -> Boolean = { true },
     private val identityStore: IdentityStore? = null,
     private val identityKeyPair: IdentityKeyPair? = null,
+    private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
+    private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
     /** Идентификатор текущего устройства в mesh. TODO(этап 4): настоящий
      *  peer_id из конфигурации устройства (spec §2.3). */
@@ -164,15 +176,28 @@ class ChatState(
             groupVault?.get(chatId)
         } catch (_: Exception) {
             null
-        }
-        if (creds != null) {
-            return try {
+        } ?: return null
+        // PQ-группа (этап B): если в vault есть секрет эпохи — ключ
+        // выводится из (password ‖ pq_secret), иначе (старая группа) —
+        // только из пароля.
+        return if (creds.pqSecret.isNotEmpty()) {
+            try {
+                deriveGroupKeyPq(
+                    creds.password,
+                    chatId,
+                    creds.epoch.toUInt(),
+                    java.nio.ByteBuffer.wrap(creds.pqSecret),
+                )
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            try {
                 deriveGroupKey(chatId, creds.epoch.toUInt(), creds.password)
             } catch (_: Exception) {
                 null
             }
         }
-        return null
     }
 
     /** Сбрасывает кэш ключа группы: при смене эпохи ([MessageType.GROUP_KEY_ROTATE])
@@ -205,65 +230,241 @@ class ChatState(
         }
     }
 
-    /** Ключ пары DM: ECDH из личных ключей участников (этап 17, MLS).
-     *  Только ECDH: если public_key партнёра нет в [IdentityStore] — DM не
-     *  шифруется (ключ ещё exchanging). Пароль группы не участвует.
-     *
-     *  Параметры: [me] — мой peer_id, [peer] — peer_id партнёра.
-     *  Возвращает null, если ECDH невозможен (нет ключа партнёра).
-     *
-     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer. */
-    private fun pairKey(me: String, peer: String): ByteArray? {
-        // ECDH: мой secret_key + public_key партнёра.
-        val mySecret = identityKeyPair?.secretKey ?: return null
-        val theirPublic = try {
-            identityStore?.getPeerKey(peer)
+    /** Возвращает KEM-секрет пары (me, peer) из кэша [IdentityStore] или
+     *  null, если пара ещё не установлена. Секрет хранится зашифрованным
+     *  Keystore-ключом устройства (keystoreEncrypt/Decrypt — лямбды из
+     *  MainActivity). */
+    private fun cachedDmSharedSecret(me: String, peer: String): ByteArray? {
+        val store = identityStore ?: return null
+        val blob = try {
+            store.getDmSharedSecret(me, peer)
         } catch (_: Exception) {
             null
         } ?: return null
-        val shared = try {
-            deriveSharedSecret(
-                java.nio.ByteBuffer.wrap(mySecret),
-                java.nio.ByteBuffer.wrap(theirPublic),
-            )
-        } catch (_: Exception) {
-            return null
-        }
-        val ecdhKey = try {
-            deriveDmKeyEcdh(
-                java.nio.ByteBuffer.wrap(shared),
-                dmGroupId,
-                dmEpoch,
-                me,
-                peer,
-            )
-        } catch (_: Exception) {
-            return null
-        }
-        return ecdhKey
-    }
-
-    /** Шифрует DM ключом пары (spec §7): payload заменяется зашифрованным
-     *  пакетом, метаданные (id, sender, recipient) остаются открытыми.
-     *  Ключ пары: (me, peer). Возвращает null, если ECDH невозможен
-     *  (нет ключа партнёра) — DM не отправляется открытым текстом. */
-    private fun encryptDm(message: Message): Message? {
-        val peer = message.recipient
-        val key = pairKey(selfPeerId, peer) ?: return null
         return try {
-            encryptMessage(message, java.nio.ByteBuffer.wrap(key))
+            keystoreDecrypt(blob)
         } catch (_: Exception) {
             null
         }
     }
 
-    /** Дешифрует DM ключом пары (spec §7). Ключ пары: (me, sender).
-     *  При ошибке (нет ключа пары, повреждён пакет) сообщение отбрасывается
-     *  вызывающим кодом. */
+    /** Сохраняет KEM-секрет пары (me, peer) в [IdentityStore] (зашифрованным
+     *  Keystore-ключом устройства). */
+    private fun saveDmSharedSecret(me: String, peer: String, pqSecret: ByteArray) {
+        val store = identityStore ?: return
+        try {
+            store.saveDmSharedSecret(
+                me,
+                peer,
+                java.nio.ByteBuffer.wrap(keystoreEncrypt(pqSecret)),
+            )
+        } catch (_: Exception) {
+            // Ошибка сохранения: секрет не персистентен; при следующем
+            // сообщении пара будет переустановлена (инкапсуляция повторится).
+        }
+    }
+
+    /** Выводит ключ пары из классического (X25519) и PQ (ML-KEM) секретов.
+     *  Возвращает null, если входные секреты невалидны. */
+    private fun derivePairKey(
+        mySecret: ByteArray,
+        peerKeys: PeerPublicKeys,
+        pqSecret: ByteArray,
+        peer: String,
+    ): ByteArray? {
+        val classical = try {
+            deriveSharedSecret(
+                java.nio.ByteBuffer.wrap(mySecret),
+                java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+            )
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return if (peerKeys.mlkemPublic.isEmpty()) {
+            // Старый участник (обмен v1): только ECDH-ключ, без PQ.
+            try {
+                deriveDmKeyEcdh(
+                    java.nio.ByteBuffer.wrap(classical),
+                    dmGroupId,
+                    dmEpoch,
+                    selfPeerId,
+                    peer,
+                )
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            try {
+                deriveDmKeyHybrid(
+                    java.nio.ByteBuffer.wrap(classical),
+                    java.nio.ByteBuffer.wrap(pqSecret),
+                    dmGroupId,
+                    dmEpoch,
+                    selfPeerId,
+                    peer,
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    /** Устанавливает пару DM (me, peer): возвращает (ciphertext или null,
+     *  ключ пары). null в паре — ключ уже установлен (кэш есть), ciphertext
+     *  не нужен; при первой инкапсуляции ciphertext возвращается для кадра.
+     *  null — пара не установлена (нет ключа партнёра). */
+    private fun establishDmPair(
+        mySecret: ByteArray,
+        peerKeys: PeerPublicKeys,
+        peer: String,
+    ): Pair<ByteArray?, ByteArray>? {
+        val cached = cachedDmSharedSecret(selfPeerId, peer)
+        if (cached != null) {
+            val key = derivePairKey(mySecret, peerKeys, cached, peer) ?: return null
+            return Pair(null, key)
+        }
+        // Пара ещё не установлена: инкапсуляция под ML-KEM-ключ партнёра.
+        if (peerKeys.mlkemPublic.isEmpty()) {
+            // Старый участник (обмен v1): чистый ECDH-ключ.
+            val classical = try {
+                deriveSharedSecret(
+                    java.nio.ByteBuffer.wrap(mySecret),
+                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+                )
+            } catch (_: Exception) {
+                return null
+            }
+            val key = try {
+                deriveDmKeyEcdh(
+                    java.nio.ByteBuffer.wrap(classical),
+                    dmGroupId,
+                    dmEpoch,
+                    selfPeerId,
+                    peer,
+                )
+            } catch (_: Exception) {
+                return null
+            }
+            return Pair(null, key)
+        }
+        val enc = try {
+            mlKemEncapsulate(java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic))
+        } catch (_: Exception) {
+            return null
+        }
+        saveDmSharedSecret(selfPeerId, peer, enc.sharedSecret)
+        val key = derivePairKey(mySecret, peerKeys, enc.sharedSecret, peer) ?: return null
+        return Pair(enc.ciphertext, key)
+    }
+
+    /** Гибридный ключ пары DM (этап B): классический X25519 + постквантовый
+     *  ML-KEM (Signal-подход, «сигнальный» обмен ciphertext'ом).
+     *
+     *  Порядок установки пары:
+     *  1. KEM-секрет уже есть в [IdentityStore] → берём из кэша.
+     *  2. Нет кэша, но есть ML-KEM-публичный ключ партнёра → инкапсуляция
+     *     ([mlKemEncapsulate]), сохраняем общий секрет, возвращаем его;
+     *     ciphertext отправитель включает в кадр DM (флаг 1).
+     *  3. Нет ни кэша, ни ключа партнёра (обмен ещё не прошёл) → null
+     *     (DM не шифруется и не отправляется открытым текстом).
+     *
+     *  Для старого участника (обмен v1, без ML-KEM) используется чистый
+     *  ECDH-ключ ([deriveDmKeyEcdh]) — обратная совместимость.
+     *
+     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer. */
+    private fun pairKey(me: String, peer: String): ByteArray? {
+        val mySecret = identityKeyPair?.secretKey ?: return null
+        val peerKeys = try {
+            identityStore?.getPeerPublicKeys(peer)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        // Ключ пары: гибридный (X25519 + ML-KEM) или чистый ECDH (старый
+        // участник). При первой инкапсуляции возвращаем и ciphertext.
+        val pair = establishDmPair(mySecret, peerKeys, peer) ?: return null
+        return pair.second
+    }
+
+    /** Формирует кадр DM: [флаг:u8][ML-KEM ciphertext (1088 Б), если флаг=1]
+     *  [AES-GCM пакет]. Флаг=1 — первый DM пары: получатель дешифрует
+     *  ciphertext своим приватным ML-KEM ключом и сохраняет общий секрет
+     *  (дальнейшие DM пары идут с флагом=0 — ключ уже установлен). */
+    private fun encryptDm(message: Message): Message? {
+        val peer = message.recipient
+        val mySecret = identityKeyPair?.secretKey ?: return null
+        val peerKeys = try {
+            identityStore?.getPeerPublicKeys(peer)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        // Ключ пары: гибридный (X25519 + ML-KEM) или чистый ECDH (старый
+        // участник). При первой инкапсуляции возвращаем и ciphertext.
+        val pair = establishDmPair(mySecret, peerKeys, peer) ?: return null
+        val (ct, key) = pair
+        val body = try {
+            encryptMessage(message, java.nio.ByteBuffer.wrap(key))
+        } catch (_: Exception) {
+            return null
+        }
+        val frame = ByteArray(1 + (ct?.size ?: 0) + body.size)
+        frame[0] = if (ct != null) 1 else 0
+        var offset = 1
+        if (ct != null) {
+            ct.copyInto(frame, offset)
+            offset += ct.size
+        }
+        body.copyInto(frame, offset)
+        return Message(
+            id = message.id,
+            sender = message.sender,
+            recipient = message.recipient,
+            messageType = message.messageType,
+            priority = message.priority,
+            payload = frame,
+            sizeBytes = frame.size.toULong(),
+            forwardedFrom = message.forwardedFrom,
+        )
+    }
+
+    /** Дешифрует DM из кадра [encryptDm]: флаг=1 → дешифрует ciphertext своим
+     *  приватным ML-KEM ключом и сохраняет общий секрет пары; флаг=0 → берёт
+     *  секрет из кэша. При ошибке (повреждение, чужой ключ) сообщение
+     *  отбрасывается вызывающим кодом. */
     private fun tryDecryptDm(message: Message): Message? {
-        val key = pairKey(selfPeerId, message.sender) ?: return null
+        val peer = message.sender
+        val frame = message.payload
+        if (frame.isEmpty()) return null
+        val mySecret = identityKeyPair?.secretKey ?: return null
+        val peerKeys = try {
+            identityStore?.getPeerPublicKeys(peer)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val hasKem = frame[0] == 1.toByte()
+        // Ключ пары: гибридный (X25519 + ML-KEM) или чистый ECDH (старый
+        // участник). При flag=1 дешифруем ciphertext и сохраняем секрет.
+        val key: ByteArray
+        if (hasKem) {
+            if (frame.size < 1 + 1088 + 12 + 16) return null
+            val ct = frame.copyOfRange(1, 1 + 1088)
+            val secret = try {
+                mlKemDecapsulate(
+                    java.nio.ByteBuffer.wrap(identityKeyPair!!.secretKemSeed),
+                    java.nio.ByteBuffer.wrap(ct),
+                )
+            } catch (_: Exception) {
+                return null
+            }
+            saveDmSharedSecret(selfPeerId, peer, secret)
+            key = derivePairKey(mySecret, peerKeys, secret, peer) ?: return null
+        } else {
+            val secret = cachedDmSharedSecret(selfPeerId, peer) ?: return null
+            key = derivePairKey(mySecret, peerKeys, secret, peer) ?: return null
+        }
+        val bodyStart = if (hasKem) 1 + 1088 else 1
+        val body = message.copy(payload = frame.copyOfRange(bodyStart, frame.size))
         return try {
-            decryptMessage(message, java.nio.ByteBuffer.wrap(key))
+            decryptMessage(body, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
             null
         }
@@ -781,38 +982,55 @@ class ChatState(
     }
 
     /** Обрабатывает обмен публичными ключами ([MessageType.PUBLIC_KEY_EXCHANGE],
-     *  этап 17, MLS): извлекает public_key отправителя из payload и сохраняет
-     *  в [IdentityStore] для ECDH-шифрования DM. Payload невалиден или нет
-     *  [IdentityStore] — тихий пропуск. */
+     *  этап B): извлекает полный публичный набор ключей отправителя из payload
+     *  формата v2 (X25519 + ML-KEM + Ed25519 + ML-DSA) и сохраняет в
+     *  [IdentityStore]. Формат v1 (только X25519, без PQ) сохраняется через
+     *  [IdentityStore.savePeerKey] — обратная совместимость. Payload невалиден
+     *  или нет [IdentityStore] — тихий пропуск. */
     private fun handlePublicKeyExchange(message: Message) {
         val store = identityStore ?: return
-        val publicKey = try {
-            parsePublicKeyExchangePayload(java.nio.ByteBuffer.wrap(message.payload))
+        val parsed = try {
+            parsePublicKeyExchange(java.nio.ByteBuffer.wrap(message.payload))
         } catch (_: Exception) {
             null
         } ?: return
+        val keys = parsed.publicKeys
         try {
-            store.savePeerKey(message.sender, java.nio.ByteBuffer.wrap(publicKey))
+            if (keys.mlkemPublic.isEmpty()) {
+                // Старый формат v1: только X25519 (без PQ-материала).
+                store.savePeerKey(message.sender, java.nio.ByteBuffer.wrap(keys.x25519Public))
+            } else {
+                store.savePeerPublicKeys(
+                    message.sender,
+                    PeerPublicKeys(
+                        peerId = message.sender,
+                        x25519Public = keys.x25519Public,
+                        mlkemPublic = keys.mlkemPublic,
+                        ed25519Public = keys.ed25519Public,
+                        mldsaPublic = keys.mldsaPublic,
+                    ),
+                )
+            }
         } catch (_: Exception) {
             // Ошибка сохранения: ключ не сохранён; DM с этим участником
             // не будет зашифрован (ECDH невозможен без ключа партнёра).
         }
     }
 
-    /** Отправляет свой публичный ключ X25519 всем участникам группы
-     *  ([MessageType.PUBLIC_KEY_EXCHANGE], этап 17, MLS). Вызывается при
-     *  первом открытии чата (когда transport доступен). Payload —
-     *  [public_key (32) || public_signing_key (32) || signature (64)];
-     *  подпись Ed25519 защищает от подмены public_key в mesh. Шифруется
-     *  ключом группы (как обычные сообщения). */
+    /** Отправляет полный публичный набор ключей всем участникам группы
+     *  ([MessageType.PUBLIC_KEY_EXCHANGE], этап B). Вызывается при первом
+     *  открытии чата (когда transport доступен). Payload формата v2 —
+     *  [buildPublicKeyExchangePayloadV2]: [x25519_pk || mlkem_ek || ed25519_pk
+     *  || mldsa_vk || sig_ed25519 || sig_mldsa]; обе подписи (Ed25519 и
+     *  ML-DSA) защищают от подмены ключей в mesh. Шифруется ключом группы
+     *  (как обычные сообщения). */
     fun sendPublicKeyExchange() {
         val keyPair = identityKeyPair ?: return
+        // Формат v2 (этап B): полный набор ключей (X25519 + ML-KEM + Ed25519
+        // + ML-DSA) с двойной подписью — аутентификация обмена на уровне
+        // обоих наборов алгоритмов.
         val payload = try {
-            buildPublicKeyExchangePayload(
-                java.nio.ByteBuffer.wrap(keyPair.publicKey),
-                java.nio.ByteBuffer.wrap(keyPair.publicSigningKey),
-                java.nio.ByteBuffer.wrap(keyPair.secretSigningKey),
-            )
+            buildPublicKeyExchangePayloadV2(keyPair)
         } catch (_: Exception) {
             return
         }
@@ -885,6 +1103,15 @@ class ChatState(
             null
         } ?: return null
         val newEpoch = creds.epoch + 1u
+        // PQ-ротация (этап B): генерируем секрет эпохи группы и сохраняем его
+        // в vault; старый pq_secret (если был) становится невалидным. Секрет
+        // эпохи доставляется участникам зашифрованным под их ML-KEM ключ
+        // (звезда) — см. sendEpochSecretsToMembers.
+        val epochSecret = try {
+            generateGroupEpochSecret()
+        } catch (_: Exception) {
+            null
+        }
         // payload = JSON {"epoch": N} (build_group_key_rotate_payload).
         val payload = try {
             buildGroupKeyRotatePayload(newEpoch)
@@ -907,12 +1134,23 @@ class ChatState(
         } catch (_: Exception) {
             return null
         }
-        // (2) Обновляем эпоху в vault и сбрасываем кэш — новые сообщения
+        // (2) Обновляем эпоху в vault (set_epoch сбрасывает pq_secret) и
+        // сохраняем новый секрет эпохи; сбрасываем кэш — новые сообщения
         // шифруются уже новым ключом.
         try {
             groupVault?.setEpoch(chatId, newEpoch)
         } catch (_: Exception) {
             return null
+        }
+        if (epochSecret != null) {
+            try {
+                groupVault?.setPqSecret(
+                    chatId,
+                    java.nio.ByteBuffer.wrap(epochSecret),
+                )
+            } catch (_: Exception) {
+                return null
+            }
         }
         invalidateGroupKey()
         // (3) Служебное: не в ленту, прямо в очередь.
@@ -922,7 +1160,51 @@ class ChatState(
             return null
         }
         drain()
+        // (4) PQ-ротация: доставляем секрет эпохи участникам зашифрованным
+        // под их ML-KEM ключ (звезда). Без секрета участники не смогут
+        // вывести новый PQ-ключ группы.
+        if (epochSecret != null) {
+            sendEpochSecretsToMembers(epochSecret, newEpoch)
+        }
         return newEpoch
+    }
+
+    /** Доставляет секрет эпохи группы участникам зашифрованным под их
+     *  ML-KEM публичные ключи (звезда, этап B): каждый участник получает
+     *  [wrapGroupSecretForMember]-упакованный секрет своим DM. Секрет эпохи
+     *  нужен для вывода PQ-ключа группы ([deriveGroupKeyPq]). */
+    private fun sendEpochSecretsToMembers(epochSecret: ByteArray, epoch: UInt) {
+        val peers = try {
+            identityStore?.listPeers()
+        } catch (_: Exception) {
+            emptyList()
+        } ?: return
+        for (peer in peers) {
+            val peerKeys = try {
+                identityStore?.getPeerPublicKeys(peer)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (peerKeys.mlkemPublic.isEmpty()) continue
+            val memberSecret = try {
+                mlKemEncapsulate(java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic))
+            } catch (_: Exception) {
+                continue
+            }
+            val wrapped = try {
+                wrapGroupSecretForMember(
+                    java.nio.ByteBuffer.wrap(epochSecret),
+                    java.nio.ByteBuffer.wrap(memberSecret.sharedSecret),
+                    chatId,
+                    epoch,
+                )
+            } catch (_: Exception) {
+                continue
+            }
+            // Секрет эпохи доставляется DM-сообщением: получатель дешифрует
+            // его своим приватным ML-KEM ключом и сохраняет pq_secret в vault.
+            sendDm(peer, wrapped)
+        }
     }
 
     /** Обрабатывает входящее DM ([MessageType.DIRECT]): дешифрует ключом
@@ -988,6 +1270,8 @@ fun rememberChatState(
     cameraPermissionGranted: () -> Boolean = { true },
     identityStore: IdentityStore? = null,
     identityKeyPair: IdentityKeyPair? = null,
+    keystoreEncrypt: (ByteArray) -> ByteArray = { it },
+    keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ): ChatState {
     return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair) {
         ChatState(
@@ -1003,6 +1287,8 @@ fun rememberChatState(
             cameraPermissionGranted = cameraPermissionGranted,
             identityStore = identityStore,
             identityKeyPair = identityKeyPair,
+            keystoreEncrypt = keystoreEncrypt,
+            keystoreDecrypt = keystoreDecrypt,
         )
     }
 }

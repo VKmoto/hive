@@ -44,7 +44,7 @@
 use getrandom::fill;
 use ml_dsa::{KeyExport, MlDsa65, Signer, SigningKey, Verifier, VerifyingKey};
 use ml_kem::{
-    kem::{Decapsulate, Encapsulate, KeyExport},
+    kem::{Decapsulate, Encapsulate},
     DecapsulationKey, EncapsulationKey, MlKem768,
 };
 

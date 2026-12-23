@@ -38,6 +38,7 @@ import com.hive.messenger.core.Group
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.QrMatrix
 import com.hive.messenger.core.createInvite
+import com.hive.messenger.core.generateGroupEpochSecret
 import com.hive.messenger.core.generateInviteQr
 
 /**
@@ -81,6 +82,16 @@ class CreateGroupState(
             error = null
             // Сохраняем учётные данные для вывода ключа шифрования.
             vault?.save(group.groupId(), pwd, group.epoch().toUInt())
+            // PQ-ротация (этап B): генерируем секрет эпохи и сохраняем в vault.
+            // Секрет доставляется участникам при первой ротации (звезда) или
+            // при входе нового участника (через existing members).
+            try {
+                val epochSecret = generateGroupEpochSecret()
+                vault?.setPqSecret(group.groupId(), java.nio.ByteBuffer.wrap(epochSecret))
+            } catch (_: Exception) {
+                // Ошибка генерации PQ-секрета: группа остаётся на классическом
+                // ключе (старый путь). PQ-ротация будет доступна позже.
+            }
         } catch (e: Exception) {
             error = CreateGroupError.Failed
         }

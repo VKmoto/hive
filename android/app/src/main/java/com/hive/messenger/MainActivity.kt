@@ -69,6 +69,8 @@ import com.hive.messenger.core.IdentityStore
 import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.generateIdentityKeypair
+import com.hive.messenger.core.generateMlKemKeypair
+import com.hive.messenger.core.generateMlDsaKeypair
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
@@ -283,6 +285,10 @@ fun RoyApp() {
         }
     }
 
+    // Keystore-ключ устройства: используется для шифрования приватных ключей
+    // в [IdentityStore] и KEM-секретов пар в [dmStore] (dm_shared_secrets).
+    val keystoreKey = remember { getOrCreateKeystoreSecretKey() }
+
     val chatState = rememberChatState(
         storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
         micPermissionGranted = { micPermissionGranted },
@@ -291,6 +297,8 @@ fun RoyApp() {
         cameraPermissionGranted = { cameraPermissionGranted },
         identityStore = identityStore,
         identityKeyPair = identityKeyPair,
+        keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
+        keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
     )
     val createGroupState = rememberCreateGroupState(groupVault)
     val joinGroupState = rememberJoinGroupState(groupVault)
@@ -611,17 +619,57 @@ private fun keystoreDecrypt(key: javax.crypto.SecretKey, blob: ByteArray): ByteA
 /** Загружает существующий keypair или генерирует новый. Приватные ключи
  *  шифруются Keystore-ключом перед записью в [IdentityStore]; в БД хранятся
  *  только ciphertext-блобы. Возвращает [IdentityKeyPair] с plaintext
- *  приватными ключами (только в памяти процесса). */
+ *  приватными ключами (только в памяти процесса).
+ *
+ *  Миграция PQ (этап B): если у загруженной записи PQ-поля пусты (старый
+ *  keypair до этапа B), генерируются ML-KEM/ML-DSA пары и запись
+ *  перезаписывается, СОХРАНЯЯ классические ключи (X25519/Ed25519) — полная
+ *  регенерация сломала бы расшифровку старых DM. */
 private fun loadOrCreateIdentityKeyPair(store: IdentityStore): IdentityKeyPair {
     val keystoreKey = getOrCreateKeystoreSecretKey()
     store.loadIdentities()?.let { blobs ->
         val secret = keystoreDecrypt(keystoreKey, blobs.secretBlob)
         val signing = keystoreDecrypt(keystoreKey, blobs.secretSigningBlob)
+        // PQ-миграция: если PQ-поля пусты — старый keypair (до этапа B).
+        if (blobs.publicKemKey.isEmpty() || blobs.publicSigningKeyPq.isEmpty()) {
+            // Генерируем PQ-пары, сохраняем классические ключи без изменений.
+            val kem = generateMlKemKeypair()
+            val dsa = generateMlDsaKeypair()
+            store.saveIdentities(
+                IdentityBlobs(
+                    secretBlob = blobs.secretBlob,
+                    publicKey = blobs.publicKey,
+                    secretSigningBlob = blobs.secretSigningBlob,
+                    publicSigningKey = blobs.publicSigningKey,
+                    secretKemBlob = keystoreEncrypt(keystoreKey, kem.secretSeed),
+                    publicKemKey = kem.publicKey,
+                    secretSigningPqBlob = keystoreEncrypt(keystoreKey, dsa.secretSeed),
+                    publicSigningKeyPq = dsa.publicKey,
+                )
+            )
+            return IdentityKeyPair(
+                secretKey = secret,
+                publicKey = blobs.publicKey,
+                secretSigningKey = signing,
+                publicSigningKey = blobs.publicSigningKey,
+                secretKemSeed = kem.secretSeed,
+                publicKemKey = kem.publicKey,
+                secretSigningKeyPq = dsa.secretSeed,
+                publicSigningKeyPq = dsa.publicKey,
+            )
+        }
+        // PQ-поля заполнены — загружаем все 8 полей.
+        val kemSecret = keystoreDecrypt(keystoreKey, blobs.secretKemBlob)
+        val dsaSecret = keystoreDecrypt(keystoreKey, blobs.secretSigningPqBlob)
         return IdentityKeyPair(
             secretKey = secret,
             publicKey = blobs.publicKey,
             secretSigningKey = signing,
             publicSigningKey = blobs.publicSigningKey,
+            secretKemSeed = kemSecret,
+            publicKemKey = blobs.publicKemKey,
+            secretSigningKeyPq = dsaSecret,
+            publicSigningKeyPq = blobs.publicSigningKeyPq,
         )
     }
     // Генерируем новый keypair и сохраняем зашифрованным.
@@ -632,6 +680,10 @@ private fun loadOrCreateIdentityKeyPair(store: IdentityStore): IdentityKeyPair {
             publicKey = kp.publicKey,
             secretSigningBlob = keystoreEncrypt(keystoreKey, kp.secretSigningKey),
             publicSigningKey = kp.publicSigningKey,
+            secretKemBlob = keystoreEncrypt(keystoreKey, kp.secretKemSeed),
+            publicKemKey = kp.publicKemKey,
+            secretSigningPqBlob = keystoreEncrypt(keystoreKey, kp.secretSigningKeyPq),
+            publicSigningKeyPq = kp.publicSigningKeyPq,
         )
     )
     return kp
