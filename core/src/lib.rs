@@ -52,8 +52,9 @@ pub use identity::{
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use message::{
-    build_delivery_ack_message, build_direct_message, build_reaction_message,
-    delivery_ack_acked_id, delivery_ack_is_read, parse_reaction, Message, ReactionData,
+    build_delivery_ack_message, build_direct_message, build_epoch_secret_message,
+    build_reaction_message, delivery_ack_acked_id, delivery_ack_is_read, parse_epoch_secret,
+    parse_reaction, EpochSecretData, Message, ReactionData,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

@@ -60,6 +60,11 @@ pub enum MessageType {
     /// Payload — JSON `{"message_id": id, "emoji": "👍"}`. Добавлен в конец
     /// списка (wire-правило).
     Reaction,
+    /// Секрет эпохи группы, доставляемый участнику «звездой» под его
+    /// ML-KEM ключ (welcome-звезда, этап B / §24). Payload — упакованный
+    /// секрет + метаданные (group_id, epoch) + подпись отправителя.
+    /// Добавлен в конец списка (wire-правило).
+    EpochSecret,
 }
 
 impl MessageType {
