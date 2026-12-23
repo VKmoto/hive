@@ -428,6 +428,25 @@ impl IdentityStore {
                 ))?
                 .query_row([], |row| row.get::<_, i64>(0))
                 .map(|n| n > 0)?;
+            if !exists {
+                conn.execute(
+                    &format!(
+                        "ALTER TABLE peer_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"
+                    ),
+                    [],
+                )?;
+            }
+        }
+        // KEM-секреты пар DM (этап B): упорядоченная пара участников →
+        // зашифрованный ML-KEM общий секрет (Keystore на стороне клиента).
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS dm_shared_secrets (
+                participant_a TEXT NOT NULL,
+                participant_b TEXT NOT NULL,
+                secret_blob BLOB NOT NULL,
+                PRIMARY KEY (participant_a, participant_b)
+             )",
+            [],
         )?;
         Ok(())
     }
