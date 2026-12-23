@@ -13,6 +13,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod crypto;
+pub mod dag;
 pub mod dedup;
 pub mod delivery;
 pub mod direct_message;
@@ -37,6 +38,10 @@ pub use crypto::{
     generate_group_epoch_secret, unwrap_group_secret_for_member, wrap_group_secret_for_member,
     CryptoError,
 };
+pub use dag::{
+    build_dag_event, event_id, missing_events, verify_dag_event, DagError, DagEvent, DagEventInput,
+    DagEventKind, DagManifest, DagStore,
+};
 pub use dedup::{Dedup, DedupError};
 pub use delivery::{AckKind, DeliveryRegistry, DeliveryRegistryError, RegistryStatus};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
@@ -52,9 +57,10 @@ pub use identity::{
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use message::{
-    build_delivery_ack_message, build_direct_message, build_epoch_secret_message,
-    build_reaction_message, delivery_ack_acked_id, delivery_ack_is_read, parse_epoch_secret,
-    parse_reaction, EpochSecretData, EpochSecretInput, Message, ReactionData,
+    build_delivery_ack_message, build_direct_message, build_dag_sync_message,
+    build_epoch_secret_message, build_reaction_message, delivery_ack_acked_id,
+    delivery_ack_is_read, parse_dag_sync, parse_epoch_secret, parse_reaction, DagSyncData,
+    EpochSecretData, EpochSecretInput, Message, ReactionData,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

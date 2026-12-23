@@ -181,6 +181,7 @@ fn message_type_index(ty: &MessageType) -> u8 {
         MessageType::PublicKeyExchange => 17,
         MessageType::Reaction => 18,
         MessageType::EpochSecret => 19,
+        MessageType::DagSync => 20,
     }
 }
 
@@ -207,6 +208,7 @@ fn message_type_from_index(index: u8) -> Result<MessageType, WireFormatError> {
         17 => Ok(MessageType::PublicKeyExchange),
         18 => Ok(MessageType::Reaction),
         19 => Ok(MessageType::EpochSecret),
+        20 => Ok(MessageType::DagSync),
         _ => Err(WireFormatError::UnknownMessageType),
     }
 }
@@ -353,6 +355,7 @@ mod tests {
             MessageType::PublicKeyExchange,
             MessageType::Reaction,
             MessageType::EpochSecret,
+            MessageType::DagSync,
         ] {
             let message = Message::new("m".into(), "a".into(), "b".into(), ty, vec![7]);
             let encoded = encode_message(&message).expect("encode");

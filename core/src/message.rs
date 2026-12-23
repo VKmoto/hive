@@ -301,6 +301,80 @@ pub fn parse_epoch_secret(
     })
 }
 
+/// Данные синхронизации DAG ([`MessageType::DagSync`], этап 16).
+///
+/// Либо манифест владения (`event_ids` — список event_id группы), либо
+/// досылка событий (`events` — полные [`crate::dag::DagEvent`]).
+/// `group_id` — группа, к которой относится синхронизация.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DagSyncData {
+    pub group_id: String,
+    /// Манифест: event_id, которыми владеет отправитель (анти-entropy).
+    pub event_ids: Vec<String>,
+    /// Досылка: полные события (для пропусков из манифеста получателя).
+    pub events: Vec<crate::dag::DagEvent>,
+}
+
+/// Строит служебное сообщение [`MessageType::DagSync`] (этап 16, spec
+/// §23.7). Payload — JSON `{group_id, event_ids: [...], events: [...]}`.
+///
+/// Сообщения DAG синхронизации **не шифруются ключом группы**: содержимое —
+/// подписанные события (защита обеспечивается подписями авторов в самих
+/// событиях), а манифест — только хеши. Получатель проверяет подписи
+/// событий ([`crate::dag::verify_dag_event`]) перед применением.
+#[uniffi::export]
+pub fn build_dag_sync_message(
+    id: String,
+    sender: PeerId,
+    recipient: PeerId,
+    group_id: String,
+    event_ids: Vec<String>,
+    events: Vec<crate::dag::DagEvent>,
+) -> Result<Message, CryptoError> {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "group_id": group_id,
+        "event_ids": event_ids,
+        "events": events,
+    }))
+    .map_err(|_| CryptoError::KeyDerivation)?;
+    Ok(Message::new(
+        id,
+        sender,
+        recipient,
+        MessageType::DagSync,
+        payload,
+    ))
+}
+
+/// Разбирает payload [`MessageType::DagSync`]. Возвращает `None`, если
+/// payload невалидный JSON или поля отсутствуют.
+///
+/// События из payload **не проверяются** на подписи здесь — это делает
+/// клиент через [`crate::dag::verify_dag_event`] (проверка по ключам
+/// автора из IdentityStore).
+#[uniffi::export]
+pub fn parse_dag_sync(message: &Message) -> Option<DagSyncData> {
+    let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
+    let group_id = json.get("group_id")?.as_str()?.to_string();
+    let event_ids = json
+        .get("event_ids")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    let events = json
+        .get("events")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| serde_json::from_value::<crate::dag::DagEvent>(v.clone()).ok())
+        .collect();
+    Some(DagSyncData {
+        group_id,
+        event_ids,
+        events,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,5 +610,37 @@ mod tests {
             br#"{"group_id":"group-1","epoch":5}"#.to_vec(),
         );
         assert_eq!(parse_epoch_secret(&msg, &[], &[]), None);
+    }
+
+    // --- DagSync (этап 16, анти-entropy) ---
+
+    #[test]
+    fn build_parse_dag_sync_roundtrip() {
+        let msg = build_dag_sync_message(
+            "d-1".into(),
+            "alice".into(),
+            "bob".into(),
+            "group-1".into(),
+            vec!["a".into(), "b".into()],
+            vec![],
+        )
+        .expect("build");
+        assert_eq!(msg.message_type, MessageType::DagSync);
+        let parsed = parse_dag_sync(&msg).expect("parse");
+        assert_eq!(parsed.group_id, "group-1");
+        assert_eq!(parsed.event_ids, vec!["a".to_string(), "b".to_string()]);
+        assert!(parsed.events.is_empty());
+    }
+
+    #[test]
+    fn parse_dag_sync_invalid_payload_is_none() {
+        let msg = Message::new(
+            "d-1".into(),
+            "alice".into(),
+            "bob".into(),
+            MessageType::DagSync,
+            b"not json".to_vec(),
+        );
+        assert_eq!(parse_dag_sync(&msg), None);
     }
 }
