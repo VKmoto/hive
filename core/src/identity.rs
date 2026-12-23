@@ -218,8 +218,7 @@ pub fn parse_public_key_exchange_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let public_signing_key = &payload[KEY_LEN..KEY_LEN * 2];
     let signature = &payload[KEY_LEN * 2..];
 
-    let verifying_key =
-        VerifyingKey::from_bytes(public_signing_key.try_into().ok()?).ok()?;
+    let verifying_key = VerifyingKey::from_bytes(public_signing_key.try_into().ok()?).ok()?;
     let signature = ed25519_dalek::Signature::from_bytes(signature.try_into().ok()?);
 
     // Проверка подписи: Ed25519(public_signing_key, signature, public_key).
@@ -310,7 +309,12 @@ mod tests {
     fn public_key_exchange_payload_invalid_is_none() {
         let short = vec![0u8; 16];
         let kp = generate_identity_keypair().expect("kp");
-        assert!(build_public_key_exchange_payload(&short, &kp.public_signing_key, &kp.secret_signing_key).is_err());
+        assert!(build_public_key_exchange_payload(
+            &short,
+            &kp.public_signing_key,
+            &kp.secret_signing_key
+        )
+        .is_err());
         assert!(parse_public_key_exchange_payload(&short).is_none());
         assert!(parse_public_key_exchange_payload(b"").is_none());
         // Невалидная подпись → None.

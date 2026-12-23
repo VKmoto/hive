@@ -247,26 +247,27 @@ class ChatState(
 
     /** Шифрует DM ключом пары (spec §7): payload заменяется зашифрованным
      *  пакетом, метаданные (id, sender, recipient) остаются открытыми.
-     *  Ключ пары: (me, peer) — не аргументы сообщения. */
-    private fun encryptDm(message: Message): Message {
-        val peer = if (message.sender == selfPeerId) message.recipient else message.sender
-        val key = pairKey(selfPeerId, peer) ?: return message
+     *  Ключ пары: (me, peer). Возвращает null, если ECDH невозможен
+     *  (нет ключа партнёра) — DM не отправляется открытым текстом. */
+    private fun encryptDm(message: Message): Message? {
+        val peer = message.recipient
+        val key = pairKey(selfPeerId, peer) ?: return null
         return try {
             encryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
-            message
+            null
         }
     }
 
-    /** Дешифрует DM ключом пары (spec §7). Ключ пары: (me, sender) —
-     *  не аргументы сообщения. При ошибке (нет ключа пары, повреждён пакет)
-     *  сообщение отбрасывается вызывающим кодом. */
-    private fun tryDecryptDm(message: Message): Message {
-        val key = pairKey(selfPeerId, message.sender) ?: return message
+    /** Дешифрует DM ключом пары (spec §7). Ключ пары: (me, sender).
+     *  При ошибке (нет ключа пары, повреждён пакет) сообщение отбрасывается
+     *  вызывающим кодом. */
+    private fun tryDecryptDm(message: Message): Message? {
+        val key = pairKey(selfPeerId, message.sender) ?: return null
         return try {
             decryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
-            message
+            null
         }
     }
 
@@ -450,10 +451,12 @@ class ChatState(
     }
 
     /** Отправляет личное сообщение ([MessageType.DIRECT]) партнёру [peer].
-     *  Ядро строит [buildDirectMessage]; payload шифруется ключом пары
+     *  Ядро строит [buildDirectMessage]; payload шифруется ключом пары ECDH
      *  (spec §7: «доступ к чужим DM технически невозможен») и кладётся в
      *  очередь store-and-forward. Возвращает true при успешной постановке
-     *  в очередь, false — при пустом payload или ошибке. */
+     *  в очередь; false — при пустом payload, отсутствии ключа партнёра
+     *  (ECDH невозможен) или ошибке. DM **никогда** не отправляется
+     *  открытым текстом. */
     fun sendDm(peer: String, payload: ByteArray): Boolean {
         if (payload.isEmpty()) return false
         val message = try {
@@ -461,10 +464,11 @@ class ChatState(
         } catch (_: Exception) {
             return false
         }
-        // DM шифруются ключом пары (не ключом группы) и идут через очередь
-        // напрямую, минуя групповую ленту/Storage.
+        // DM шифруются ключом пары ECDH (не ключом группы) и идут через
+        // очередь напрямую, минуя групповую ленту/Storage. Если ключ пары
+        // недоступен (нет public key партнёра) — DM не отправляется.
         val encrypted = try {
-            encryptDm(message)
+            encryptDm(message) ?: return false
         } catch (_: Exception) {
             return false
         }
@@ -932,7 +936,7 @@ class ChatState(
      *  ввода настоящего peer_id устройства (см. selfPeerId). */
     private fun handleIncomingDm(raw: Message) {
         val dm = try {
-            tryDecryptDm(raw)
+            tryDecryptDm(raw) ?: return
         } catch (_: Exception) {
             return
         }

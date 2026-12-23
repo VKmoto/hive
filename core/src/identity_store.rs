@@ -1,17 +1,20 @@
 //! Хранилище identity keypair участника (этап 17, MLS).
 //!
 //! `IdentityStore` — SQLite-таблица `identity_keys` (отдельный файл
-//! `roy_identity.db`). Хранит **один** keypair на устройство (один
-//! participant на устройство — модель Signal).
+//! `roy_identity.db`). Хранит **один** keypair на устройство (модель Signal).
 //!
-//! ## Безопасность
+//! ## Безопасность (secret_key at rest)
 //!
-//! `secret_key` хранится в открытом виде в SQLite (прототип этапа 17).
-//! В продакшене нужно:
-//! - шифровать secret_key at rest (Android Keystore / EncryptedFile);
-//! - или хранить в приватной директории с ограничениями ОС.
+//! Приватные ключи (`secret_key`, `secret_signing_key`) хранятся в БД
+//! **только в зашифрованном виде**: Kotlin-клиент шифрует их AES-256-GCM
+//! ключом из Android Keystore (Non-extractable, TEE/StrongBox) до записи
+//! и расшифровывает только в памяти процесса. Rust-ядро operates с
+//! непрозрачным blob'ом: при чтении из БД plaintext секретов не существует.
+//! Доступ к БД-файлу без ключа Keystore не даёт ни одного секрета
+//! (spec §7: «доступ к чужим DM технически невозможен»).
 //!
-//! Для этапа 17 (минимальная версия) — открытый SQLite, TODO добавлен.
+//! Публичные ключи (`public_key`, `public_signing_key`) хранятся открыто —
+//! они и предназначены для передачи другим участникам.
 //!
 //! ## Экспорт
 //!
@@ -19,14 +22,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use aes_gcm::{
-    aead::{Aead, KeyInit, Payload},
-    Aes256Gcm, Nonce,
-};
-use getrandom::fill;
 use rusqlite::{params, Connection};
-
-use crate::identity::{generate_identity_keypair, IdentityKeyPair};
 
 /// Ошибка хранилища identity keys. Реализует `std::error::Error` и
 /// `uniffi::Error`.
@@ -34,18 +30,12 @@ use crate::identity::{generate_identity_keypair, IdentityKeyPair};
 pub enum IdentityStoreError {
     /// Ошибка SQLite (открытие файла, запрос).
     Database(String),
-    /// Критическая ошибка: keypair не найден и не может быть создан.
-    KeyPairMissing,
-    /// Ключ шифрования невалидной длины (не 32 байта).
-    InvalidEncryptionKey,
 }
 
 impl std::fmt::Display for IdentityStoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Database(msg) => write!(f, "identity store database error: {msg}"),
-            Self::KeyPairMissing => write!(f, "identity keypair missing"),
-            Self::InvalidEncryptionKey => write!(f, "invalid encryption key length"),
         }
     }
 }
@@ -58,96 +48,95 @@ impl From<rusqlite::Error> for IdentityStoreError {
     }
 }
 
+/// Зашифрованные приватные ключи + открытые публичные ключи участника.
+///
+/// `secret_blob` / `secret_signing_blob` — ciphertext (nonce || ciphertext
+/// || tag), зашифрованный ключом Android Keystore на стороне клиента.
+/// Rust-ядро не расшифровывает их — только хранит и отдаёт обратно.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IdentityBlobs {
+    /// Зашифрованный X25519 secret_key (nonce || ciphertext || tag).
+    pub secret_blob: Vec<u8>,
+    /// Публичный ключ X25519 (открыто).
+    pub public_key: Vec<u8>,
+    /// Зашифрованный Ed25519 secret_signing_key.
+    pub secret_signing_blob: Vec<u8>,
+    /// Публичный ключ Ed25519 (открыто).
+    pub public_signing_key: Vec<u8>,
+}
+
 /// Хранилище identity keypair участника.
 ///
 /// Под `Mutex<Connection>`: uniffi-объекты передаются через `Arc`
 /// (паттерн [`crate::storage::Storage`]).
-///
-/// `encryption_key` — ключ AES-256-GCM из Android Keystore (Non-extractable).
-/// Используется для шифрования secret_key at rest (этап 17, MLS).
 #[derive(Debug, uniffi::Object)]
 pub struct IdentityStore {
     conn: Mutex<Connection>,
-    encryption_key: Vec<u8>,
 }
 
 #[uniffi::export]
 impl IdentityStore {
     /// Открывает (или создаёт) хранилище identity keys по пути к файлу SQLite.
-    ///
-    /// `encryption_key` — 32-байтный ключ AES-256-GCM из Android Keystore
-    /// (Non-extractable). Используется для шифрования secret_key at rest
-    /// (этап 17, MLS).
     #[uniffi::constructor]
-    pub fn open(path: &str, encryption_key: &[u8]) -> Result<Arc<Self>, IdentityStoreError> {
-        if encryption_key.len() != 32 {
-            return Err(IdentityStoreError::InvalidEncryptionKey);
-        }
+    pub fn open(path: &str) -> Result<Arc<Self>, IdentityStoreError> {
         let conn = Connection::open(path)?;
         let store = Arc::new(Self {
             conn: Mutex::new(conn),
-            encryption_key: encryption_key.to_vec(),
         });
         store.init_schema()?;
         Ok(store)
     }
 
-    /// Возвращает существующий keypair или генерирует новый (один на
-    /// устройство). Keypair хранится в таблице `identity_keys` (одна строка
-    /// с id=1). secret_key шифруется AES-256-GCM ключом из Android Keystore
-    /// (этап 17, MLS).
-    pub fn get_or_create(&self) -> Result<IdentityKeyPair, IdentityStoreError> {
+    /// Сохраняет keypair участника (один на устройство, id=1).
+    /// Приватные ключи должны приходить уже зашифрованными (Keystore);
+    /// ядро не проверяет содержимое blob'ов.
+    pub fn save_identities(&self, identities: IdentityBlobs) -> Result<(), IdentityStoreError> {
         let conn = self.lock()?;
-        // Пробуем прочитать существующий keypair.
-        let existing: Result<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>), rusqlite::Error> = conn.query_row(
-            "SELECT secret_key, public_key, secret_signing_key, public_signing_key
+        conn.execute(
+            "INSERT OR REPLACE INTO identity_keys
+             (id, secret_blob, public_key, secret_signing_blob, public_signing_key)
+             VALUES (1, ?1, ?2, ?3, ?4)",
+            params![
+                identities.secret_blob,
+                identities.public_key,
+                identities.secret_signing_blob,
+                identities.public_signing_key
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Загружает сохранённый keypair или `None`, если keypair ещё не
+    /// сохранялся. Приватные ключи — зашифрованные blob'ы (расшифровка
+    /// на стороне клиента, Android Keystore).
+    pub fn load_identities(&self) -> Result<Option<IdentityBlobs>, IdentityStoreError> {
+        let conn = self.lock()?;
+        let result: Result<IdentityBlobs, rusqlite::Error> = conn.query_row(
+            "SELECT secret_blob, public_key, secret_signing_blob, public_signing_key
              FROM identity_keys WHERE id = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        );
-        match existing {
-            Ok((encrypted_secret, public, encrypted_signing, signing_public)) => {
-                // Дешифруем secret_key и secret_signing_key.
-                let secret = decrypt_bytes(&encrypted_secret, &self.encryption_key)
-                    .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-                let signing = decrypt_bytes(&encrypted_signing, &self.encryption_key)
-                    .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-                Ok(IdentityKeyPair {
-                    secret_key: secret,
-                    public_key: public,
-                    secret_signing_key: signing,
-                    public_signing_key: signing_public,
+            |row| {
+                Ok(IdentityBlobs {
+                    secret_blob: row.get(0)?,
+                    public_key: row.get(1)?,
+                    secret_signing_blob: row.get(2)?,
+                    public_signing_key: row.get(3)?,
                 })
-            }
-            Err(rusqlite::Error::QueryReturnedNoRows) => {
-                // Генерируем новый keypair и сохраняем.
-                let kp =
-                    generate_identity_keypair().map_err(|_| IdentityStoreError::KeyPairMissing)?;
-                // Шифруем secret_key и secret_signing_key перед записью.
-                let encrypted_secret = encrypt_bytes(&kp.secret_key, &self.encryption_key)
-                    .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-                let encrypted_signing = encrypt_bytes(&kp.secret_signing_key, &self.encryption_key)
-                    .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-                conn.execute(
-                    "INSERT OR REPLACE INTO identity_keys
-                     (id, secret_key, public_key, secret_signing_key, public_signing_key)
-                     VALUES (1, ?1, ?2, ?3, ?4)",
-                    params![encrypted_secret, kp.public_key, encrypted_signing, kp.public_signing_key],
-                )?;
-                Ok(kp)
-            }
+            },
+        );
+        match result {
+            Ok(blobs) => Ok(Some(blobs)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(IdentityStoreError::Database(e.to_string())),
         }
     }
 
     /// Проверяет, есть ли уже keypair в хранилище.
-    pub fn has_keypair(&self) -> Result<bool, IdentityStoreError> {
+    pub fn has_identities(&self) -> Result<bool, IdentityStoreError> {
         let conn = self.lock()?;
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM identity_keys WHERE id = 1",
-            [],
-            |row| row.get(0),
-        )?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM identity_keys WHERE id = 1", [], |row| {
+            row.get(0)
+        })?;
         Ok(count > 0)
     }
 
@@ -207,9 +196,9 @@ impl IdentityStore {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS identity_keys (
                 id INTEGER PRIMARY KEY,
-                secret_key BLOB NOT NULL,
+                secret_blob BLOB NOT NULL,
                 public_key BLOB NOT NULL,
-                secret_signing_key BLOB NOT NULL,
+                secret_signing_blob BLOB NOT NULL,
                 public_signing_key BLOB NOT NULL
              )",
             [],
@@ -228,70 +217,44 @@ impl IdentityStore {
     }
 }
 
-/// Шифрует байты AES-256-GCM ключом [encryption_key].
-/// Формат: `[nonce (12) || ciphertext || tag (16)]`.
-fn encrypt_bytes(data: &[u8], encryption_key: &[u8]) -> Result<Vec<u8>, IdentityStoreError> {
-    let cipher = Aes256Gcm::new_from_slice(encryption_key)
-        .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    let mut nonce = [0u8; 12];
-    fill(&mut nonce).map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    let nonce = Nonce::try_from(&nonce[..]).map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    let ciphertext = cipher
-        .encrypt(&nonce, data)
-        .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    let mut result = Vec::with_capacity(12 + ciphertext.len());
-    result.extend_from_slice(&nonce);
-    result.extend_from_slice(&ciphertext);
-    Ok(result)
-}
-
-/// Дешифрует байты AES-256-GCM ключом [encryption_key].
-/// Формат: `[nonce (12) || ciphertext || tag (16)]`.
-fn decrypt_bytes(encrypted: &[u8], encryption_key: &[u8]) -> Result<Vec<u8>, IdentityStoreError> {
-    if encrypted.len() < 12 + 16 {
-        return Err(IdentityStoreError::KeyPairMissing);
-    }
-    let cipher = Aes256Gcm::new_from_slice(encryption_key)
-        .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    let (nonce_bytes, ciphertext) = encrypted.split_at(12);
-    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    let plaintext = cipher
-        .decrypt(&nonce, ciphertext)
-        .map_err(|_| IdentityStoreError::KeyPairMissing)?;
-    Ok(plaintext)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_encryption_key() -> Vec<u8> {
-        vec![0u8; 32] // Тестовый ключ (все нули).
+    fn blobs() -> IdentityBlobs {
+        IdentityBlobs {
+            secret_blob: vec![1, 2, 3],
+            public_key: vec![4; 32],
+            secret_signing_blob: vec![5, 6, 7],
+            public_signing_key: vec![8; 32],
+        }
     }
 
     #[test]
-    fn get_or_create_generates_new_keypair() {
-        let store = IdentityStore::open(":memory:", &test_encryption_key()).expect("open");
-        assert!(!store.has_keypair().expect("has"));
-        let kp = store.get_or_create().expect("get_or_create");
-        assert_eq!(kp.secret_key.len(), 32);
-        assert_eq!(kp.public_key.len(), 32);
-        assert_eq!(kp.secret_signing_key.len(), 32);
-        assert_eq!(kp.public_signing_key.len(), 32);
-        assert!(store.has_keypair().expect("has"));
+    fn save_load_roundtrip() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        assert!(!store.has_identities().expect("has"));
+        assert!(store.load_identities().expect("load").is_none());
+        store.save_identities(blobs()).expect("save");
+        assert!(store.has_identities().expect("has"));
+        assert_eq!(store.load_identities().expect("load"), Some(blobs()));
     }
 
     #[test]
-    fn get_or_create_returns_same_keypair() {
-        let store = IdentityStore::open(":memory:", &test_encryption_key()).expect("open");
-        let kp1 = store.get_or_create().expect("kp1");
-        let kp2 = store.get_or_create().expect("kp2");
-        assert_eq!(kp1, kp2);
+    fn save_identities_overwrites() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        store.save_identities(blobs()).expect("save1");
+        let other = IdentityBlobs {
+            secret_blob: vec![9],
+            ..blobs()
+        };
+        store.save_identities(other.clone()).expect("save2");
+        assert_eq!(store.load_identities().expect("load"), Some(other));
     }
 
     #[test]
     fn peer_keys_roundtrip() {
-        let store = IdentityStore::open(":memory:", &test_encryption_key()).expect("open");
+        let store = IdentityStore::open(":memory:").expect("open");
         let key = vec![1u8; 32];
         store.save_peer_key("alice", &key).expect("save");
         let loaded = store.get_peer_key("alice").expect("get");
@@ -301,18 +264,11 @@ mod tests {
 
     #[test]
     fn list_peers_returns_sorted() {
-        let store = IdentityStore::open(":memory:", &test_encryption_key()).expect("open");
+        let store = IdentityStore::open(":memory:").expect("open");
         let key = vec![1u8; 32];
         store.save_peer_key("bob", &key).expect("save bob");
         store.save_peer_key("alice", &key).expect("save alice");
         let peers = store.list_peers().expect("list");
         assert_eq!(peers, vec!["alice".to_string(), "bob".to_string()]);
-    }
-
-    #[test]
-    fn invalid_encryption_key_is_error() {
-        let short_key = vec![0u8; 16];
-        let result = IdentityStore::open(":memory:", &short_key);
-        assert!(result.is_err());
     }
 }

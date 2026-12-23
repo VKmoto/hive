@@ -1,5 +1,6 @@
 package com.hive.messenger
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -65,7 +66,9 @@ import com.hive.messenger.ui.settings.rememberSettingsState
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.IdentityStore
+import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
+import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
@@ -160,18 +163,17 @@ fun RoyApp() {
     }
 
     // Хранилище identity keypair участника (этап 17, MLS): X25519 keypair
-    // для ECDH-шифрования DM. Один keypair на устройство (модель Signal).
-    // secret_key шифруется Android Keystore (AES-256-GCM, Non-extractable).
-    val encryptionKey = remember {
-        getOrCreateKeystoreKey(context, "roy_identity_key")
-    }
+    // для ECDH-шифрования DM + Ed25519 для подписи PublicKeyExchange.
+    // Один keypair на устройство (модель Signal). Приватные ключи шифруются
+    // AES-256-GCM ключом из Android Keystore (Non-extractable, TEE/StrongBox):
+    // в БД хранятся только ciphertext-блобы, Rust-ядро их не расшифровывает.
     val identityStore = remember {
         val dbPath = context.getDatabasePath("roy_identity.db").absolutePath
-        IdentityStore.open(dbPath, java.nio.ByteBuffer.wrap(encryptionKey))
+        IdentityStore.open(dbPath)
     }
     val identityKeyPair = remember {
         try {
-            identityStore.getOrCreate()
+            loadOrCreateIdentityKeyPair(identityStore)
         } catch (_: Exception) {
             null
         }
@@ -557,30 +559,21 @@ private fun runSmokeTest(): String {
     }
 }
 
-/** Генерирует или загружает ключ шифрования из Android Keystore
- *  (AES-256-GCM, Non-extractable). Используется для шифрования secret_key
- *  в IdentityStore (этап 17, MLS).
- *
- *  Ключ не извлекаем: Android Keystore хранит его в TEE/StrongBox, и
- *  только операции шифрования/дешифрования выполняются внутри Keystore. */
-private fun getOrCreateKeystoreKey(context: Context, keyAlias: String): ByteArray {
+// ===== Identity keypair: Android Keystore шифрование (этап 17, MLS) =====
+
+/** Alias ключа Android Keystore для шифрования secret_key. */
+private const val IDENTITY_KEY_ALIAS = "roy_identity_key"
+
+/** Возвращает или создаёт SecretKey из Android Keystore (AES-256-GCM,
+ *  Non-extractable). Ключ хранится в TEE/StrongBox и **не извлекаем**:
+ *  операции шифрования/дешифрования выполняются внутри Keystore. */
+private fun getOrCreateKeystoreSecretKey(): javax.crypto.SecretKey {
     val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
     keyStore.load(null)
+    keyStore.getKey(IDENTITY_KEY_ALIAS, null)?.let { return it as javax.crypto.SecretKey }
 
-    // Пробуем загрузить существующий ключ.
-    val existing = keyStore.getKey(keyAlias, null)
-    if (existing is javax.crypto.SecretKey) {
-        // Ключ уже существует: возвращаем его encoded форму (32 байта).
-        return existing.encoded
-    }
-
-    // Генерируем новый ключ.
-    val keyGenerator = javax.crypto.KeyGenerator.getInstance(
-        "AES",
-        "AndroidKeyStore",
-    )
-    val keySpec = android.security.keystore.KeyGenParameterSpec.Builder(
-        keyAlias,
+    val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+        IDENTITY_KEY_ALIAS,
         android.security.keystore.KeyProperties.ENCRYPT or
             android.security.keystore.KeyProperties.DECRYPT,
     )
@@ -590,7 +583,54 @@ private fun getOrCreateKeystoreKey(context: Context, keyAlias: String): ByteArra
         .setUserAuthenticationRequired(false)
         .setInvalidatedByBiometricEnrollment(false)
         .build()
-    keyGenerator.init(keySpec)
-    val key = keyGenerator.generateKey()
-    return key.encoded
+    val generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+    generator.init(spec)
+    return generator.generateKey()
+}
+
+/** Шифрует данные AES-256-GCM ключом Keystore. Формат: [nonce (12) || ct || tag]. */
+private fun keystoreEncrypt(key: javax.crypto.SecretKey, data: ByteArray): ByteArray {
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding", "AndroidKeyStore")
+    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+    val nonce = cipher.iv // 12 байт, генерируется Keystore
+    val ct = cipher.doFinal(data)
+    return nonce + ct
+}
+
+/** Дешифрует данные AES-256-GCM ключом Keystore. Формат: [nonce (12) || ct || tag]. */
+private fun keystoreDecrypt(key: javax.crypto.SecretKey, blob: ByteArray): ByteArray {
+    require(blob.size > 12) { "ciphertext blob too short" }
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding", "AndroidKeyStore")
+    val spec = javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12)
+    cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, spec)
+    return cipher.doFinal(blob, 12, blob.size - 12)
+}
+
+/** Загружает существующий keypair или генерирует новый. Приватные ключи
+ *  шифруются Keystore-ключом перед записью в [IdentityStore]; в БД хранятся
+ *  только ciphertext-блобы. Возвращает [IdentityKeyPair] с plaintext
+ *  приватными ключами (только в памяти процесса). */
+private fun loadOrCreateIdentityKeyPair(store: IdentityStore): IdentityKeyPair {
+    val keystoreKey = getOrCreateKeystoreSecretKey()
+    store.loadIdentities()?.let { blobs ->
+        val secret = keystoreDecrypt(keystoreKey, blobs.secretBlob)
+        val signing = keystoreDecrypt(keystoreKey, blobs.secretSigningBlob)
+        return IdentityKeyPair(
+            secretKey = secret,
+            publicKey = blobs.publicKey,
+            secretSigningKey = signing,
+            publicSigningKey = blobs.publicSigningKey,
+        )
+    }
+    // Генерируем новый keypair и сохраняем зашифрованным.
+    val kp = generateIdentityKeypair()
+    store.saveIdentities(
+        IdentityBlobs(
+            secretBlob = keystoreEncrypt(keystoreKey, kp.secretKey),
+            publicKey = kp.publicKey,
+            secretSigningBlob = keystoreEncrypt(keystoreKey, kp.secretSigningKey),
+            publicSigningKey = kp.publicSigningKey,
+        )
+    )
+    return kp
 }
