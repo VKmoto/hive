@@ -86,7 +86,6 @@ import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.decodeVoiceNote
-import com.hive.messenger.core.deriveDmKey
 import com.hive.messenger.core.deriveGroupKey
 import com.hive.messenger.core.deriveSharedSecret
 import com.hive.messenger.core.deriveDmKeyEcdh
@@ -132,7 +131,6 @@ class ChatState(
     private val dmStore: DirectMessageStore? = null,
     private val dmGroupId: String = "group-1",
     private val dmEpoch: UInt = 0u,
-    private val dmPassword: String = "",
     private val cameraPermissionGranted: () -> Boolean = { true },
     private val identityStore: IdentityStore? = null,
     private val identityKeyPair: IdentityKeyPair? = null,

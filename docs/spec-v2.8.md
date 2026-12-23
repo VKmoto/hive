@@ -265,6 +265,9 @@
 - Устойчивость интернет-канала к DPI — см. раздел 14 (маскировка TLS, traffic shaping, ротация релеев).
 - AES-GCM или ChaCha20-Poly1305 для mesh-пакетов.
 - DM не читаются ботом; доступ к чужим DM технически невозможен.
+- DM шифруются **только ECDH** (Signal-подход): ключ пары выводится из личного secret_key участника и публичного ключа партнёра (`derive_shared_secret` → `derive_dm_key_ecdh`). Тихих fallback'ов на PBKDF2 от пароля группы **нет**: если публичный ключ партнёра ещё не обменян (нет в `IdentityStore.peer_keys`), DM не шифруется и не отправляется (открытым текстом — тоже нет).
+- Обмен публичными ключами (`PublicKeyExchange`) **подписан Ed25519**: payload = `[x25519_public (32) || ed25519_public (32) || signature (64)]`, подпись `signing_key.sign(x25519_public)`; при приёме подпись проверяется `verify_strict`, невалидный payload отбрасывается.
+- Приватные ключи (X25519 secret_key, Ed25519 secret_signing_key) **шифруются at rest** Android Keystore (AES-256-GCM, Non-extractable, TEE/StrongBox): Rust-ядро хранит в БД только ciphertext-блобы и никогда не видит plaintext приватных ключей; шифрование/дешифрование выполняет клиент через Keystore Cipher.
 - Пароль группы и эпоха ключа — для входа и ротации.
 - Игровой режим бота: состояние партии уходит на LLM-сервер только при явном включении; в UI — предупреждение и оценка стоимости токенов.
 
@@ -1568,6 +1571,20 @@ MCP-сервер — тонкая обёртка над CLI: экспониру�
 6. **Key transparency** (§23.11): Merkle-root membership-лога публикуется ботом/always-on узлом; клиенты сверяют состав.
 
 Зависимости: этап 16 (DAG + анти-entropy) — membership-лог хранится в DAG. Этап 17 не начинается, пока не завершены «мелкие хвосты» (дедуп, invite_token, лимиты, синхронизация эпохи) и этап 16.
+
+**Реализовано (этап 17, первый заход):**
+
+- **Identity/device keys** (§23.13, пункт 1): каждый участник имеет постоянную пару X25519 (ECDH) + Ed25519 (подпись). [`IdentityKeyPair`](../core/src/identity.rs) хранит `secret_key`/`public_key` (X25519) и `secret_signing_key`/`public_signing_key` (Ed25519); `generate_identity_keypair()` создаёт обе пары из getrandom.
+- **Хранилище ключей** ([`IdentityStore`](../core/src/identity_store.rs)): SQLite `roy_identity.db` — `identity_keys` (один keypair на устройство) и `peer_keys` (публичные ключи участников). Приватные ключи шифруются Android Keystore (non-extractable); в БД — только ciphertext-блобы ([`IdentityBlobs`](../core/src/identity_store.rs): `secret_blob`, `public_key`, `secret_signing_blob`, `public_signing_key`).
+- **Обмен публичными ключами** ([`PublicKeyExchange`](../core/src/message.rs)): служебное сообщение с payload `build_public_key_exchange_payload` (x25519_public ‖ ed25519_public ‖ подпись); приём — `parse_public_key_exchange_payload` с `verify_strict`. При успехе `IdentityStore.save_peer_key(sender, public_key)` — ключ партнёра сохраняется для ECDH.
+- **ECDH-шифрование DM** ([`derive_dm_key_ecdh`](../core/src/identity.rs)): ключ пары = `shared_secret(my_secret, peer_public)` → PBKDF2(salt=`roy-dm-ecdh-v1:{group_id}:{epoch}:{peer_a}\u{1}{peer_b}`). DM шифруются/дешифруются [`ChatState.pairKey(me, peer)`](../android/app/src/main/java/com/hive/messenger/ui/chat/ChatScreen.kt); без ключа партнёра DM не отправляется (см. §7).
+
+**Осталось (этап 17, следующий заход):**
+
+- Membership-лог (DAG), кворум majority для join/leave/remove.
+- Sender Keys / TreeKEM (MLS RFC 9420).
+- Safety numbers / TOFU-верификация контактов в UI (пункт 6 key transparency).
+- Prekeys для MLS Establish.
 
 ### 23.11 Key transparency через бота
 
