@@ -373,8 +373,7 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
         let key_material = &payload[..EXCHANGE_V2_KEY_MATERIAL_LEN];
         let classical_sig = &payload[EXCHANGE_V2_KEY_MATERIAL_LEN
             ..EXCHANGE_V2_KEY_MATERIAL_LEN + ed25519_dalek::SIGNATURE_LENGTH];
-        let pq_sig =
-            &payload[EXCHANGE_V2_KEY_MATERIAL_LEN + ed25519_dalek::SIGNATURE_LENGTH..];
+        let pq_sig = &payload[EXCHANGE_V2_KEY_MATERIAL_LEN + ed25519_dalek::SIGNATURE_LENGTH..];
 
         // Проверяем обе подписи по key-материалу.
         let ed25519_pk = &key_material[32 + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN
