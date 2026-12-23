@@ -97,7 +97,8 @@ import com.hive.messenger.core.deriveDmKeyEcdh
 import com.hive.messenger.core.deriveDmKeyHybrid
 import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
-import com.hive.messenger.core.deliveryAckParse
+import com.hive.messenger.core.deliveryAckAckedId
+import com.hive.messenger.core.deliveryAckIsRead
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.DeliveryRegistry
 import com.hive.messenger.core.AckKind
@@ -898,12 +899,16 @@ class ChatState(
         // исходное сообщение в DELIVERED/READ. Не сохраняем в ленту, не шлём
         // ответный ACK.
         if (message.messageType == MessageType.DELIVERY_ACK) {
-            val parsed = try {
-                deliveryAckParse(message)
+            val ackedId = try {
+                deliveryAckAckedId(message)
             } catch (_: Exception) {
                 null
             } ?: return
-            val (ackedId, isRead) = parsed
+            val isRead = try {
+                deliveryAckIsRead(message)
+            } catch (_: Exception) {
+                false
+            } ?: false
             // Записываем ACK в локальный реестр (spec §5.5): отправитель
             // получает подтверждение от получателя и записывает его.
             val kind = if (isRead) AckKind.READ else AckKind.DELIVERED
