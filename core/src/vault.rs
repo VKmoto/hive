@@ -92,8 +92,8 @@ impl GroupVault {
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO group_credentials (
-                group_id, password, epoch
-             ) VALUES (?1, ?2, ?3)",
+                group_id, password, epoch, pq_secret
+             ) VALUES (?1, ?2, ?3, x'')",
             params![group_id, password, epoch as i64],
         )?;
         Ok(())
