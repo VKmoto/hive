@@ -75,4 +75,8 @@
     <string name="chat_rotate_key">Ротация ключа группы</string>
     <!-- Постквантовая ротация ключа группы (этап B): PQ-секрет эпохи. -->
     <string name="chat_rotate_key_pq">Постквантовая ротация ключа группы</string>
+    <!-- Меню «Посмотрели» (spec §5.5): список прочитавших сообщение. -->
+    <string name="read_peers_title">Просмотрено</string>
+    <string name="read_peers_empty">Пока никто не просмотрел</string>
+    <string name="read_peers_close">Закрыть</string>
 </resources>

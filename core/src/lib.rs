@@ -14,6 +14,7 @@ uniffi::setup_scaffolding!();
 
 pub mod crypto;
 pub mod dedup;
+pub mod delivery;
 pub mod direct_message;
 pub mod groups;
 pub mod identity;
@@ -37,6 +38,7 @@ pub use crypto::{
     CryptoError,
 };
 pub use dedup::{Dedup, DedupError};
+pub use delivery::{AckKind, DeliveryRegistry, DeliveryRegistryError, RegistryStatus};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
 pub use groups::{
     create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
@@ -49,7 +51,7 @@ pub use identity::{
 };
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
-pub use message::{build_direct_message, Message};
+pub use message::{build_delivery_ack_message, build_direct_message, delivery_ack_parse, Message};
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{
     generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,

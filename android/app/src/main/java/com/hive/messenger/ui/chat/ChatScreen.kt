@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,8 +97,10 @@ import com.hive.messenger.core.deriveDmKeyEcdh
 import com.hive.messenger.core.deriveDmKeyHybrid
 import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
-import com.hive.messenger.core.deliveryAckAckedId
+import com.hive.messenger.core.deliveryAckParse
 import com.hive.messenger.core.DirectMessageStore
+import com.hive.messenger.core.DeliveryRegistry
+import com.hive.messenger.core.AckKind
 import com.hive.messenger.core.IdentityStore
 import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.PeerPublicKeys
@@ -147,6 +152,7 @@ class ChatState(
     private val cameraPermissionGranted: () -> Boolean = { true },
     private val identityStore: IdentityStore? = null,
     private val identityKeyPair: IdentityKeyPair? = null,
+    private val deliveryRegistry: DeliveryRegistry? = null,
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
@@ -888,14 +894,20 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
-        // Служебное подтверждение доставки (spec §5.5): переводим исходное
-        // сообщение в DELIVERED. Не сохраняем в ленту, не шлём ответный ACK.
+        // Служебное подтверждение доставки/прочтения (spec §5.5): переводим
+        // исходное сообщение в DELIVERED/READ. Не сохраняем в ленту, не шлём
+        // ответный ACK.
         if (message.messageType == MessageType.DELIVERY_ACK) {
-            val ackedId = try {
-                deliveryAckAckedId(message)
+            val parsed = try {
+                deliveryAckParse(message)
             } catch (_: Exception) {
                 null
             } ?: return
+            val (ackedId, isRead) = parsed
+            // Записываем ACK в локальный реестр (spec §5.5): отправитель
+            // получает подтверждение от получателя и записывает его.
+            val kind = if (isRead) AckKind.READ else AckKind.DELIVERED
+            recordDeliveryAck(ackedId, message.sender, kind)
             markDelivered(ackedId)
             return
         }
@@ -946,16 +958,18 @@ class ChatState(
         } catch (_: Exception) {
             // Группового сообщения нет — возможно, это DM. Обновим DM-хранилище.
         }
+        // Обновляем статус из реестра подтверждений (spec §5.5).
+        val newStatus = getDeliveryStatus(messageId)
         messages.value = messages.value.map { stored ->
-            if (stored.id == messageId && stored.deliveryStatus == DeliveryStatus.SENT) {
-                stored.copy(deliveryStatus = DeliveryStatus.DELIVERED)
+            if (stored.id == messageId && stored.deliveryStatus != newStatus) {
+                stored.copy(deliveryStatus = newStatus)
             } else {
                 stored
             }
         }
         // DM: обновляем статус в DirectMessageStore (отправителю DM нужен ✓✓).
         try {
-            dmStore?.setDeliveryStatus(messageId, DeliveryStatus.DELIVERED)
+            dmStore?.setDeliveryStatus(messageId, newStatus)
         } catch (_: Exception) {
             // DM не найден в хранилище — тихий пропуск.
         }
@@ -1067,20 +1081,21 @@ class ChatState(
     }
 
     /** Формирует и отправляет [MessageType.DELIVERY_ACK] подтверждение
-     *  доставки исходного сообщения (spec §5.5). ACK адресзуется исходному
-     *  отправителю; payload = id исходного сообщения.
+     *  доставки/прочтения исходного сообщения (spec §5.5). ACK адресзуется
+     *  исходному отправителю; payload = [kind:u8][acked_id:UTF-8].
      *
      *  ACK — служебное: НЕ показывается в ленте и НЕ сохраняется в Storage,
      *  поэтому не идёт через [enqueue]; кладётся прямо в очередь
      *  store-and-forward (шифрование применяется как к обычным сообщениям —
      *  получатель дешифрует ключом группы) и запускает [drain]. */
-    private fun sendDeliveryAck(ackedId: String, peer: String) {
+    private fun sendDeliveryAck(ackedId: String, peer: String, isRead: Boolean = false) {
         val ack = try {
             buildDeliveryAckMessage(
                 nextMessageId(),
                 selfPeerId,
                 peer,
                 ackedId,
+                isRead,
             )
         } catch (_: Exception) {
             return
@@ -1093,6 +1108,54 @@ class ChatState(
             return
         }
         drain()
+    }
+
+    /** Записывает подтверждение доставки/прочтения в локальный реестр
+     *  (spec §5.5). Вызывается при получении сообщения (delivered) и при
+     *  открытии сообщения (read). Используется для меню «Посмотрели». */
+    private fun recordDeliveryAck(messageId: String, peer: String, kind: AckKind = AckKind.DELIVERED) {
+        val registry = deliveryRegistry ?: return
+        try {
+            registry.recordAck(messageId, peer, kind)
+        } catch (_: Exception) {
+            // Ошибка записи в реестр — не критично для UX.
+        }
+    }
+
+    /** Отмечает сообщение как прочитанное (spec §5.5): отправляет read-ACK
+     *  исходному отправителю. Вызывается при открытии входящего сообщения
+     *  (долгое нажатие → меню «Посмотрели» для исходящих; для входящих —
+     *  при просмотре). Read-ACK адресзуется исходному отправителю. */
+    fun markRead(messageId: String, peer: String) {
+        // Отправляем read-ACK исходному отправителю (spec §5.5).
+        sendDeliveryAck(messageId, peer, isRead = true)
+    }
+
+    /** Возвращает список участников, прочитавших сообщение (spec §5.5).
+     *  Используется для меню «Посмотрели» (долгое нажатие на исходящее
+     *  сообщение). Пустой список, если реестр недоступен или сообщений нет. */
+    fun getReadPeers(messageId: String): List<String> {
+        val registry = deliveryRegistry ?: return emptyList()
+        return try {
+            registry.ackedPeers(messageId, AckKind.READ)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Возвращает производный статус сообщения из реестра подтверждений
+     *  (spec §5.5). Используется для индикаторов ✓/✓✓. */
+    private fun getDeliveryStatus(messageId: String): DeliveryStatus {
+        val registry = deliveryRegistry ?: return DeliveryStatus.SENT
+        return try {
+            when (registry.status(messageId)) {
+                com.hive.messenger.core.RegistryStatus.SENT -> DeliveryStatus.SENT
+                com.hive.messenger.core.RegistryStatus.DELIVERED -> DeliveryStatus.DELIVERED
+                com.hive.messenger.core.RegistryStatus.READ -> DeliveryStatus.READ
+            }
+        } catch (_: Exception) {
+            DeliveryStatus.SENT
+        }
     }
 
     /** Отправляет ротацию ключа группы ([MessageType.GROUP_KEY_ROTATE],
@@ -1253,6 +1316,8 @@ class ChatState(
         // DM используют общий ACK-механизм). ACK адресзуется исходному
         // отправителю DM.
         sendDeliveryAck(dm.id, dm.sender)
+        // Записываем ACK в локальный реестр (spec §5.5): для меню «Посмотрели».
+        recordDeliveryAck(dm.id, dm.sender)
     }
 
     fun onDraftChange(value: String) {
@@ -1279,10 +1344,11 @@ fun rememberChatState(
     cameraPermissionGranted: () -> Boolean = { true },
     identityStore: IdentityStore? = null,
     identityKeyPair: IdentityKeyPair? = null,
+    deliveryRegistry: DeliveryRegistry? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair) {
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -1296,6 +1362,7 @@ fun rememberChatState(
             cameraPermissionGranted = cameraPermissionGranted,
             identityStore = identityStore,
             identityKeyPair = identityKeyPair,
+            deliveryRegistry = deliveryRegistry,
             keystoreEncrypt = keystoreEncrypt,
             keystoreDecrypt = keystoreDecrypt,
         )
@@ -1314,6 +1381,9 @@ fun ChatScreen(state: ChatState) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val messages = state.messages.value
+
+    // Состояние меню «Посмотрели» (spec §5.5): какое сообщение открыто в меню.
+    var readPeersMessageId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -1342,7 +1412,17 @@ fun ChatScreen(state: ChatState) {
                         // принадлежит другому отправителю (или его нет).
                         val next = messages.getOrNull(index + 1)
                         val isLastInSeries = next == null || next.sender != message.sender
-                        MessageBubble(message, isLastInSeries)
+                        MessageBubble(
+                            message = message,
+                            isLastInSeries = isLastInSeries,
+                            onLongClick = {
+                                // Меню «Посмотрели» только для исходящих (spec §5.5).
+                                if (message.direction == Direction.OUT) {
+                                    readPeersMessageId = message.id
+                                    state.markRead(message.id, message.sender)
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -1362,6 +1442,16 @@ fun ChatScreen(state: ChatState) {
         // Отменить отправку?» — вместо постановки в бесконечную очередь.
         if (state.videoBlocked) {
             VideoBlockedDialog(onDismiss = state::dismissVideoBlocked)
+        }
+
+        // Диалог «Посмотрели» (spec §5.5): список участников, прочитавших
+        // сообщение. Открывается по долгому нажатию на исходящее сообщение.
+        readPeersMessageId?.let { messageId ->
+            val readPeers = state.getReadPeers(messageId)
+            ReadPeersDialog(
+                readPeers = readPeers,
+                onDismiss = { readPeersMessageId = null },
+            )
         }
 
         // Экран записи видео (spec §4.3): поверх чата при capturingVideo.
@@ -1447,6 +1537,44 @@ private fun VideoBlockedDialog(onDismiss: () -> Unit) {
     )
 }
 
+/**
+ * Диалог «Посмотрели» (spec §5.5): список участников, прочитавших сообщение.
+ *
+ * Открывается по долгому нажатию на исходящее сообщение. Показывает peer_id
+ * участников, которые подтвердили прочтение (read-ACK). Если список пуст —
+ * показываем «Никто не посмотрел».
+ */
+@Composable
+private fun ReadPeersDialog(
+    readPeers: List<String>,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.read_peers_title)) },
+        text = {
+            if (readPeers.isEmpty()) {
+                Text(stringResource(R.string.read_peers_empty))
+            } else {
+                Column {
+                    readPeers.forEach { peer ->
+                        Text(
+                            text = peer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(stringResource(R.string.read_peers_close))
+            }
+        },
+    )
+}
+
 @Composable
 private fun EmptyChatHint() {
     Column(
@@ -1479,6 +1607,7 @@ private fun EmptyChatHint() {
 private fun MessageBubble(
     message: StoredMessage,
     isLastInSeries: Boolean,
+    onLongClick: () -> Unit = {},
 ) {
     val isOutgoing = message.direction == Direction.OUT
     val containerColor = if (isOutgoing) {
@@ -1513,6 +1642,10 @@ private fun MessageBubble(
                 .widthIn(max = 300.dp)
                 .clip(bubbleShape)
                 .background(containerColor)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onLongClick,
+                )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             when (message.messageType) {

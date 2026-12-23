@@ -60,30 +60,36 @@ impl Message {
 /// (раздел 5.5).
 ///
 /// `acked_id` — identifier исходного сообщения, доставка которого
-/// подтверждается; он кладётся в payload как UTF-8 байты. ACK адресзуется
-/// исходному отправителю (`sender` ← `recipient` исходного), приоритет
-/// высокий ([`MessageType::DeliveryAck::default_priority`]).
+/// подтверждается; `is_read` — подтверждение прочтения (true) или доставки
+/// (false). Payload: `[kind:u8][acked_id:UTF-8]`, где kind=0=delivered,
+/// kind=1=read. ACK адресзуется исходному отправителю (`sender` ←
+/// `recipient` исходного), приоритет высокий
+/// ([`MessageType::DeliveryAck::default_priority`]).
 #[uniffi::export]
 pub fn build_delivery_ack_message(
     id: String,
     sender: PeerId,
     recipient: PeerId,
     acked_id: String,
+    is_read: bool,
 ) -> Message {
-    Message::new(
-        id,
-        sender,
-        recipient,
-        MessageType::DeliveryAck,
-        acked_id.into_bytes(),
-    )
+    let kind = if is_read { 1u8 } else { 0u8 };
+    let mut payload = Vec::with_capacity(1 + acked_id.len());
+    payload.push(kind);
+    payload.extend_from_slice(acked_id.as_bytes());
+    Message::new(id, sender, recipient, MessageType::DeliveryAck, payload)
 }
 
-/// Извлекает identifier подтверждённого сообщения из payload
-/// [`MessageType::DeliveryAck`]. Возвращает `None`, если payload не UTF-8.
+/// Извлекает (acked_id, is_read) из payload [`MessageType::DeliveryAck`].
+/// Возвращает `None`, если payload невалиден (пустой или не UTF-8).
 #[uniffi::export]
-pub fn delivery_ack_acked_id(message: &Message) -> Option<String> {
-    String::from_utf8(message.payload.clone()).ok()
+pub fn delivery_ack_parse(message: &Message) -> Option<(String, bool)> {
+    if message.payload.is_empty() {
+        return None;
+    }
+    let is_read = message.payload[0] == 1;
+    let acked_id = String::from_utf8(message.payload[1..].to_vec()).ok()?;
+    Some((acked_id, is_read))
 }
 
 /// Создаёт личное сообщение [`MessageType::Direct`] (разделы 3, 7).
@@ -139,22 +145,58 @@ mod tests {
             "bob".into(),
             "alice".into(),
             "orig-42".into(),
+            false,
         );
         assert_eq!(ack.message_type, MessageType::DeliveryAck);
         assert_eq!(ack.priority, Priority::High);
-        // Payload — UTF-8 байты исходного id.
-        assert_eq!(ack.payload, b"orig-42");
+        // Payload — [kind:u8][acked_id:UTF-8].
+        assert_eq!(ack.payload, vec![0u8, b'o', b'r', b'i', b'g', b'-', b'4', b'2']);
         // Извлечение обратно.
-        assert_eq!(delivery_ack_acked_id(&ack), Some("orig-42".to_string()));
+        assert_eq!(
+            delivery_ack_parse(&ack),
+            Some(("orig-42".to_string(), false))
+        );
     }
 
     #[test]
-    fn delivery_ack_acked_id_invalid_utf8_is_none() {
-        let mut ack =
-            build_delivery_ack_message("ack-1".into(), "bob".into(), "alice".into(), "orig".into());
+    fn delivery_ack_read_roundtrip() {
+        let ack = build_delivery_ack_message(
+            "ack-2".into(),
+            "bob".into(),
+            "alice".into(),
+            "orig-99".into(),
+            true,
+        );
+        assert_eq!(
+            delivery_ack_parse(&ack),
+            Some(("orig-99".to_string(), true))
+        );
+    }
+
+    #[test]
+    fn delivery_ack_parse_invalid_utf8_is_none() {
+        let mut ack = build_delivery_ack_message(
+            "ack-1".into(),
+            "bob".into(),
+            "alice".into(),
+            "orig".into(),
+            false,
+        );
         // Подменяем payload невалидным UTF-8 (0xFF — не start-байт).
-        ack.payload = vec![0xFF, 0xFE];
-        assert_eq!(delivery_ack_acked_id(&ack), None);
+        ack.payload = vec![0u8, 0xFF, 0xFE];
+        assert_eq!(delivery_ack_parse(&ack), None);
+    }
+
+    #[test]
+    fn delivery_ack_parse_empty_payload_is_none() {
+        let ack = Message::new(
+            "ack-1".into(),
+            "bob".into(),
+            "alice".into(),
+            MessageType::DeliveryAck,
+            vec![],
+        );
+        assert_eq!(delivery_ack_parse(&ack), None);
     }
 
     #[test]

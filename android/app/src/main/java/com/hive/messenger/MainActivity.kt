@@ -146,6 +146,12 @@ fun RoyApp() {
         val dbPath = context.getDatabasePath("roy_dedup.db").absolutePath
         Dedup.open(dbPath)
     }
+    // Реестр подтверждений доставки/прочтения (spec §5.5): кто получил и
+    // прочитал каждое сообщение. Для индикаторов ✓/✓✓ и меню «Посмотрели».
+    val deliveryRegistry = remember {
+        val dbPath = context.getDatabasePath("roy_delivery.db").absolutePath
+        DeliveryRegistry.open(dbPath)
+    }
 
     // Хранилище учётных данных групп (spec §7): group_id, пароль, эпоха.
     // Нужно для вывода ключа шифрования mesh-пакетов при каждом запуске.
@@ -297,6 +303,7 @@ fun RoyApp() {
         cameraPermissionGranted = { cameraPermissionGranted },
         identityStore = identityStore,
         identityKeyPair = identityKeyPair,
+        deliveryRegistry = deliveryRegistry,
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
     )
