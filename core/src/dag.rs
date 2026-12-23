@@ -186,7 +186,7 @@ fn canonical_body_json(event: &DagEvent) -> Result<Vec<u8>, DagError> {
         "parents": event.parents,
         "payload": event.payload,
     }))
-    .map_err(DagError::Serialize)
+    .map_err(|e| DagError::Serialize(e.to_string()))
 }
 
 /// material для подписи: префикс домена + canonical-JSON тела.
@@ -311,8 +311,7 @@ pub fn missing_events(local: &DagManifest, remote: &DagManifest) -> Vec<String> 
 fn topo_sort(events: &[DagEvent]) -> Option<Vec<DagEvent>> {
     use std::collections::{HashMap, HashSet, VecDeque};
 
-    let by_id: HashMap<&str, &DagEvent> =
-        events.iter().map(|e| (e.event_id.as_str(), e)).collect();
+    let by_id: HashMap<&str, &DagEvent> = events.iter().map(|e| (e.event_id.as_str(), e)).collect();
 
     // Счётчик входящих рёбер (сколько предков ещё не уложено).
     let mut indegree: HashMap<&str, usize> = HashMap::new();
@@ -343,9 +342,9 @@ fn topo_sort(events: &[DagEvent]) -> Option<Vec<DagEvent>> {
         }
     }
     // Сортировка очереди по (lamport, event_id) — детерминизм.
-    queue.make_contiguous().sort_by(|a, b| {
-        a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0))
-    });
+    queue
+        .make_contiguous()
+        .sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
 
     let mut out: Vec<DagEvent> = Vec::with_capacity(events.len());
     let mut placed: HashSet<&str> = HashSet::new();
@@ -369,7 +368,7 @@ fn topo_sort(events: &[DagEvent]) -> Option<Vec<DagEvent>> {
                         // Вставляем с сохранением порядка (lamport, event_id).
                         let pos = queue
                             .iter()
-                            .position(|(kid2, l2)| (kl, kid2) < (l2, *kid2))
+                            .position(|&(kid2, l2)| (kl, kid2) < (l2, *kid2))
                             .unwrap_or(queue.len());
                         queue.insert(pos, (kid, kl));
                     }
@@ -579,8 +578,7 @@ fn get_event(conn: &Connection, event_id: &str) -> Result<Option<DagEvent>, DagE
     };
     let mut ev = read_event(&event)?;
     // Рёбра: предки события.
-    let mut edge_stmt =
-        conn.prepare("SELECT parent_id FROM dag_edges WHERE child_id = ?1")?;
+    let mut edge_stmt = conn.prepare("SELECT parent_id FROM dag_edges WHERE child_id = ?1")?;
     let mut edge_rows = edge_stmt.query(params![ev.event_id])?;
     while let Some(edge) = edge_rows.next()? {
         ev.parents.push(edge.get(0)?);
@@ -617,12 +615,11 @@ fn read_event(row: &rusqlite::Row<'_>) -> Result<DagEvent, rusqlite::Error> {
 }
 
 /// Читает список событий (опционально по группе) из БД.
-fn list_events(
-    conn: &Connection,
-    group_id: Option<&str>,
-) -> Result<Vec<DagEvent>, DagError> {
+fn list_events(conn: &Connection, group_id: Option<&str>) -> Result<Vec<DagEvent>, DagError> {
     // Детерминированный порядок слияния: (lamport, event_id).
-    let rows = match group_id {
+    // Каждый stmt живёт в своём блоке; результаты собираются сразу.
+    let mut out = Vec::new();
+    match group_id {
         Some(g) => {
             let mut stmt = conn.prepare(
                 "SELECT event_id, group_id, kind, author, lamport, payload,
@@ -630,7 +627,10 @@ fn list_events(
                  FROM dag_events WHERE group_id = ?1
                  ORDER BY lamport ASC, event_id ASC",
             )?;
-            stmt.query_map(params![g], read_event)?
+            let rows = stmt.query_map(params![g], read_event)?;
+            for row in rows {
+                out.push(row?);
+            }
         }
         None => {
             let mut stmt = conn.prepare(
@@ -638,12 +638,11 @@ fn list_events(
                         sig_ed25519, sig_mldsa
                  FROM dag_events ORDER BY lamport ASC, event_id ASC",
             )?;
-            stmt.query_map([], read_event)?
+            let rows = stmt.query_map([], read_event)?;
+            for row in rows {
+                out.push(row?);
+            }
         }
-    };
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
     }
     Ok(out)
 }
@@ -679,8 +678,8 @@ mod tests {
     #[test]
     fn build_and_verify_roundtrip() {
         let kp = generate_identity_keypair().expect("keypair");
-        let event = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
+        let event =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
         assert!(!event.event_id.is_empty());
         assert!(verify_dag_event(
             &event,
@@ -693,8 +692,8 @@ mod tests {
     fn wrong_key_fails_verification() {
         let kp = generate_identity_keypair().expect("keypair");
         let other = generate_identity_keypair().expect("other");
-        let event = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
+        let event =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
         assert!(!verify_dag_event(
             &event,
             &other.public_signing_key,
@@ -711,8 +710,8 @@ mod tests {
     fn insert_is_idempotent() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let event = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
+        let event =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
         assert!(store.insert(&event).expect("insert"));
         assert!(!store.insert(&event).expect("insert dup"));
         assert_eq!(store.count("g1").expect("count"), 1);
@@ -722,10 +721,8 @@ mod tests {
     fn get_and_list_roundtrip() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
-        let e2 = build_dag_event(input(&kp, "g1", DagEventKind::Leave, 2, vec![]))
-            .expect("build");
+        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
+        let e2 = build_dag_event(input(&kp, "g1", DagEventKind::Leave, 2, vec![])).expect("build");
         store.insert(&e1).expect("insert e1");
         store.insert(&e2).expect("insert e2");
 
@@ -743,10 +740,8 @@ mod tests {
     fn manifest_returns_event_ids() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
-        let e2 = build_dag_event(input(&kp, "g1", DagEventKind::Rotate, 2, vec![]))
-            .expect("build");
+        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
+        let e2 = build_dag_event(input(&kp, "g1", DagEventKind::Rotate, 2, vec![])).expect("build");
         store.insert(&e1).expect("insert e1");
         store.insert(&e2).expect("insert e2");
 
@@ -760,10 +755,9 @@ mod tests {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
         let other = generate_identity_keypair().expect("other");
-        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
-        let e2 = build_dag_event(input(&other, "g1", DagEventKind::Leave, 2, vec![]))
-            .expect("build");
+        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
+        let e2 =
+            build_dag_event(input(&other, "g1", DagEventKind::Leave, 2, vec![])).expect("build");
 
         // Вставляем с правильными ключами автора — оба валидны.
         let added = store
@@ -779,7 +773,11 @@ mod tests {
 
         // Вставляем e2 с правильными ключами other — добавляется.
         let added2 = store
-            .merge_events(&[e2], &other.public_signing_key, &other.public_signing_key_pq)
+            .merge_events(
+                &[e2],
+                &other.public_signing_key,
+                &other.public_signing_key_pq,
+            )
             .expect("merge2");
         assert_eq!(added2, 1);
         assert_eq!(store.count("g1").expect("count"), 2);
@@ -789,8 +787,8 @@ mod tests {
     fn parents_are_stored_and_retrieved() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let parent = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build parent");
+        let parent =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build parent");
         let child = build_dag_event(input(
             &kp,
             "g1",
@@ -811,14 +809,16 @@ mod tests {
     fn events_by_ids_returns_known_events() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build");
-        let e2 = build_dag_event(input(&kp, "g1", DagEventKind::Leave, 2, vec![]))
-            .expect("build");
+        let e1 = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build");
+        let e2 = build_dag_event(input(&kp, "g1", DagEventKind::Leave, 2, vec![])).expect("build");
         store.insert(&e1).expect("insert e1");
         store.insert(&e2).expect("insert e2");
 
-        let ids = vec![e1.event_id.clone(), "unknown-id".into(), e2.event_id.clone()];
+        let ids = vec![
+            e1.event_id.clone(),
+            "unknown-id".into(),
+            e2.event_id.clone(),
+        ];
         let got = store.events_by_ids(&ids).expect("events_by_ids");
         assert_eq!(got.len(), 2);
     }
@@ -827,8 +827,8 @@ mod tests {
     fn topological_order_respects_parents() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let parent = build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![]))
-            .expect("build parent");
+        let parent =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build parent");
         let child = build_dag_event(input(
             &kp,
             "g1",
@@ -840,7 +840,10 @@ mod tests {
         store.insert(&parent).expect("insert parent");
         store.insert(&child).expect("insert child");
 
-        let order = store.topological_order("g1").expect("topo").expect("acyclic");
+        let order = store
+            .topological_order("g1")
+            .expect("topo")
+            .expect("acyclic");
         assert_eq!(order.len(), 2);
         // Родитель раньше потомка.
         assert_eq!(order[0].event_id, parent.event_id);
