@@ -574,8 +574,8 @@ private fun getOrCreateKeystoreSecretKey(): javax.crypto.SecretKey {
 
     val spec = android.security.keystore.KeyGenParameterSpec.Builder(
         IDENTITY_KEY_ALIAS,
-        android.security.keystore.KeyProperties.ENCRYPT or
-            android.security.keystore.KeyProperties.DECRYPT,
+        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+            android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
     )
         .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
         .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)

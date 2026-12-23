@@ -134,9 +134,11 @@ impl IdentityStore {
     /// Проверяет, есть ли уже keypair в хранилище.
     pub fn has_identities(&self) -> Result<bool, IdentityStoreError> {
         let conn = self.lock()?;
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM identity_keys WHERE id = 1", [], |row| {
-            row.get(0)
-        })?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM identity_keys WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(count > 0)
     }
 
