@@ -255,8 +255,8 @@ pub fn wrap_group_secret_for_member(
     if member_shared_secret.len() != GROUP_EPOCH_SECRET_LEN {
         return Err(CryptoError::KeyDerivation);
     }
-    let cipher = Aes256Gcm::new_from_slice(member_shared_secret)
-        .map_err(|_| CryptoError::CipherInit)?;
+    let cipher =
+        Aes256Gcm::new_from_slice(member_shared_secret).map_err(|_| CryptoError::CipherInit)?;
     let mut nonce = [0u8; NONCE_LEN];
     fill(&mut nonce).map_err(|_| CryptoError::CipherInit)?;
     let aad = format!("roy-group-epoch-wrap-v1:{group_id}:{epoch}");
@@ -297,8 +297,8 @@ pub fn unwrap_group_secret_for_member(
         return Err(CryptoError::KeyDerivation);
     }
     let (nonce_bytes, ciphertext) = wrapped.split_at(NONCE_LEN);
-    let cipher = Aes256Gcm::new_from_slice(member_shared_secret)
-        .map_err(|_| CryptoError::CipherInit)?;
+    let cipher =
+        Aes256Gcm::new_from_slice(member_shared_secret).map_err(|_| CryptoError::CipherInit)?;
     let aad = format!("roy-group-epoch-wrap-v1:{group_id}:{epoch}");
     let payload = Payload {
         msg: ciphertext,
@@ -587,7 +587,10 @@ mod tests {
         let secret = vec![0x11u8; GROUP_EPOCH_SECRET_LEN];
         let base = derive_group_key_pq("pw", "g", 1, &secret).expect("key");
         assert_eq!(base.len(), 32);
-        assert_ne!(base, derive_group_key_pq("other", "g", 1, &secret).expect("key"));
+        assert_ne!(
+            base,
+            derive_group_key_pq("other", "g", 1, &secret).expect("key")
+        );
         assert_ne!(
             base,
             derive_group_key_pq("pw", "g", 2, &secret).expect("key")

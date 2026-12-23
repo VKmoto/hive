@@ -60,8 +60,8 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::crypto::CryptoError;
 use crate::post_quantum::{
-    generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
-    MlDsaKeyPair, MlKemKeyPair, PostQuantumError,
+    MlDsaKeyPair, MlKemKeyPair, PostQuantumError, generate_ml_dsa_keypair,
+    generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
 };
 
 /// Длина ключа X25519 / Ed25519 (32 байта, стандарт RFC7748/RFC8032).
@@ -295,10 +295,7 @@ pub fn derive_dm_key_hybrid(
     material.extend_from_slice(pq_secret);
     // PBKDF2 с итерациями=1: вход — cryptographically случайные секреты
     // (ECDH + ML-KEM), итерации только смешивают salt.
-    Ok(
-        pbkdf2_hmac_array::<Sha256, 32>(&material, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS)
-            .to_vec(),
-    )
+    Ok(pbkdf2_hmac_array::<Sha256, 32>(&material, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS).to_vec())
 }
 
 /// Строит payload служебного сообщения `public_key_exchange` формата **v2**
@@ -384,15 +381,12 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
         let mldsa_vk = &key_material
             [EXCHANGE_V2_KEY_MATERIAL_LEN - crate::post_quantum::ML_DSA_PUBLIC_KEY_LEN..];
         let ed25519_ok = verify_ed25519_signature(ed25519_pk, key_material, classical_sig);
-        let mldsa_ok =
-            ml_dsa_verify(mldsa_vk, key_material, pq_sig).unwrap_or(false);
+        let mldsa_ok = ml_dsa_verify(mldsa_vk, key_material, pq_sig).unwrap_or(false);
         if ed25519_ok && mldsa_ok {
             Some(ParsedPublicKeyExchange {
                 public_keys: PublicKeys {
                     x25519_public: key_material[..KEY_LEN].to_vec(),
-                    mlkem_public: key_material[KEY_LEN
-                        ..KEY_LEN + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN]
-                        .to_vec(),
+                    mlkem_public: key_material[KEY_LEN..KEY_LEN + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN].to_vec(),
                     ed25519_public: ed25519_pk.to_vec(),
                     mldsa_public: mldsa_vk.to_vec(),
                 },
@@ -430,11 +424,7 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
 
 /// Проверяет подпись Ed25519: `verifying_pk` проверяет `material` по
 /// `signature` (verify_strict). Возвращает `false` при любой ошибке.
-fn verify_ed25519_signature(
-    verifying_pk: &[u8],
-    material: &[u8],
-    signature: &[u8],
-) -> bool {
+fn verify_ed25519_signature(verifying_pk: &[u8], material: &[u8], signature: &[u8]) -> bool {
     if verifying_pk.len() != KEY_LEN || signature.len() != ed25519_dalek::SIGNATURE_LENGTH {
         return false;
     }
@@ -515,8 +505,7 @@ mod tests {
 
         let key_ab =
             derive_dm_key_hybrid(&classical, &pq, "g", 1, "alice", "bob").expect("key ab");
-        let key_ba =
-            derive_dm_key_hybrid(&classical, &pq, "g", 1, "bob", "alice").expect("key ba");
+        let key_ba = derive_dm_key_hybrid(&classical, &pq, "g", 1, "bob", "alice").expect("key ba");
         assert_eq!(key_ab, key_ba);
         assert_eq!(key_ab.len(), KEY_LEN);
 
@@ -529,8 +518,7 @@ mod tests {
         assert_ne!(key_ab, key_ac);
 
         // Другая эпоха — другой ключ.
-        let key_g2 =
-            derive_dm_key_hybrid(&classical, &pq, "g", 2, "alice", "bob").expect("key g2");
+        let key_g2 = derive_dm_key_hybrid(&classical, &pq, "g", 2, "alice", "bob").expect("key g2");
         assert_ne!(key_ab, key_g2);
     }
 

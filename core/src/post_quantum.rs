@@ -156,7 +156,7 @@ pub fn generate_ml_dsa_keypair() -> Result<MlDsaKeyPair, PostQuantumError> {
     fill(&mut seed).map_err(|_| PostQuantumError::Random)?;
     let secret_seed = seed.to_vec();
     let sk = SigningKey::<MlDsa65>::from_seed(&seed.into());
-    let vk = sk.verifying_key();
+    let vk: &VerifyingKey<MlDsa65> = sk.as_ref();
     Ok(MlDsaKeyPair {
         secret_seed,
         public_key: vk.to_bytes().to_vec(),
@@ -174,9 +174,7 @@ pub fn generate_ml_dsa_keypair() -> Result<MlDsaKeyPair, PostQuantumError> {
 /// [`PostQuantumError::InvalidKeyLength`] — если `peer_public_key` невалидной длины;
 /// [`PostQuantumError::InvalidKey`] — если публичный ключ не прошёл валидацию.
 #[uniffi::export]
-pub fn ml_kem_encapsulate(
-    peer_public_key: &[u8],
-) -> Result<MlKemEncapsulation, PostQuantumError> {
+pub fn ml_kem_encapsulate(peer_public_key: &[u8]) -> Result<MlKemEncapsulation, PostQuantumError> {
     let ek = EncapsulationKey::<MlKem768>::new(
         &peer_public_key
             .try_into()
@@ -204,8 +202,8 @@ pub fn ml_kem_decapsulate(
     secret_seed: &[u8],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, PostQuantumError> {
-    let seed = ml_kem::Seed::try_from(secret_seed)
-        .map_err(|_| PostQuantumError::InvalidKeyLength)?;
+    let seed =
+        ml_kem::Seed::try_from(secret_seed).map_err(|_| PostQuantumError::InvalidKeyLength)?;
     let dk = DecapsulationKey::<MlKem768>::from_seed(seed);
     let ct = ml_kem::Ciphertext::<MlKem768>::try_from(ciphertext)
         .map_err(|_| PostQuantumError::InvalidKeyLength)?;
@@ -220,8 +218,8 @@ pub fn ml_kem_decapsulate(
 /// [`PostQuantumError::InvalidKeyLength`] — если `secret_seed` не 32 байта.
 #[uniffi::export]
 pub fn ml_dsa_sign(secret_seed: &[u8], message: &[u8]) -> Result<Vec<u8>, PostQuantumError> {
-    let seed = ml_dsa::Seed::try_from(secret_seed)
-        .map_err(|_| PostQuantumError::InvalidKeyLength)?;
+    let seed =
+        ml_dsa::Seed::try_from(secret_seed).map_err(|_| PostQuantumError::InvalidKeyLength)?;
     let sk = SigningKey::<MlDsa65>::from_seed(&seed);
     Ok(sk.sign(message).encode().to_vec())
 }
@@ -289,9 +287,7 @@ mod tests {
         assert!(!ml_dsa_verify(&other.public_key, message, &signature).expect("verify wrong key"));
 
         // Подделка: изменённое сообщение не проверяется.
-        assert!(
-            !ml_dsa_verify(&kp.public_key, b"hello pq!", &signature).expect("verify tampered")
-        );
+        assert!(!ml_dsa_verify(&kp.public_key, b"hello pq!", &signature).expect("verify tampered"));
     }
 
     #[test]

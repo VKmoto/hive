@@ -133,11 +133,7 @@ impl GroupVault {
 
     /// Сохраняет PQ-секрет эпохи группы (этап B). Вызывается клиентом при
     /// получении секрета (welcome DM / QR) и при ротации.
-    pub fn set_pq_secret(
-        &self,
-        group_id: &str,
-        pq_secret: &[u8],
-    ) -> Result<(), GroupVaultError> {
+    pub fn set_pq_secret(&self, group_id: &str, pq_secret: &[u8]) -> Result<(), GroupVaultError> {
         let conn = self.lock()?;
         let changed = conn.execute(
             "UPDATE group_credentials SET pq_secret = ?1 WHERE group_id = ?2",

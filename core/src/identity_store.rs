@@ -428,25 +428,6 @@ impl IdentityStore {
                 ))?
                 .query_row([], |row| row.get::<_, i64>(0))
                 .map(|n| n > 0)?;
-            if !exists {
-                conn.execute(
-                    &format!(
-                        "ALTER TABLE peer_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"
-                    ),
-                    [],
-                )?;
-            }
-        }
-        // KEM-секреты пар DM (этап B): упорядоченная пара участников →
-        // зашифрованный ML-KEM общий секрет (Keystore на стороне клиента).
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS dm_shared_secrets (
-                participant_a TEXT NOT NULL,
-                participant_b TEXT NOT NULL,
-                secret_blob BLOB NOT NULL,
-                PRIMARY KEY (participant_a, participant_b)
-             )",
-            [],
         )?;
         Ok(())
     }
@@ -520,7 +501,10 @@ mod tests {
             .expect("get")
             .expect("present");
         assert_eq!(loaded, peer_keys());
-        assert!(store.get_peer_public_keys("bob").expect("get missing").is_none());
+        assert!(store
+            .get_peer_public_keys("bob")
+            .expect("get missing")
+            .is_none());
         // save_peer_key затирает PQ-колонки пустыми (старый клиент).
         store.save_peer_key("alice", &[7u8; 32]).expect("overwrite");
         let overwritten = store
@@ -545,7 +529,10 @@ mod tests {
     fn dm_shared_secret_roundtrip() {
         let store = IdentityStore::open(":memory:").expect("open");
         let secret = vec![0xAAu8; 48];
-        assert!(store.get_dm_shared_secret("alice", "bob").expect("get").is_none());
+        assert!(store
+            .get_dm_shared_secret("alice", "bob")
+            .expect("get")
+            .is_none());
         store
             .save_dm_shared_secret("alice", "bob", &secret)
             .expect("save");
@@ -581,6 +568,9 @@ mod tests {
         store
             .delete_dm_shared_secret("bob", "alice")
             .expect("delete");
-        assert!(store.get_dm_shared_secret("alice", "bob").expect("get").is_none());
+        assert!(store
+            .get_dm_shared_secret("alice", "bob")
+            .expect("get")
+            .is_none());
     }
 }
