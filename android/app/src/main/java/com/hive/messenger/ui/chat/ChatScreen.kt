@@ -86,6 +86,7 @@ import com.hive.messenger.core.buildDirectMessage
 import com.hive.messenger.core.buildFileMessage
 import com.hive.messenger.core.buildGroupKeyRotatePayload
 import com.hive.messenger.core.buildPhotoMessage
+import com.hive.messenger.core.buildReactionMessage
 import com.hive.messenger.core.buildVideoMessage
 import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decryptMessagePayload
@@ -100,6 +101,8 @@ import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
 import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.deliveryAckIsRead
+import com.hive.messenger.core.parseReaction
+import com.hive.messenger.core.ReactionData
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.DeliveryRegistry
 import com.hive.messenger.core.AckKind
@@ -167,6 +170,10 @@ class ChatState(
     var dmListener: ((dmId: String, sender: String) -> Unit)? = null
 
     val messages = mutableStateOf(storage.list(chatId, 200u))
+    // Реакции на сообщения (spec §15.9): message_id → (peer_id → emoji).
+    // Внутреннее состояние UI; входящие реакции обрабатываются в onIncoming,
+    // исходящие — при отправке (sendReaction).
+    val reactions = mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     var draft by mutableStateOf("")
         private set
 
@@ -917,6 +924,18 @@ class ChatState(
             markDelivered(ackedId)
             return
         }
+        // Реакция на сообщение (spec §15.9): служебное сообщение-событие.
+        // Обновляем состояние реакций в ленте. Не сохраняем в Storage,
+        // не шлём ответный ACK.
+        if (message.messageType == MessageType.REACTION) {
+            val parsed = try {
+                parseReaction(message)
+            } catch (_: Exception) {
+                null
+            } ?: return
+            applyReaction(parsed.messageId, message.sender, parsed.emoji)
+            return
+        }
         // Ротация ключа группы (spec §3, §7): служебное сообщение с новой
         // эпохой. Синхронизация состояния группы между устройствами (этап 2,
         // раздел 7): применяем эпоху к [GroupVault] и сбрасываем кэш ключа —
@@ -1164,6 +1183,59 @@ class ChatState(
         }
     }
 
+    // --- Реакции (spec §15.9) ---
+
+    /** Применяет входящую реакцию к состоянию ленты: peer реагирует на
+     *  сообщение (emoji) или снимает реакцию (emoji пустой/отсутствует —
+     *  удаление). Вызывается из onIncoming при приёме [MessageType.REACTION]. */
+    private fun applyReaction(messageId: String, peer: String, emoji: String) {
+        reactions.value = reactions.value.toMutableMap().apply {
+            val peerMap = this[messageId].toMutableMap()
+            if (emoji.isEmpty()) {
+                peerMap.remove(peer)
+            } else {
+                peerMap[peer] = emoji
+            }
+            if (peerMap.isEmpty()) {
+                remove(messageId)
+            } else {
+                this[messageId] = peerMap
+            }
+        }
+    }
+
+    /** Отправляет реакцию [MessageType.REACTION] (spec §15.9): сообщение
+     *  с payload {message_id, emoji}. Реакция адресует всем участникам
+     *  чата (recipient = chatId). Приоритет высокий (служебное). */
+    fun sendReaction(messageId: String, emoji: String) {
+        val reaction = try {
+            buildReactionMessage(
+                nextMessageId(),
+                selfPeerId,
+                chatId,
+                messageId,
+                emoji,
+            )
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            outbox.push(encryptForSend(reaction))
+        } catch (_: Exception) {
+            // Ошибка очереди: реакция не отправлена; допустимая деградация.
+            return
+        }
+        // Применяем локально (своё состояние обновляется сразу).
+        applyReaction(messageId, selfPeerId, emoji)
+        drain()
+    }
+
+    /** Снимает свою реакцию с сообщения (spec §15.9): отправляет пустую
+     *  реакцию (emoji = ""), получатели удаляют её из состояния. */
+    fun removeReaction(messageId: String) {
+        sendReaction(messageId, "")
+    }
+
     /** Отправляет ротацию ключа группы ([MessageType.GROUP_KEY_ROTATE],
      *  spec §3, §7): увеличивает эпоху в [GroupVault], сохраняет новую эпоху
      *  и рассылает служебное сообщение с новой эпохой всем участникам
@@ -1387,9 +1459,12 @@ fun ChatScreen(state: ChatState) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val messages = state.messages.value
+    val reactions = state.reactions.value
 
     // Состояние меню «Посмотрели» (spec §5.5): какое сообщение открыто в меню.
     var readPeersMessageId by remember { mutableStateOf<String?>(null) }
+    // Состояние панели выбора реакции (spec §15.9): какое сообщение выбрано.
+    var reactionTargetId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -1421,12 +1496,11 @@ fun ChatScreen(state: ChatState) {
                         MessageBubble(
                             message = message,
                             isLastInSeries = isLastInSeries,
+                            reactions = reactions[message.id] ?: emptyMap(),
                             onLongClick = {
-                                // Меню «Посмотрели» только для исходящих (spec §5.5).
-                                if (message.direction == Direction.OUT) {
-                                    readPeersMessageId = message.id
-                                    state.markRead(message.id, message.sender)
-                                }
+                                // Панель выбора реакции (spec §15.9) — для любого
+                                // сообщения (входящего и исходящего).
+                                reactionTargetId = message.id
                             },
                         )
                     }
@@ -1457,6 +1531,33 @@ fun ChatScreen(state: ChatState) {
             ReadPeersDialog(
                 readPeers = readPeers,
                 onDismiss = { readPeersMessageId = null },
+            )
+        }
+
+        // Панель выбора реакции (spec §15.9): открывается по долгому нажатию
+        // на любое сообщение. Набор эмодзи + (для исходящих) кнопка
+        // «Посмотрели».
+        reactionTargetId?.let { messageId ->
+            val isOutgoing = messages.any { it.id == messageId && it.direction == Direction.OUT }
+            ReactionPickerDialog(
+                isOutgoing = isOutgoing,
+                onReaction = { emoji ->
+                    state.sendReaction(messageId, emoji)
+                    reactionTargetId = null
+                },
+                onRemoveReaction = {
+                    state.removeReaction(messageId)
+                    reactionTargetId = null
+                },
+                onViewed = if (isOutgoing) {
+                    {
+                        readPeersMessageId = messageId
+                        reactionTargetId = null
+                    }
+                } else {
+                    null
+                },
+                onDismiss = { reactionTargetId = null },
             )
         }
 
@@ -1581,6 +1682,111 @@ private fun ReadPeersDialog(
     )
 }
 
+/** Набор быстрых реакций для панели выбора (spec §15.9). */
+private val QUICK_REACTIONS = listOf("👍", "❤️", "🔥", "😂", "😮", "😢")
+
+/**
+ * Панель выбора реакции (spec §15.9): набор эмодзи + действия. Открывается
+ * по долгому нажатию на сообщение. Для исходящих — кнопка «Посмотрели»
+ * (открывает список прочитавших).
+ */
+@Composable
+private fun ReactionPickerDialog(
+    isOutgoing: Boolean,
+    onReaction: (String) -> Unit,
+    onRemoveReaction: () -> Unit,
+    onViewed: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.reaction_picker_title)) },
+        text = {
+            Column {
+                // Ряд быстрых реакций.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QUICK_REACTIONS.forEach { emoji ->
+                        Text(
+                            text = emoji,
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier
+                                .combinedClickable(
+                                    onClick = { onReaction(emoji) },
+                                    onLongClick = {},
+                                )
+                                .padding(4.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                // Снять реакцию.
+                Text(
+                    text = stringResource(R.string.reaction_remove),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .combinedClickable(
+                            onClick = onRemoveReaction,
+                            onLongClick = {},
+                        )
+                        .padding(vertical = 4.dp),
+                )
+                // Посмотрели (только для исходящих).
+                if (onViewed != null) {
+                    Text(
+                        text = stringResource(R.string.reaction_viewed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .combinedClickable(
+                                onClick = onViewed,
+                                onLongClick = {},
+                            )
+                            .padding(vertical = 4.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(stringResource(R.string.reaction_close))
+            }
+        },
+    )
+}
+
+/**
+ * Чипы реакций под пузырём сообщения (spec §15.9): эмодзи + счётчик
+ * участников. Одна реакция на сообщение от участника; несколько участников
+ * могут реагировать одной реакцией — счётчик показывает число участников.
+ */
+@Composable
+private fun ReactionChips(reactions: Map<String, String>) {
+    // Группируем: emoji → количество участников.
+    val counts = reactions.values.groupingBy { it }.eachCount()
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        counts.forEach { (emoji, count) ->
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = emoji, style = MaterialTheme.typography.bodyMedium)
+                if (count > 1) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EmptyChatHint() {
     Column(
@@ -1614,6 +1820,7 @@ private fun EmptyChatHint() {
 private fun MessageBubble(
     message: StoredMessage,
     isLastInSeries: Boolean,
+    reactions: Map<String, String> = emptyMap(),
     onLongClick: () -> Unit = {},
 ) {
     val isOutgoing = message.direction == Direction.OUT
@@ -1644,44 +1851,51 @@ private fun MessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .clip(bubbleShape)
-                .background(containerColor)
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = onLongClick,
-                )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            when (message.messageType) {
-                MessageType.VOICE -> VoiceNoteBubble(message)
-                MessageType.PHOTO -> MediaBubble(message, isPhoto = true)
-                MessageType.FILE -> MediaBubble(message, isPhoto = false)
-                else -> Text(
-                    text = message.payload.toString(Charsets.UTF_8),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = contentColor,
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+        Column(modifier = Modifier.widthIn(max = 300.dp)) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .clip(bubbleShape)
+                    .background(containerColor)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = onLongClick,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                // Время создания (секунды Unix epoch → ЧЧ:ММ).
-                Text(
-                    text = formatTime(message.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = 0.7f),
-                )
-                // Статус доставки для исходящих (раздел 5.5: ✓/✓✓).
-                if (isOutgoing) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    DeliveryStatusIcon(status = message.deliveryStatus)
+                when (message.messageType) {
+                    MessageType.VOICE -> VoiceNoteBubble(message)
+                    MessageType.PHOTO -> MediaBubble(message, isPhoto = true)
+                    MessageType.FILE -> MediaBubble(message, isPhoto = false)
+                    else -> Text(
+                        text = message.payload.toString(Charsets.UTF_8),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = contentColor,
+                    )
                 }
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Время создания (секунды Unix epoch → ЧЧ:ММ).
+                    Text(
+                        text = formatTime(message.createdAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.7f),
+                    )
+                    // Статус доставки для исходящих (раздел 5.5: ✓/✓✓).
+                    if (isOutgoing) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        DeliveryStatusIcon(status = message.deliveryStatus)
+                    }
+                }
+            }
+            // Реакции под пузырём (spec §15.9): эмодзи + счётчик участников.
+            if (reactions.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                ReactionChips(reactions = reactions)
             }
         }
     }

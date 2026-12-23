@@ -141,12 +141,18 @@ pub fn build_reaction_message(
 
 /// Парсит payload [`MessageType::Reaction`]: (message_id, emoji).
 /// Возвращает `None`, если payload не валидный JSON или не содержит полей.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReactionData {
+    pub message_id: String,
+    pub emoji: String,
+}
+
 #[uniffi::export]
-pub fn parse_reaction(message: &Message) -> Option<(String, String)> {
+pub fn parse_reaction(message: &Message) -> Option<ReactionData> {
     let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
     let message_id = json.get("message_id")?.as_str()?.to_string();
     let emoji = json.get("emoji")?.as_str()?.to_string();
-    Some((message_id, emoji))
+    Some(ReactionData { message_id, emoji })
 }
 
 #[cfg(test)]
@@ -267,7 +273,13 @@ mod tests {
         assert_eq!(msg.message_type, MessageType::Reaction);
         assert_eq!(msg.priority, Priority::High);
         let parsed = parse_reaction(&msg);
-        assert_eq!(parsed, Some(("orig-42".to_string(), "👍".to_string())));
+        assert_eq!(
+            parsed,
+            Some(ReactionData {
+                message_id: "orig-42".to_string(),
+                emoji: "👍".to_string(),
+            })
+        );
     }
 
     #[test]

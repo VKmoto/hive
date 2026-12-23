@@ -79,4 +79,9 @@
     <string name="read_peers_title">Read by</string>
     <string name="read_peers_empty">No one has read this message yet</string>
     <string name="read_peers_close">Close</string>
+    <!-- Реакции на сообщения (spec §15.9): панель выбора. -->
+    <string name="reaction_picker_title">React</string>
+    <string name="reaction_remove">Remove reaction</string>
+    <string name="reaction_viewed">Viewed by</string>
+    <string name="reaction_close">Close</string>
 </resources>
