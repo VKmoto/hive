@@ -1190,7 +1190,7 @@ class ChatState(
      *  удаление). Вызывается из onIncoming при приёме [MessageType.REACTION]. */
     private fun applyReaction(messageId: String, peer: String, emoji: String) {
         reactions.value = reactions.value.toMutableMap().apply {
-            val peerMap = this[messageId].toMutableMap()
+            val peerMap = this[messageId]?.toMutableMap() ?: mutableMapOf()
             if (emoji.isEmpty()) {
                 peerMap.remove(peer)
             } else {
@@ -1690,6 +1690,7 @@ private val QUICK_REACTIONS = listOf("👍", "❤️", "🔥", "😂", "😮", "
  * по долгому нажатию на сообщение. Для исходящих — кнопка «Посмотрели»
  * (открывает список прочитавших).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReactionPickerDialog(
     isOutgoing: Boolean,
@@ -1760,6 +1761,7 @@ private fun ReactionPickerDialog(
  * участников. Одна реакция на сообщение от участника; несколько участников
  * могут реагировать одной реакцией — счётчик показывает число участников.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReactionChips(reactions: Map<String, String>) {
     // Группируем: emoji → количество участников.
