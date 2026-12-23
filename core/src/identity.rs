@@ -32,6 +32,7 @@
 //! Новый подход (этот модуль) — DM-ключ только у пары участников; пароль
 //! группы не участвует в выводе. Это Signal-подход (раздел 7 спецификации).
 
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use getrandom::fill;
 use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
@@ -48,22 +49,31 @@ const KEY_LEN: usize = 32;
 /// энтропией), поэтому brute-force защита не нужна.
 const DM_KEY_PBKDF2_ROUNDS: u32 = 1;
 
-/// Пара ключей X25519 участника (identity key).
+/// Пара ключей участника: X25519 (ECDH для DM) + Ed25519 (подпись для
+/// аутентификации public_key при exchange).
 ///
-/// `secret_key` — приватный (хранится локально, никогда не передаётся).
-/// `public_key` — публичный (передаётся другим участникам через mesh/QR).
+/// `secret_key` / `secret_signing_key` — приватные (хранятся локально,
+/// никогда не передаются). `public_key` / `public_signing_key` — публичные
+/// (передаются другим участникам через mesh/QR, подпись проверяется).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IdentityKeyPair {
-    /// Приватный ключ (32 байта). Никогда не передаётся по сети.
+    /// Приватный ключ X25519 (32 байта). Никогда не передаётся по сети.
     pub secret_key: Vec<u8>,
-    /// Публичный ключ (32 байта). Передаётся другим участникам.
+    /// Публичный ключ X25519 (32 байта). Передаётся другим участникам.
     pub public_key: Vec<u8>,
+    /// Приватный ключ Ed25519 (32 байта). Никогда не передаётся по сети.
+    pub secret_signing_key: Vec<u8>,
+    /// Публичный ключ Ed25519 (32 байта). Передаётся другим участникам
+    /// вместе с X25519 public_key; подпись проверяется получателем.
+    pub public_signing_key: Vec<u8>,
 }
 
-/// Генерирует новую пару ключей X25519 для участника.
+/// Генерирует новую пару ключей участника: X25519 (ECDH для DM) +
+/// Ed25519 (подпись для аутентификации public_key при exchange).
 ///
-/// `secret_key` — случайные 32 байта (getrandom).
+/// `secret_key` / `secret_signing_key` — случайные 32 байта (getrandom).
 /// `public_key` = X25519(secret_key, basepoint) (RFC7748).
+/// `public_signing_key` = Ed25519(secret_signing_key) (RFC8032).
 ///
 /// # Errors
 ///
@@ -75,9 +85,17 @@ pub fn generate_identity_keypair() -> Result<IdentityKeyPair, CryptoError> {
     fill(&mut secret_bytes).map_err(|_| CryptoError::KeyDerivation)?;
     let secret = StaticSecret::from(secret_bytes);
     let public = PublicKey::from(&secret);
+
+    let mut signing_bytes = [0u8; KEY_LEN];
+    fill(&mut signing_bytes).map_err(|_| CryptoError::KeyDerivation)?;
+    let signing_key = SigningKey::from_bytes(&signing_bytes);
+    let verifying_key = signing_key.verifying_key();
+
     Ok(IdentityKeyPair {
         secret_key: secret_bytes.to_vec(),
         public_key: public.as_bytes().to_vec(),
+        secret_signing_key: signing_bytes.to_vec(),
+        public_signing_key: verifying_key.as_bytes().to_vec(),
     })
 }
 
@@ -153,34 +171,62 @@ pub fn derive_dm_key_ecdh(
 }
 
 /// Строит payload служебного сообщения `public_key_exchange` (этап 17):
-/// 32 байта публичного ключа X25519 отправителя. Получатель сохраняет ключ
-/// и использует его для вывода DM-секрета через ECDH.
-///
-/// Payload — сырые байты public_key (без заголовков/JSON): минимальный
-/// overhead, ключ уже имеет фиксированную длину 32 байта.
+/// `[public_key (32) || public_signing_key (32) || signature (64)]`.
+/// Подпись — Ed25519(secret_signing_key, public_key), защищает от подмены
+/// public_key в mesh (MITM). Получатель проверяет подпись и сохраняет ключ.
 ///
 /// # Errors
 ///
-/// [`CryptoError::KeyDerivation`] — если public_key невалидной длины
-/// (не 32 байта).
+/// [`CryptoError::KeyDerivation`] — если public_key/public_signing_key
+/// невалидной длины (не 32 байта) или подпись не может быть создана.
 #[uniffi::export]
-pub fn build_public_key_exchange_payload(public_key: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn build_public_key_exchange_payload(
+    public_key: &[u8],
+    public_signing_key: &[u8],
+    secret_signing_key: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     if public_key.len() != KEY_LEN {
         return Err(CryptoError::KeyDerivation);
     }
-    Ok(public_key.to_vec())
+    if public_signing_key.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    if secret_signing_key.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let signing_key = SigningKey::from_bytes(secret_signing_key.try_into().unwrap());
+    let signature = signing_key.sign(public_key);
+    let mut payload = Vec::with_capacity(KEY_LEN * 2 + 64);
+    payload.extend_from_slice(public_key);
+    payload.extend_from_slice(public_signing_key);
+    payload.extend_from_slice(&signature.to_bytes());
+    Ok(payload)
 }
 
-/// Извлекает публичный ключ X25519 из payload `public_key_exchange`.
+/// Извлекает публичный ключ X25519 из payload `public_key_exchange` и
+/// проверяет подпись Ed25519.
 ///
-/// Возвращает `None`, если payload невалидной длины (не 32 байта) —
-/// повреждённое или чужое сообщение отбрасывается.
+/// Возвращает `None`, если payload невалидной длины, подпись невалидна
+/// или public_signing_key не соответствует публичному ключу — повреждённое
+/// или чужое сообщение отбрасывается.
 #[uniffi::export]
 pub fn parse_public_key_exchange_payload(payload: &[u8]) -> Option<Vec<u8>> {
-    if payload.len() != KEY_LEN {
+    if payload.len() != KEY_LEN * 2 + 64 {
         return None;
     }
-    Some(payload.to_vec())
+    let public_key = &payload[..KEY_LEN];
+    let public_signing_key = &payload[KEY_LEN..KEY_LEN * 2];
+    let signature = &payload[KEY_LEN * 2..];
+
+    let verifying_key =
+        VerifyingKey::from_bytes(public_signing_key.try_into().ok()?).ok()?;
+    let signature = ed25519_dalek::Signature::from_bytes(signature.try_into().ok()?);
+
+    // Проверка подписи: Ed25519(public_signing_key, signature, public_key).
+    if verifying_key.verify_strict(public_key, &signature).is_err() {
+        return None;
+    }
+    Some(public_key.to_vec())
 }
 
 #[cfg(test)]
@@ -192,9 +238,12 @@ mod tests {
         let kp = generate_identity_keypair().expect("generate");
         assert_eq!(kp.secret_key.len(), KEY_LEN);
         assert_eq!(kp.public_key.len(), KEY_LEN);
+        assert_eq!(kp.secret_signing_key.len(), KEY_LEN);
+        assert_eq!(kp.public_signing_key.len(), KEY_LEN);
         // Разные генерации → разные ключи.
         let kp2 = generate_identity_keypair().expect("generate");
         assert_ne!(kp.secret_key, kp2.secret_key);
+        assert_ne!(kp.secret_signing_key, kp2.secret_signing_key);
     }
 
     #[test]
@@ -247,7 +296,12 @@ mod tests {
     #[test]
     fn public_key_exchange_payload_roundtrip() {
         let kp = generate_identity_keypair().expect("kp");
-        let payload = build_public_key_exchange_payload(&kp.public_key).expect("build");
+        let payload = build_public_key_exchange_payload(
+            &kp.public_key,
+            &kp.public_signing_key,
+            &kp.secret_signing_key,
+        )
+        .expect("build");
         let parsed = parse_public_key_exchange_payload(&payload).expect("parse");
         assert_eq!(parsed, kp.public_key);
     }
@@ -255,8 +309,19 @@ mod tests {
     #[test]
     fn public_key_exchange_payload_invalid_is_none() {
         let short = vec![0u8; 16];
-        assert!(build_public_key_exchange_payload(&short).is_err());
+        let kp = generate_identity_keypair().expect("kp");
+        assert!(build_public_key_exchange_payload(&short, &kp.public_signing_key, &kp.secret_signing_key).is_err());
         assert!(parse_public_key_exchange_payload(&short).is_none());
         assert!(parse_public_key_exchange_payload(b"").is_none());
+        // Невалидная подпись → None.
+        let payload = build_public_key_exchange_payload(
+            &kp.public_key,
+            &kp.public_signing_key,
+            &kp.secret_signing_key,
+        )
+        .expect("build");
+        let mut tampered = payload.clone();
+        tampered[0] ^= 0xFF; // Подменяем public_key.
+        assert!(parse_public_key_exchange_payload(&tampered).is_none());
     }
 }

@@ -208,54 +208,49 @@ class ChatState(
     }
 
     /** Ключ пары DM: ECDH из личных ключей участников (этап 17, MLS).
-     *  Если public_key получателя есть в [IdentityStore] — используется ECDH
-     *  (Signal-подход: DM-ключ только у пары, пароль группы не участвует).
-     *  Иначе — fallback на PBKDF2 из пароля группы (старый путь, совместимость
-     *  со старыми клиентами без public keys).
+     *  Только ECDH: если public_key партнёра нет в [IdentityStore] — DM не
+     *  шифруется (ключ ещё exchanging). Пароль группы не участвует.
+     *
+     *  Параметры: [me] — мой peer_id, [peer] — peer_id партнёра.
+     *  Возвращает null, если ECDH невозможен (нет ключа партнёра).
      *
      *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer. */
-    private fun pairKey(a: String, b: String): ByteArray {
-        // Попытка ECDH: если есть мой secret_key и public_key получателя.
-        val mySecret = identityKeyPair?.secretKey
+    private fun pairKey(me: String, peer: String): ByteArray? {
+        // ECDH: мой secret_key + public_key партнёра.
+        val mySecret = identityKeyPair?.secretKey ?: return null
         val theirPublic = try {
-            identityStore?.getPeerKey(b)
+            identityStore?.getPeerKey(peer)
         } catch (_: Exception) {
             null
+        } ?: return null
+        val shared = try {
+            deriveSharedSecret(
+                java.nio.ByteBuffer.wrap(mySecret),
+                java.nio.ByteBuffer.wrap(theirPublic),
+            )
+        } catch (_: Exception) {
+            return null
         }
-        if (mySecret != null && theirPublic != null) {
-            val shared = try {
-                deriveSharedSecret(
-                    java.nio.ByteBuffer.wrap(mySecret),
-                    java.nio.ByteBuffer.wrap(theirPublic),
-                )
-            } catch (_: Exception) {
-                null
-            }
-            if (shared != null) {
-                val ecdhKey = try {
-                    deriveDmKeyEcdh(
-                        java.nio.ByteBuffer.wrap(shared),
-                        dmGroupId,
-                        dmEpoch,
-                        a,
-                        b,
-                    )
-                } catch (_: Exception) {
-                    null
-                }
-                if (ecdhKey != null) {
-                    return ecdhKey
-                }
-            }
+        val ecdhKey = try {
+            deriveDmKeyEcdh(
+                java.nio.ByteBuffer.wrap(shared),
+                dmGroupId,
+                dmEpoch,
+                me,
+                peer,
+            )
+        } catch (_: Exception) {
+            return null
         }
-        // Fallback: PBKDF2 из пароля группы (старый путь).
-        return deriveDmKey(dmGroupId, dmEpoch, dmPassword, a, b)
+        return ecdhKey
     }
 
     /** Шифрует DM ключом пары (spec §7): payload заменяется зашифрованным
-     *  пакетом, метаданные (id, sender, recipient) остаются открытыми. */
+     *  пакетом, метаданные (id, sender, recipient) остаются открытыми.
+     *  Ключ пары: (me, peer) — не аргументы сообщения. */
     private fun encryptDm(message: Message): Message {
-        val key = pairKey(message.sender, message.recipient)
+        val peer = if (message.sender == selfPeerId) message.recipient else message.sender
+        val key = pairKey(selfPeerId, peer) ?: return message
         return try {
             encryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
@@ -263,10 +258,11 @@ class ChatState(
         }
     }
 
-    /** Дешифрует DM ключом пары (spec §7). При ошибке (нет ключа пары,
-     *  повреждён пакет) сообщение отбрасывается вызывающим кодом. */
+    /** Дешифрует DM ключом пары (spec §7). Ключ пары: (me, sender) —
+     *  не аргументы сообщения. При ошибке (нет ключа пары, повреждён пакет)
+     *  сообщение отбрасывается вызывающим кодом. */
     private fun tryDecryptDm(message: Message): Message {
-        val key = pairKey(message.sender, message.recipient)
+        val key = pairKey(selfPeerId, message.sender) ?: return message
         return try {
             decryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
@@ -797,18 +793,24 @@ class ChatState(
             store.savePeerKey(message.sender, java.nio.ByteBuffer.wrap(publicKey))
         } catch (_: Exception) {
             // Ошибка сохранения: ключ не сохранён; DM с этим участником
-            // будет использовать fallback (PBKDF2).
+            // не будет зашифрован (ECDH невозможен без ключа партнёра).
         }
     }
 
     /** Отправляет свой публичный ключ X25519 всем участникам группы
      *  ([MessageType.PUBLIC_KEY_EXCHANGE], этап 17, MLS). Вызывается при
-     *  первом открытии чата (когда transport доступен). Payload — 32 байта
-     *  public_key. Шифруется ключом группы (как обычные сообщения). */
+     *  первом открытии чата (когда transport доступен). Payload —
+     *  [public_key (32) || public_signing_key (32) || signature (64)];
+     *  подпись Ed25519 защищает от подмены public_key в mesh. Шифруется
+     *  ключом группы (как обычные сообщения). */
     fun sendPublicKeyExchange() {
         val keyPair = identityKeyPair ?: return
         val payload = try {
-            buildPublicKeyExchangePayload(java.nio.ByteBuffer.wrap(keyPair.publicKey))
+            buildPublicKeyExchangePayload(
+                java.nio.ByteBuffer.wrap(keyPair.publicKey),
+                java.nio.ByteBuffer.wrap(keyPair.publicSigningKey),
+                java.nio.ByteBuffer.wrap(keyPair.secretSigningKey),
+            )
         } catch (_: Exception) {
             return
         }

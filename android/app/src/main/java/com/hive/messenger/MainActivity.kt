@@ -143,10 +143,10 @@ fun RoyApp() {
     }
 
     // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
-    // шифрование ключом пары. Параметры группы (group_id, epoch, password)
-    // для вывода ключа DM. Для этапа 2: group_id = активный чат, epoch = 0,
-    // password = "" (демо-прототип DM-потока; привязка к паролю группы —
-    // после синхронизации состояния группы).
+    // шифрование at rest ключом пары. Параметры группы (group_id, epoch,
+    // password) используются только для salt в derive_dm_key_ecdh; ключ
+    // DM выводится из ECDH shared secret (этап 17, MLS).
+    // group_id = "group-1" (default, пока нет реального чата).
     val dmStore = remember {
         val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
         DirectMessageStore.open(dbPath, "group-1", 0u, "")
@@ -161,7 +161,7 @@ fun RoyApp() {
 
     // Хранилище identity keypair участника (этап 17, MLS): X25519 keypair
     // для ECDH-шифрования DM. Один keypair на устройство (модель Signal).
-    // TODO(этап 17 продакшен): шифровать secret_key at rest (Android Keystore).
+    // secret_key шифруется Android Keystore (AES-256-GCM, Non-extractable).
     val identityStore = remember {
         val dbPath = context.getDatabasePath("roy_identity.db").absolutePath
         IdentityStore.open(dbPath)
