@@ -589,6 +589,12 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   {"ok":true,"id":"..."}`; сохранённый файл имел mode600, UID10001 и точное
   содержимое. Пробный файл затем удалён. Оба пробника сохранены в
   `tools/probes/` для повторной проверки.
+- Публичный two-client пробник подтвердил реальную доставку между двумя
+  отдельными TLS/WebSocket соединениями: `AUTH_OK subscriber`, `AUTH_OK
+  publisher`, `SUBSCRIBED`, `PUBLISHED_OK delivered=1`, `RECEIVED_OK bytes=35`,
+  exit0. Получатель проверил совпадение opaque topic и payload. Это
+  подтверждает интернет-доставку через relay на боевом домене; Android-клиент
+  в этом тесте не участвовал.
 
 ## 6. Открытые вопросы
 
