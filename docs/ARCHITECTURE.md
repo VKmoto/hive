@@ -497,7 +497,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `8a74c6f` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+- CI на `55631e2` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
   supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
@@ -555,6 +555,23 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   `wss://relay.aikeybot.ru/roy`. Проверены публичный TLS и WebSocket upgrade;
   полноценный E2E с Android challenge-response/publish через интернет ещё не
   выполнялся (устройство отключено от отладки). Не заявлять E2E проверенным.
+- Диагностическая загрузка использует тот же HTTPS-домен, но не публичную
+  форму: приложение подписывает Ed25519+ML-DSA материал
+  `roy-diagnostics-upload-v1 || timestamp || SHA256(log) || device_id || nonce16`
+  и отправляет JSON POST на `/api/diagnostics`; TLS/CA системные. Relay
+  принимает только `X-Forwarded-Proto: https`, проверяет self-certifying
+  device_id и обе подписи, свежесть timestamp ±300 с, одноразовый nonce,
+  лимит лога 64 КБ, глобально 60 загрузок/час и 10 с устройства/час.
+  Файлы пишутся в `/home/deploy/apps/roy/uploads` (UID10001, mode700 bind
+  volume) с TTL 7 суток; публичного чтения/листинга логов нет — разработчик
+  забирает их по SSH. Rust integration-тест отправляет валидный HTTP-запрос
+  через `handle_connection`, проверяет 200 и содержимое сохранённого файла.
+- Нейтральная HTML-страница заменена на небольшую статическую страницу
+  статуса с обычной разметкой/стилями, без названия Roy. Она не содержит
+  формы загрузки и не раскрывает `/api/diagnostics`.
+- В Android диалог «Журнал диагностики» получил кнопку «Отправить
+  диагностику» с состояниями отправки, ID принятой загрузки или ошибки.
+  Это добавлено в CI 55631e2; на реальном телефоне ещё не проверено.
 
 ## 6. Открытые вопросы
 
