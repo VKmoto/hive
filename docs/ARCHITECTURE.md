@@ -321,6 +321,35 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   все попытки; истечение — явное событие/undelivered. Статус «ждёт маршрут»
   не показывается как ошибка.
 
+### 5.4 BLE + Wi‑Fi Direct вертикальный срез (этап 4, в работе)
+
+- **BLE:** `BleTransport` ведёт последовательную очередь GATT write и ждёт
+  `onCharacteristicWrite`/`onNotificationSent`; кадр режется по negotiated
+  MTU, следующий пишется только после callback. Клиент использует
+  WRITE_TYPE_DEFAULT и ждёт CCCD; GATT-сервер отвечает на write/descriptor
+  запросы, принимает подписки централов и умеет отправлять уведомления
+  (TX), а не только принимать RX. У каждого peer свой `BleFraming`, буфер
+  очищается при disconnect. `isRunning` истинно только при живом канале;
+  сканирование возобновляется после обрыва; `start/stop` идемпотентны.
+- **Wi‑Fi Direct (Qwen4, проверено lead):** зарегистрирован и снимается
+  BroadcastReceiver (API33 flags), discovery→connect→connection info→TCP
+  цикл замкнут; пул peer-сокетов покрывает исходящие к group owner и
+  входящие accept; отправка сериализована и рассылает во все живые сокеты;
+  приём читает 4-байтовый LE-заголовок и payload через readFully (fragmented/
+  coalesced TCP), допускает payload до 64 МБ (видео ≤50 МБ); `isRunning`
+  только после живого TCP; onSuccess один раз после первого сокета.
+- **Интеграция:** MainActivity на API33+ запрашивает NEARBY_WIFI_DEVICES, а
+  на API≤32 — ACCESS_FINE_LOCATION; manifest разрешает BLUETOOTH_SCAN с
+  neverForLocation и FINE_LOCATION maxSdk32. Входящие байты обоих транспортов
+  маршалятся в main thread перед `ChatState.onIncoming`.
+- **Ещё не проверено на устройствах и не готово:** нужен реальный прогон
+  BLE↔BLE и Wi‑Fi Direct↔Wi‑Fi Direct на двух телефонах; несколько BLE
+  пиров одновременно не образуют автоматический flood (отправка идёт одному
+  активному client/central), нет BLE scan-timeout/адаптивного presence;
+  Wi‑Fi Direct подключается к первому P2P-пиру без Roy service discovery
+  (может выбрать постороннее устройство); Android API-поведение разных
+  прошивок не проверено. CI на `56be9cd` зелёный (компиляция/signed APK).
+
 ## 6. Открытые вопросы
 
 - ~~Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI.~~ **Решено**: uniffi proc-macros + rust-android-gradle, генерация биндингов при сборке (см. §2.1).
