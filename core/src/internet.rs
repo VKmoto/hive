@@ -51,9 +51,9 @@ pub fn parse_wss_endpoint(url: &str) -> Result<WssEndpoint, InternetError> {
             "URL contains whitespace/control characters".into(),
         ));
     }
-    let rest = url.strip_prefix("wss://").ok_or_else(|| {
-        InternetError::InvalidEndpoint("only wss:// scheme is allowed".into())
-    })?;
+    let rest = url
+        .strip_prefix("wss://")
+        .ok_or_else(|| InternetError::InvalidEndpoint("only wss:// scheme is allowed".into()))?;
     if rest.is_empty() {
         return Err(InternetError::InvalidEndpoint("missing host".into()));
     }
@@ -160,9 +160,8 @@ pub fn pad_internet_frame(payload: &[u8]) -> Result<Vec<u8>, InternetError> {
     frame[..4].copy_from_slice(&len.to_le_bytes());
     frame[4..4 + payload.len()].copy_from_slice(payload);
     if 4 + payload.len() < bucket {
-        fill(&mut frame[4 + payload.len()..]).map_err(|_| {
-            InternetError::Random("unable to generate padding bytes".into())
-        })?;
+        fill(&mut frame[4 + payload.len()..])
+            .map_err(|_| InternetError::Random("unable to generate padding bytes".into()))?;
     }
     Ok(frame)
 }
@@ -241,10 +240,7 @@ mod tests {
             "wss://relay.example.org/\n",
             "wss://-bad.example.org/",
         ] {
-            assert!(
-                parse_wss_endpoint(url).is_err(),
-                "must reject {url:?}"
-            );
+            assert!(parse_wss_endpoint(url).is_err(), "must reject {url:?}");
         }
     }
 
