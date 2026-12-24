@@ -221,7 +221,7 @@ impl MembershipLog {
         let ordered = self.dag.topological_order(group_id)?;
         let Some(events) = ordered else {
             // Цикл в DAG — повреждённые данные; не применяем ничего.
-            return Ok(self.load_state(group_id)?);
+            return self.load_state(group_id);
         };
 
         // Текущий состав (до применения) — для вычисления кворума.
