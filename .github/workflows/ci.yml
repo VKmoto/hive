@@ -87,6 +87,8 @@ jobs:
           gradle-version: '8.9'
       - name: Assemble debug APK
         run: gradle -p android assembleDebug --no-daemon
+      - name: Run Android unit tests
+        run: gradle -p android testDebugUnitTest --no-daemon
       - name: Verify Rust library in APK
         run: |
           # Check that libroy_core.so is present in the APK for all 4 ABIs.

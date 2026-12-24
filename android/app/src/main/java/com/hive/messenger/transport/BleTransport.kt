@@ -521,7 +521,13 @@ class BleTransport(private val context: Context) : Transport {
                 if (!hasClient && !hasServer) {
                     immediateError = Exception("Not connected")
                 } else {
-                    val frames = outboundFraming.chunk(data, negotiatedMtu)
+                    // MTU согласован только с GATT-client соединением. Для
+                    // уведомлений GATT-сервера используем безопасный минимум:
+                    // серверная сторона не обязана знать MTU каждого централа.
+                    val frames = outboundFraming.chunk(
+                        data,
+                        if (hasClient) negotiatedMtu else DEFAULT_MTU,
+                    )
                     if (frames.isEmpty()) {
                         immediateError = Exception("Empty payload")
                     } else {
