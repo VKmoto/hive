@@ -784,7 +784,7 @@ mod tests {
             signing_key: kp.secret_signing_key.clone(),
             signing_key_pq: kp.secret_signing_key_pq.clone(),
         };
-        let msg = build_epoch_secret_message(input).expect("build");
+        let msg = build_epoch_secret_message(input.clone()).expect("build");
         // Подпись проверять по ЧУЖОМУ ключу → не проходит.
         assert!(
             parse_epoch_secret(&msg, &other.public_signing_key, &kp.public_signing_key_pq)
@@ -819,6 +819,41 @@ mod tests {
             br#"{"group_id":"group-1","epoch":5}"#.to_vec(),
         );
         assert_eq!(parse_epoch_secret(&msg, &[], &[]), None);
+    }
+
+    #[test]
+    fn parse_epoch_secret_rejects_wrong_type_and_short_ciphertext() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let input = EpochSecretInput {
+            id: "e-1".into(),
+            sender: "alice".into(),
+            recipient: "bob".into(),
+            group_id: "group-1".into(),
+            epoch: 5,
+            kem_ciphertext: vec![0xBBu8; 1088],
+            wrapped: vec![0xAAu8; 60],
+            signing_key: kp.secret_signing_key.clone(),
+            signing_key_pq: kp.secret_signing_key_pq.clone(),
+        };
+        let msg = build_epoch_secret_message(input).expect("build");
+        let mut wrong_type = msg.clone();
+        wrong_type.message_type = MessageType::Text;
+        assert!(parse_epoch_secret(
+            &wrong_type,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+
+        let mut short_input = input;
+        short_input.kem_ciphertext = vec![0xBBu8; 32];
+        let short_ciphertext = build_epoch_secret_message(short_input).expect("signed short ct");
+        assert!(parse_epoch_secret(
+            &short_ciphertext,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
     }
 
     // --- SenderKeyDistribution (этап 17) ---
