@@ -872,7 +872,7 @@ class ChatState(
                 target.send(encodeMessage(message), {}, { _ -> })
             } catch (_: Exception) {
                 // Ошибка отправки — сообщение потеряно из очереди (в этапе 3
-                // это допустимо; offline-очередь при ошибке — этап 4).
+                // это допустимо; offline-очередь при ошибке — этап 3, релей).
                 continue
             }
         }

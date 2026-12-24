@@ -132,9 +132,9 @@ class DmState(
     var dmSender: ((peer: String, payload: ByteArray) -> Unit)? = null
 
     /** Уведомление о приёме DM (вызывается ChatState.handleIncomingDm):
-     *  обновляет ленту, если DM относится к открытому диалогу. TODO(этап 4):
-     *  точная маршрутизация по recipient == selfPeerId — после ввода
-     *  настоящего peer_id устройства. */
+     *  обновляет ленту, если DM относится к открытому диалогу. Точная
+     *  маршрутизация по recipient == selfPeerId — этап 17 (membership-лог),
+     *  когда DM-поток будет отделён от группового. */
     fun onIncomingDm(dmId: String, sender: String) {
         val peer = openPeerId
         if (peer != null) {
