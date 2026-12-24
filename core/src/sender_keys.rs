@@ -35,6 +35,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use getrandom::fill;
 use rusqlite::{params, Connection};
 use std::sync::{Arc, Mutex};
@@ -47,8 +48,15 @@ const SENDER_KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 /// Длина тега AES-GCM: 16 байт.
 const TAG_LEN: usize = 16;
+/// Длина публичного/приватного ключа Ed25519: 32 байта.
+const ED25519_KEY_LEN: usize = 32;
+/// Длина подписи Ed25519: 64 байта.
+const ED25519_SIGNATURE_LEN: usize = 64;
 /// Префикс домена для AAD упаковки sender key (аналог epoch-wrap).
 const SENDER_KEY_WRAP_PREFIX: &[u8] = b"roy-sender-key-wrap-v1";
+/// Домен подписи авторства sender-сообщения (SD-4): отделяет материал
+/// подписи от любых других подписных материалов проекта.
+const SENDER_MESSAGE_DOMAIN: &[u8] = b"roy-sender-message-v1";
 
 /// Ошибка Sender Keys. Реализует `std::error::Error` и `uniffi::Error`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -266,6 +274,215 @@ pub fn decrypt_with_sender_key(
     cipher
         .decrypt(&nonce, payload)
         .map_err(|_| SenderKeysError::Crypto("decrypt failed".into()))
+}
+
+/// Контекст группового сообщения: метаданные, к которым привязана
+/// подпись авторства ([`encrypt_sender_message`]). Все поля входа в
+/// подписываемый материал: подмена группы/эпохи/типа/адресата ломает
+/// подпись.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SenderMessageContext {
+    /// Идентификатор группы.
+    pub group_id: String,
+    /// Эпоха sender keys группы (на момент отправки).
+    pub epoch: u32,
+    /// Идентификатор сообщения (совпадает с AAD шифрования sender key).
+    pub message_id: String,
+    /// peer_id отправителя (автор сообщения).
+    pub sender_peer_id: String,
+    /// peer_id получателя (адресат).
+    pub recipient: String,
+    /// Тип сообщения (например, `text`, `media`).
+    pub message_type: String,
+}
+
+/// Вход [`encrypt_sender_message`]: контекст, plaintext, sender key
+/// отправителя и его приватные подписные ключи (Ed25519 seed и ML-DSA
+/// seed, по 32 байта).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EncryptSenderMessageInput {
+    /// Контекст сообщения (входит в подписываемый материал).
+    pub context: SenderMessageContext,
+    /// Plaintext сообщения.
+    pub plaintext: Vec<u8>,
+    /// Sender key участника группы (32 байта).
+    pub sender_key: Vec<u8>,
+    /// Приватный ключ Ed25519 (32 байта, seed).
+    pub signing_key: Vec<u8>,
+    /// Приватный seed ML-DSA-65 (32 байта).
+    pub signing_key_pq: Vec<u8>,
+}
+
+/// Вход [`decrypt_sender_message`]: контекст, пакет, sender key и
+/// публичные ключи отправителя для проверки подписей.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DecryptSenderMessageInput {
+    /// Контекст сообщения (входит в проверяемый материал).
+    pub context: SenderMessageContext,
+    /// Пакет из [`encrypt_sender_message`].
+    pub packet: Vec<u8>,
+    /// Sender key отправителя (32 байта, из SenderKeysStore).
+    pub sender_key: Vec<u8>,
+    /// Публичный ключ Ed25519 отправителя (32 байта).
+    pub ed25519_public: Vec<u8>,
+    /// Публичный verifying key ML-DSA-65 отправителя (1952 байта).
+    pub mldsa_public: Vec<u8>,
+}
+
+/// Длина length-prefix: u32 LE (4 байта).
+const LP_LEN: usize = 4;
+
+/// Length-prefix: `u32 LE` длина + байты (однозначная сериализация
+/// переменных полей контекста в материал подписи).
+fn lp(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(LP_LEN + bytes.len());
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// Материал подписи авторства:
+/// `domain || lp(group_id) || epoch_le || lp(message_id) || lp(sender_peer_id)
+/// || lp(recipient) || lp(message_type) || lp(packet)`, где
+/// domain = `roy-sender-message-v1`, `lp` = u32 LE длина + байты.
+/// Используются ВСЕ поля контекста: подмена заголовка/группы/эпохи/типа/
+/// адресата ломает подпись.
+fn sender_message_material(context: &SenderMessageContext, packet: &[u8]) -> Vec<u8> {
+    let mut material = Vec::new();
+    material.extend_from_slice(SENDER_MESSAGE_DOMAIN);
+    material.extend_from_slice(&lp(context.group_id.as_bytes()));
+    material.extend_from_slice(&context.epoch.to_le_bytes());
+    material.extend_from_slice(&lp(context.message_id.as_bytes()));
+    material.extend_from_slice(&lp(context.sender_peer_id.as_bytes()));
+    material.extend_from_slice(&lp(context.recipient.as_bytes()));
+    material.extend_from_slice(&lp(context.message_type.as_bytes()));
+    material.extend_from_slice(&lp(packet));
+    material
+}
+
+/// Шифрует и **подписывает авторство** группового сообщения (SD-4): без
+/// подписи получатель, знающий лишь симметричный sender key, мог бы
+/// подделать автора — подпись привязывает пакет к личности отправителя.
+///
+/// Порядок:
+/// 1. `encrypt_with_sender_key(&plaintext, &context.message_id, &sender_key)`
+///    — симметричное шифрование `[nonce (12) || ct || tag (16)]`;
+/// 2. подпись материала (см. [`sender_message_material`]) ключами Ed25519
+///    (`SigningKey::from_bytes`, `sign`) и ML-DSA-65
+///    ([`crate::post_quantum::ml_dsa_sign`]).
+///
+/// Формат итогового packet:
+/// `[sig_ed25519 (64) || sig_mldsa (3309) || encrypted (nonce||ct||tag)]`.
+///
+/// Подписывается материал по ВСЕМ полям контекста (`group_id`, `epoch`,
+/// `message_id`, `sender_peer_id`, `recipient`, `message_type`) плюс сам
+/// encrypted-блок: подмена любого поля или шифротекста ломает обе подписи.
+///
+/// # Errors
+///
+/// [`SenderKeysError::InvalidKeyLength`] — sender key, Ed25519 seed или
+/// ML-DSA seed не 32 байта; [`SenderKeysError::Crypto`] — ошибка шифрования
+/// или подписи.
+#[uniffi::export]
+pub fn encrypt_sender_message(input: EncryptSenderMessageInput) -> Result<Vec<u8>, SenderKeysError> {
+    if input.sender_key.len() != SENDER_KEY_LEN {
+        return Err(SenderKeysError::InvalidKeyLength);
+    }
+    if input.signing_key.len() != ED25519_KEY_LEN {
+        return Err(SenderKeysError::InvalidKeyLength);
+    }
+    if input.signing_key_pq.len() != crate::post_quantum::ML_DSA_SEED_LEN {
+        return Err(SenderKeysError::InvalidKeyLength);
+    }
+
+    let encrypted = encrypt_with_sender_key(
+        &input.plaintext,
+        &input.context.message_id,
+        &input.sender_key,
+    )?;
+
+    let material = sender_message_material(&input.context, &encrypted);
+    let sk = SigningKey::from_bytes(
+        input
+            .signing_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| SenderKeysError::Crypto("invalid ed25519 key".into()))?,
+    );
+    let sig_ed = sk.sign(&material).to_bytes();
+    let sig_pq = crate::post_quantum::ml_dsa_sign(&input.signing_key_pq, &material)
+        .map_err(|_| SenderKeysError::Crypto("ml-dsa sign failed".into()))?;
+
+    let mut packet = Vec::with_capacity(
+        ED25519_SIGNATURE_LEN + crate::post_quantum::ML_DSA_SIGNATURE_LEN + encrypted.len(),
+    );
+    packet.extend_from_slice(&sig_ed);
+    packet.extend_from_slice(&sig_pq);
+    packet.extend_from_slice(&encrypted);
+    Ok(packet)
+}
+
+/// Дешифрует и **проверяет подпись авторства** группового сообщения
+/// (обратна [`encrypt_sender_message`], SD-4).
+///
+/// Fail-closed: сначала проверяются обе подписи (Ed25519 `verify_strict` и
+/// [`crate::post_quantum::ml_dsa_verify`]) по материалу со ВСЕМИ полями
+/// контекста; при любой неверной подписи —
+/// [`SenderKeysError::Crypto`] («sender signature invalid») **до**
+/// расшифровки. Только затем payload расшифровывается sender key'ом
+/// ([`decrypt_with_sender_key`]).
+///
+/// Формат packet:
+/// `[sig_ed25519 (64) || sig_mldsa (3309) || encrypted (nonce||ct||tag)]`.
+///
+/// # Errors
+///
+/// [`SenderKeysError::PacketTooShort`] — пакет короче
+/// `64 + 3309 + 12 + 16`; [`SenderKeysError::InvalidKeyLength`] — sender
+/// key, Ed25519 public key или ML-DSA public key невалидной длины;
+/// [`SenderKeysError::Crypto`] — подпись не прошла проверку или дешифровка
+/// не удалась (ключ/AAD не совпадают).
+#[uniffi::export]
+pub fn decrypt_sender_message(
+    input: DecryptSenderMessageInput,
+) -> Result<Vec<u8>, SenderKeysError> {
+    if input.sender_key.len() != SENDER_KEY_LEN {
+        return Err(SenderKeysError::InvalidKeyLength);
+    }
+    if input.ed25519_public.len() != ED25519_KEY_LEN {
+        return Err(SenderKeysError::InvalidKeyLength);
+    }
+    if input.mldsa_public.len() != crate::post_quantum::ML_DSA_PUBLIC_KEY_LEN {
+        return Err(SenderKeysError::InvalidKeyLength);
+    }
+    let min_len =
+        ED25519_SIGNATURE_LEN + crate::post_quantum::ML_DSA_SIGNATURE_LEN + NONCE_LEN + TAG_LEN;
+    if input.packet.len() < min_len {
+        return Err(SenderKeysError::PacketTooShort);
+    }
+
+    let (sig_ed, rest) = input.packet.split_at(ED25519_SIGNATURE_LEN);
+    let (sig_pq, encrypted) = rest.split_at(crate::post_quantum::ML_DSA_SIGNATURE_LEN);
+
+    let material = sender_message_material(&input.context, encrypted);
+    let vk = VerifyingKey::from_bytes(
+        input
+            .ed25519_public
+            .as_slice()
+            .try_into()
+            .map_err(|_| SenderKeysError::Crypto("invalid ed25519 public key".into()))?,
+    );
+    let ed_sig = ed25519_dalek::Signature::try_from(sig_ed)
+        .map_err(|_| SenderKeysError::Crypto("invalid ed25519 signature".into()))?;
+    vk.verify_strict(&material, &ed_sig)
+        .map_err(|_| SenderKeysError::Crypto("sender signature invalid".into()))?;
+    let pq_ok = crate::post_quantum::ml_dsa_verify(&input.mldsa_public, &material, sig_pq)
+        .unwrap_or(false);
+    if !pq_ok {
+        return Err(SenderKeysError::Crypto("sender signature invalid".into()));
+    }
+
+    decrypt_with_sender_key(encrypted, &input.context.message_id, &input.sender_key)
 }
 
 /// Ошибка хранилища sender keys. Реализует `std::error::Error` и
@@ -566,5 +783,223 @@ mod tests {
             .expect("delete");
         let got = store.get_sender_key("group-1", "alice", 0).expect("get");
         assert!(got.is_none());
+    }
+
+    /// Полные входные данные для подписанного sender-сообщения (SD-4):
+    /// sender key, ключевая пара Identity и контекст по умолчанию.
+    struct SignedSenderFixture {
+        sender_key: Vec<u8>,
+        signing_key: Vec<u8>,
+        signing_key_pq: Vec<u8>,
+        ed25519_public: Vec<u8>,
+        mldsa_public: Vec<u8>,
+        context: SenderMessageContext,
+    }
+
+    fn fixture() -> SignedSenderFixture {
+        let kp = crate::identity::generate_identity_keypair().expect("identity keypair");
+        SignedSenderFixture {
+            sender_key: vec![7u8; SENDER_KEY_LEN],
+            signing_key: kp.secret_signing_key,
+            signing_key_pq: kp.secret_signing_key_pq,
+            ed25519_public: kp.public_signing_key,
+            mldsa_public: kp.public_signing_key_pq,
+            context: SenderMessageContext {
+                group_id: "group-1".to_owned(),
+                epoch: 3,
+                message_id: "msg-1".to_owned(),
+                sender_peer_id: "alice".to_owned(),
+                recipient: "bob".to_owned(),
+                message_type: "text".to_owned(),
+            },
+        }
+    }
+
+    fn encrypt_input(f: &SignedSenderFixture, plaintext: &[u8]) -> EncryptSenderMessageInput {
+        EncryptSenderMessageInput {
+            context: f.context.clone(),
+            plaintext: plaintext.to_vec(),
+            sender_key: f.sender_key.clone(),
+            signing_key: f.signing_key.clone(),
+            signing_key_pq: f.signing_key_pq.clone(),
+        }
+    }
+
+    fn decrypt_input(f: &SignedSenderFixture, packet: &[u8]) -> DecryptSenderMessageInput {
+        DecryptSenderMessageInput {
+            context: f.context.clone(),
+            packet: packet.to_vec(),
+            sender_key: f.sender_key.clone(),
+            ed25519_public: f.ed25519_public.clone(),
+            mldsa_public: f.mldsa_public.clone(),
+        }
+    }
+
+    #[test]
+    fn signed_sender_message_roundtrip() {
+        let f = fixture();
+        let plaintext = b"hello group, signed authorship".to_vec();
+        let packet = encrypt_sender_message(encrypt_input(&f, &plaintext)).expect("encrypt");
+        let decrypted = decrypt_sender_message(decrypt_input(&f, &packet)).expect("decrypt");
+        assert_eq!(plaintext, decrypted);
+        // Формат: sig_ed (64) || sig_pq (3309) || encrypted (>= nonce+tag).
+        assert!(
+            packet.len()
+                >= ED25519_SIGNATURE_LEN
+                    + crate::post_quantum::ML_DSA_SIGNATURE_LEN
+                    + NONCE_LEN
+                    + TAG_LEN
+        );
+    }
+
+    #[test]
+    fn signed_sender_message_tampered_context_fails() {
+        let f = fixture();
+        let packet = encrypt_sender_message(encrypt_input(&f, b"payload")).expect("encrypt");
+        // Подмена каждого значимого поля контекста ломает подпись авторства.
+        for (field, tampered) in [
+            ("recipient", "eve"),
+            ("message_id", "msg-2"),
+            ("sender_peer_id", "mallory"),
+            ("message_type", "media"),
+        ] {
+            let mut ctx = f.context.clone();
+            match field {
+                "recipient" => ctx.recipient = tampered.to_owned(),
+                "message_id" => ctx.message_id = tampered.to_owned(),
+                "sender_peer_id" => ctx.sender_peer_id = tampered.to_owned(),
+                _ => ctx.message_type = tampered.to_owned(),
+            }
+            let input = DecryptSenderMessageInput {
+                context: ctx,
+                ..decrypt_input(&f, &packet)
+            };
+            assert!(
+                decrypt_sender_message(input).is_err(),
+                "tampered {field} must fail"
+            );
+        }
+        // Подмена epoch.
+        let mut ctx = f.context.clone();
+        ctx.epoch = 4;
+        let input = DecryptSenderMessageInput {
+            context: ctx,
+            ..decrypt_input(&f, &packet)
+        };
+        assert!(decrypt_sender_message(input).is_err());
+        // Подмена group_id.
+        let mut ctx = f.context.clone();
+        ctx.group_id = "group-2".to_owned();
+        let input = DecryptSenderMessageInput {
+            context: ctx,
+            ..decrypt_input(&f, &packet)
+        };
+        assert!(decrypt_sender_message(input).is_err());
+    }
+
+    #[test]
+    fn signed_sender_message_wrong_ed25519_key_fails() {
+        let f = fixture();
+        let other = crate::identity::generate_identity_keypair().expect("other keypair");
+        let packet = encrypt_sender_message(encrypt_input(&f, b"payload")).expect("encrypt");
+        let mut input = decrypt_input(&f, &packet);
+        input.ed25519_public = other.public_signing_key;
+        let result = decrypt_sender_message(input);
+        assert_eq!(
+            result,
+            Err(SenderKeysError::Crypto("sender signature invalid".into()))
+        );
+    }
+
+    #[test]
+    fn signed_sender_message_wrong_mldsa_key_fails() {
+        let f = fixture();
+        let other = crate::identity::generate_identity_keypair().expect("other keypair");
+        let packet = encrypt_sender_message(encrypt_input(&f, b"payload")).expect("encrypt");
+        let mut input = decrypt_input(&f, &packet);
+        input.mldsa_public = other.public_signing_key_pq;
+        let result = decrypt_sender_message(input);
+        assert_eq!(
+            result,
+            Err(SenderKeysError::Crypto("sender signature invalid".into()))
+        );
+    }
+
+    #[test]
+    fn signed_sender_message_tampered_ciphertext_fails() {
+        let f = fixture();
+        let mut packet = encrypt_sender_message(encrypt_input(&f, b"payload")).expect("encrypt");
+        // Подмена байта шифротекста (после двух подписей): материал
+        // подписи не совпадёт — fail до расшифровки.
+        let last = packet.len() - 1;
+        packet[last] ^= 0x01;
+        let result = decrypt_sender_message(decrypt_input(&f, &packet));
+        assert_eq!(
+            result,
+            Err(SenderKeysError::Crypto("sender signature invalid".into()))
+        );
+    }
+
+    #[test]
+    fn signed_sender_message_wrong_sender_key_fails_after_valid_signature() {
+        let f = fixture();
+        let packet = encrypt_sender_message(encrypt_input(&f, b"payload")).expect("encrypt");
+        // Подписи валидны, но sender key чужой: дешифровка (тег AES-GCM)
+        // падает ПОСЛЕ проверки подписей.
+        let mut input = decrypt_input(&f, &packet);
+        input.sender_key = vec![9u8; SENDER_KEY_LEN];
+        let result = decrypt_sender_message(input);
+        assert!(matches!(result, Err(SenderKeysError::Crypto(_))));
+    }
+
+    #[test]
+    fn signed_sender_message_packet_too_short() {
+        let f = fixture();
+        let mut input = decrypt_input(&f, &[]);
+        input.packet = vec![0u8; 10];
+        assert_eq!(
+            decrypt_sender_message(input),
+            Err(SenderKeysError::PacketTooShort)
+        );
+    }
+
+    #[test]
+    fn signed_sender_message_invalid_key_lengths() {
+        let f = fixture();
+        // Короткий sender_key на encrypt.
+        let mut input = encrypt_input(&f, b"payload");
+        input.sender_key = vec![0u8; 16];
+        assert_eq!(
+            encrypt_sender_message(input),
+            Err(SenderKeysError::InvalidKeyLength)
+        );
+        // Короткий signing_key на encrypt.
+        let mut input = encrypt_input(&f, b"payload");
+        input.signing_key = vec![0u8; 16];
+        assert_eq!(
+            encrypt_sender_message(input),
+            Err(SenderKeysError::InvalidKeyLength)
+        );
+        // Короткий signing_key_pq на encrypt.
+        let mut input = encrypt_input(&f, b"payload");
+        input.signing_key_pq = vec![0u8; 16];
+        assert_eq!(
+            encrypt_sender_message(input),
+            Err(SenderKeysError::InvalidKeyLength)
+        );
+        // Короткий ed25519_public на decrypt.
+        let mut input = decrypt_input(&f, &[]);
+        input.ed25519_public = vec![0u8; 16];
+        assert_eq!(
+            decrypt_sender_message(input),
+            Err(SenderKeysError::InvalidKeyLength)
+        );
+        // Короткий mldsa_public на decrypt.
+        let mut input = decrypt_input(&f, &[]);
+        input.mldsa_public = vec![0u8; 16];
+        assert_eq!(
+            decrypt_sender_message(input),
+            Err(SenderKeysError::InvalidKeyLength)
+        );
     }
 }

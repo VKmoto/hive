@@ -131,6 +131,9 @@ import com.hive.messenger.core.DagManifest
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.SenderKeyDistributionInput
+import com.hive.messenger.core.SenderMessageContext
+import com.hive.messenger.core.EncryptSenderMessageInput
+import com.hive.messenger.core.DecryptSenderMessageInput
 import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.buildDagSyncMessage
 import com.hive.messenger.core.buildSenderKeyDistributionMessage
@@ -143,8 +146,8 @@ import com.hive.messenger.core.generateSenderKey
 import com.hive.messenger.core.parseSenderKeyDistribution
 import com.hive.messenger.core.wrapSenderKeyForMember
 import com.hive.messenger.core.unwrapSenderKeyForMember
-import com.hive.messenger.core.encryptWithSenderKey
-import com.hive.messenger.core.decryptWithSenderKey
+import com.hive.messenger.core.encryptSenderMessage
+import com.hive.messenger.core.decryptSenderMessage
 import com.hive.messenger.core.parseDagSync
 import com.hive.messenger.core.verifyDagEvent
 import com.hive.messenger.core.encodeMessage
@@ -417,16 +420,32 @@ class ChatState(
         return generated
     }
 
-    /** Шифрует сообщение личным sender key отправителя. Без ключа эпохи или
-     *  при ошибке AEAD возвращает null (fail-closed, group-key fallback нет). */
+    private fun senderMessageContext(message: Message, epoch: UInt) =
+        SenderMessageContext(
+            groupId = chatId,
+            epoch = epoch,
+            messageId = message.id,
+            senderPeerId = message.sender,
+            recipient = message.recipient,
+            messageType = message.messageType.name,
+        )
+
+    /** Шифрует сообщение личным sender key и подписывает авторство Ed25519 +
+     *  ML-DSA. Без ключа/ошибки AEAD или подписи — null (fail-closed). */
     private fun encryptForSend(message: Message): Message? {
         val epoch = currentEpoch() ?: return null
+        if (selfPeerId.isEmpty() || message.sender != selfPeerId) return null
+        val keyPair = identityKeyPair ?: return null
         val key = ensureOwnSenderKey(epoch) ?: return null
         return try {
-            val packet = encryptWithSenderKey(
-                java.nio.ByteBuffer.wrap(message.payload),
-                message.id,
-                java.nio.ByteBuffer.wrap(key),
+            val packet = encryptSenderMessage(
+                EncryptSenderMessageInput(
+                    context = senderMessageContext(message, epoch),
+                    plaintext = message.payload,
+                    senderKey = key,
+                    signingKey = keyPair.secretSigningKey,
+                    signingKeyPq = keyPair.secretSigningKeyPq,
+                )
             )
             message.copy(payload = packet, sizeBytes = packet.size.toULong())
         } catch (_: Exception) {
@@ -434,32 +453,40 @@ class ChatState(
         }
     }
 
-    /** Дешифрует входящее групповое сообщение sender-ключом отправителя.
-     *  Пробует сохранённые эпохи от текущей к ранним; ошибка → null. */
+    /** Проверяет подпись автора и дешифрует сообщение sender-ключом.
+     *  Подпись проверяется ядром до расшифровки; пробуем сохранённые эпохи
+     *  от текущей к ранним. Не-участник/ошибка → null. */
     private fun tryDecrypt(message: Message): Message? {
         val epoch = currentEpoch() ?: return null
-        if (message.sender == selfPeerId) {
-            val own = readSenderKey(selfPeerId, epoch) ?: return null
-            return try {
-                val plain = decryptWithSenderKey(
-                    java.nio.ByteBuffer.wrap(message.payload),
-                    message.id,
-                    java.nio.ByteBuffer.wrap(own),
-                )
-                message.copy(payload = plain, sizeBytes = plain.size.toULong())
+        if (selfPeerId.isEmpty() || message.sender !in members.value) return null
+        val signingKeyPair = identityKeyPair
+        val ed25519Public: ByteArray
+        val mldsaPublic: ByteArray
+        if (message.sender == selfPeerId && signingKeyPair != null) {
+            ed25519Public = signingKeyPair.publicSigningKey
+            mldsaPublic = signingKeyPair.publicSigningKeyPq
+        } else {
+            val peerKeys = try {
+                identityStore?.getGroupPeerPublicKeys(chatId, message.sender)
             } catch (_: Exception) {
                 null
-            }
+            } ?: return null
+            ed25519Public = peerKeys.ed25519Public
+            mldsaPublic = peerKeys.mldsaPublic
         }
         var candidate = epoch
         while (true) {
             val key = readSenderKey(message.sender, candidate)
             if (key != null) {
                 try {
-                    val plain = decryptWithSenderKey(
-                        java.nio.ByteBuffer.wrap(message.payload),
-                        message.id,
-                        java.nio.ByteBuffer.wrap(key),
+                    val plain = decryptSenderMessage(
+                        DecryptSenderMessageInput(
+                            context = senderMessageContext(message, candidate),
+                            packet = message.payload,
+                            senderKey = key,
+                            ed25519Public = ed25519Public,
+                            mldsaPublic = mldsaPublic,
+                        )
                     )
                     return message.copy(payload = plain, sizeBytes = plain.size.toULong())
                 } catch (_: Exception) {
