@@ -71,9 +71,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
     /** Есть хотя бы одно живое peer-соединение (входящее или исходящее). */
     private var connected = false
 
-    /** onSuccess из start() уже вызван (не более одного раза за сессию). */
-    private var startSuccessFired = false
-
     /** Идёт попытка P2P connect. */
     private var connecting = false
 
@@ -124,7 +121,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
         if (running) return
         onStartSuccess = onSuccess
         onStartError = onError
-        startSuccessFired = false
         running = true
 
         // 1. Сервер: слушаем входящие соединения на SERVER_PORT.
@@ -402,17 +398,16 @@ class WifiDirectTransport(private val context: Context) : Transport {
     // Пул peer-сокетов
     // ------------------------------------------------------------------
 
-    /** Добавляет сокет в пул; помечает транспорт подключённым и один раз
-     *  вызывает start-once onSuccess при первом живом соединении. */
+    /** Добавляет сокет в пул; при переходе пула из пустого в непустой будит
+     *  outbox через onSuccess. После обрыва и нового подключения — снова. */
     private fun addPeerSocket(socket: Socket) {
         val first = synchronized(sendLock) {
             peerSockets.add(socket)
             connected = true
             peerSockets.size == 1
         }
-        if (first && !startSuccessFired) {
-            startSuccessFired = true
-            mainHandler.post { onStartSuccess?.invoke() }
+        if (first) {
+            mainHandler.post { if (running) onStartSuccess?.invoke() }
         }
     }
 
