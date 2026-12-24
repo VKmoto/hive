@@ -438,9 +438,9 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     use tokio::net::TcpStream;
     use tokio_tungstenite::connect_async;
-    use tokio_tungstenite::WebSocketStream;
+    use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-    type TestSocket = WebSocketStream<TcpStream>;
+    type TestSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
     async fn next_text(socket: &mut TestSocket) -> String {
         loop {
