@@ -15,6 +15,8 @@
 |---|---|
 | `docs/spec-v2.9.md` | Спецификация v2.9 (итоговая) |
 | `core/` | Rust-ядро: маршрутизация, store-and-forward, очереди, криптография, игровой API; uniffi-экспорт для Kotlin |
+| `relay/` | Отдельный Rust-сервис аутентифицированного WSS-релея (TLS завершает reverse proxy) |
+| `deploy/relay/` | Dockerfile и Compose для изолированного контейнера релея |
 | `android/` | Kotlin-клиент Android (UI, транспорты, разрешения, игровой фронтенд, менеджер плагинов) |
 | `.github/workflows/ci.yml` | CI: проверка ядра (fmt/clippy/тесты) и сборка APK |
 | `AGENTS.md` | Правила работы: язык, i18n, чистый код, развилки |
@@ -27,19 +29,23 @@
 Push в `main` или pull request запускает workflow **CI**:
 
 - `core` — `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` для Rust-ядра;
-- `android` — Rust toolchain с Android targets → `gradle assembleDebug` → проверка `libroy_core.so` в APK; артефакт `roy-debug-apk`;
-- `android-release` — подписанный release-APK (только не-PR).
+- `relay` — fmt/clippy/тесты отдельного Rust-сервиса релея;
+- `relay-image` — сборка Docker-образа `roy-relay`, smoke-проверка и artifact `roy-relay-image`;
+- `android` — Rust toolchain с Android targets → `gradle assembleDebug` → `testDebugUnitTest` → проверка `libroy_core.so` в APK; artifact `roy-debug-apk`;
+- `android-release` — подписанный release-APK (только не-PR); artifact `roy-release-apk`;
+- `supply-chain` — cargo audit/deny.
 
 Локально не требуется ни Rust, ни Gradle, ни Android SDK.
 
 ## Статус
 
 Актуальный технический статус и незакрытые работы — в
-[ARCHITECTURE.md §5.2](docs/ARCHITECTURE.md#52-фактическое-состояние-этапа-17-после-аудита-2026-12-24).
-В частности, Sender Keys и membership-лог подключены к групповому чату,
-подпись авторства групповых сообщений, DAG-упорядоченная ротация и очистка
-старых sender keys реализованы; требуется проверка полного сценария на
-устройствах.
+[ARCHITECTURE.md](docs/ARCHITECTURE.md), прежде всего §5.2–5.7.
+Код этапов 1–4 и большая часть этапа 5 прошли CI, но **проверка полного
+сценария на реальных устройствах отложена пользователем** и не считается
+выполненной. На Infinix X6837 подтверждён только запуск UI после исправления
+UniFFI direct ByteBuffer; E2E BLE/Wi‑Fi Direct/WSS через интернет ещё не
+подтверждён.
 
 Этап 1 (ядро + интеграция) и этап 2 (криптография, DM, голос/медиа, Telegram-UI) — логика ядра и клиент. Этапы разработки — раздел 11 спецификации v2.9 (авторитетный фактический порядок — §11.1):
 
@@ -65,9 +71,12 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Вход по QR: `JoinGroupScreen` (CameraX + ZXing-декодер, парсинг JSON-приглашения, ввод пароля)
 - [x] DM-диалог: `DmScreen` (лента личных сообщений, `DirectMessageStore`)
 - [x] Этап 2 (остаток): delivered_to/read-подтверждения (✓/✓✓); синхронизация эпохи теперь через подписанные DAG Rotate-события
-- [ ] Этап 17: auto-join по 10-минутному invite proof, auto-leave, удаление голосованием; Sender Keys в ChatState, ML-KEM-звезда, rekey, DAG-ротация и очистка старых sender keys реализованы и прошли CI; сценарий на реальных устройствах отложен пользователем
-- [ ] Этапы 3–9: гибрид/gateway, видео через Wi-Fi Direct/релей, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
-- [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)
+- [x] Этап 17 (код+CI): auto-join по 10-минутному invite proof, auto-leave, удаление голосованием; Sender Keys в ChatState, ML-KEM-звезда, rekey, DAG-ротация и очистка старых sender keys; сценарий на реальных устройствах отложен
+- [x] Этап 3 (код+CI): AEAD-доставка, персистентный outbox, идемпотентность, ACK/Read, локальные статусы ✓/✓✓; устройственная проверка отложена
+- [x] Этап 4 (код+CI): BLE + Wi‑Fi Direct вертикальный срез, GATT/сокеты, padded framing, DNS‑SD, multi-hop relay контента/ACK/PK/SenderKey/DAG; реальные устройства отложены
+- [~] Этап 5: WSS-клиент OkHttp, challenge-response Ed25519+ML-DSA, padded кадры, WSS-backoff и route-aware SQLite-планировщик, heartbeat, список релеев с failover, подписанная отправка диагностики; relay развёрнут на `relay.aikeybot.ru` с отдельным Let’s Encrypt сертификатом. Браузерный TLS-отпечаток и полноценная DPI-маскировка ещё не завершены; публичный Android E2E не проверен
+- [ ] Этапы 6–9: gateway/mailbox/relay scheduler, видео через интернет, LLM-бот, игровой API, плагины игр, iOS
+- [ ] Этап 10: полная DPI-устойчивость интернет-канала (spec §14), за пределами уже реализованных padding/jitter/heartbeat/failover
 - [ ] Этапы 11–14: орфография, гео-каналы, транскрибация, AI-диспетчер шума (spec §15)
 - [ ] Этапы 16, 25–27: DAG + анти-entropy реализованы (CI); GRM, модерация и идентичность устройства для модерации (spec §23–26) — нет
 
@@ -78,7 +87,7 @@ Push в `main` или pull request запускает workflow **CI**:
 3. ~~Реализовать BLE-транспорт и wire-формат для `Message`.~~ **Готово**: `encode_message`/`decode_message` + `RoyBleProfile`/`BleFraming`/`BleTransport` (advertising через `BluetoothLeAdvertiser`, GATT-сервер + клиент).
 4. ~~UI чата: список чатов, отправка/получение сообщений (spec §11).~~ **Готово**: Telegram-пузыри, `ChatsScreen` + `ChatScreen` с навигацией список↔чат.
 5. ~~Голосовые заметки и медиа (spec §4.1, §4.3).~~ **Готово**: Opus-запись (`VoiceRecorder` + opus-pure), прикрепление фото/файлов (bulk-очередь), диалог отмены видео.
-6. Этап 3: delivered_to (статус доставки от получателя), Wi-Fi Direct транспорт, gateway/релей, синхронизация состояния группы.
+6. Устройственная проверка этапов 3–5; завершение браузерного TLS-отпечатка/DPI и затем mailbox/gateway.
 
 ## Пакетные имена
 
