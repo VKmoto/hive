@@ -448,11 +448,13 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   и только при `isRunning()` (аутентифицированная сессия); иначе паркует без
   списания попытки. При ошибке WSS `drain` вызывает `record_wss_failure`
   (15…3600 с/jitter) вместо mesh `record_send_failure`; после принятия WSS
-  кадра сбрасывает только WSS route_attempts. Ещё не реализовано единое
-  route-aware пробуждение из SQLite после рестарта: `next_to_send` пока
-  смотрит глобальный next_attempt_at, а WSS-срок хранится в route_attempts;
-  при живом процессе таймер drain планируется по возвращённой задержке.
-  Это нужно закрыть до заявления полной персистентности WSS-планировщика.
+  кадра сбрасывает только WSS route_attempts.
+  `next_to_send_for_availability` и `next_retry_at_for_availability` в
+  `PersistentOutbox` выбирают сообщение и ближайший таймер с учётом
+  доступности BLE/Wi‑Fi Direct/WSS. Отложенный WSS-срок хранится в SQLite и
+  учитывается после рестарта; если раньше появляется BLE/Wi‑Fi Direct,
+  сообщение может уйти через mesh, не дожидаясь WSS-задержки. Сообщение без
+  доступного маршрута паркуется без таймера и без расхода попытки.
   `ROY_RELAY_URL` пока `null`: транспорт не стартует и не
   создаёт сетевой шум до развёртывания. E2E WSS↔relay на устройствах ещё не
   проверялся.
@@ -470,7 +472,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `15fa5eb` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+- CI на `1b1d550` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
   supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
