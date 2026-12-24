@@ -442,12 +442,7 @@ pub fn parse_sender_key_distribution(
     let sig_classical = STANDARD.decode(json.get("sig_ed25519")?.as_str()?).ok()?;
     let sig_pq = STANDARD.decode(json.get("sig_mldsa")?.as_str()?).ok()?;
     // Проверка подписей по материалу: обе должны пройти (гибрид стойкости).
-    let material = sender_key_dist_material(
-        &group_id,
-        epoch,
-        &sender_peer_id,
-        &wrapped_sender_key,
-    );
+    let material = sender_key_dist_material(&group_id, epoch, &sender_peer_id, &wrapped_sender_key);
     let vk = ed25519_dalek::VerifyingKey::try_from(sender_ed25519_public).ok()?;
     let sig = ed25519_dalek::Signature::try_from(sig_classical.as_slice()).ok()?;
     vk.verify_strict(&material, &sig).ok()?;
