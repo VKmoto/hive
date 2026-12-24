@@ -160,7 +160,7 @@ class WssTransport(
             return
         }
         val topic = try {
-            val message = decodeMessage(directByteBuffer(data))
+            val message = decodeMessage(data)
             relayTopicId(message.recipient)
         } catch (e: Exception) {
             onError(Exception("WSS topic derivation failed"))
@@ -268,7 +268,7 @@ class WssTransport(
             val proof = signRelayAuth(keyPair, parsed!!.host, directByteBuffer(nonce))
             val auth = JSONObject()
                 .put("type", "auth")
-                .put("device_id", relayDeviceId(keyPair.publicKey))
+                .put("device_id", relayDeviceId(directByteBuffer(keyPair.publicKey)))
                 .put("x25519_public", Base64.encodeToString(keyPair.publicKey, Base64.NO_WRAP))
                 .put("ed25519_public", Base64.encodeToString(keyPair.publicSigningKey, Base64.NO_WRAP))
                 .put("mldsa_public", Base64.encodeToString(keyPair.publicSigningKeyPq, Base64.NO_WRAP))

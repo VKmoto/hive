@@ -84,7 +84,7 @@ import com.hive.messenger.diagnostics.DiagLog
 import com.hive.messenger.core.relayTopicId
 
 // URL задаётся после развёртывания изолированного relay-сервиса.
-private const val ROY_RELAY_URL: String? = null
+private val ROY_RELAY_URL: String? = null
 
 /**
  * Точка входа клиента «Рой».
@@ -460,10 +460,11 @@ fun RoyApp() {
     // DM-адрес устройства; релей не видит исходные group_id/peer_id.
     LaunchedEffect(wssTransport, openChatId, openDmPeerId, selfDmAddress) {
         val wss = wssTransport ?: return@LaunchedEffect
+        val chatIdForTopic = openChatId
         val topics = buildSet {
-            if (!openChatId.isNullOrBlank()) {
+            if (!chatIdForTopic.isNullOrBlank()) {
                 try {
-                    add(relayTopicId(openChatId))
+                    add(relayTopicId(chatIdForTopic))
                 } catch (_: Exception) {
                 }
             }
