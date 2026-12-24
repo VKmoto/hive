@@ -132,13 +132,14 @@ import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.generateInviteQr
 import com.hive.messenger.ui.create.QrCodeView
 import com.hive.messenger.core.buildDagEvent
-import com.hive.messenger.core.buildDagSyncMessage
+import com.hive.messenger.core.buildSignedDagSyncMessage
 import com.hive.messenger.core.buildSenderKeyDistributionMessage
 import com.hive.messenger.core.decodeMembershipPayload
 import com.hive.messenger.core.decodeMembershipVotePayload
 import com.hive.messenger.core.membershipPayloadFor
 import com.hive.messenger.core.membershipVotePayloadFor
 import com.hive.messenger.core.missingEvents
+import com.hive.messenger.core.verifyDagSyncSignature
 import com.hive.messenger.core.generateSenderKey
 import com.hive.messenger.core.parseSenderKeyDistribution
 import com.hive.messenger.core.wrapSenderKeyForMember
@@ -1403,9 +1404,17 @@ class ChatState(
         // обрабатывается ДО group-key расшифровки.
         if (raw.messageType == MessageType.DAG_SYNC) {
             if (alreadySeen(raw.id)) return
-            DiagLog.i("RoyChat", "DAG_SYNC received id=${raw.id.take(8)}")
-            handleDagSync(raw)
+            if (raw.sender == selfPeerId) {
+                rememberSeen(raw.id)
+                return
+            }
+            if (!handleDagSync(raw)) {
+                DiagLog.w("RoyChat", "DAG_SYNC rejected/unverified id=${raw.id.take(8)}")
+                return
+            }
             rememberSeen(raw.id)
+            DiagLog.i("RoyChat", "DAG_SYNC accepted id=${raw.id.take(8)}")
+            relayOpaque(raw)
             return
         }
         // Обмен публичными ключами — self-signed public keys; не шифруется
@@ -1809,14 +1818,31 @@ class ChatState(
      *  Протокол анти-entropy: манифест → запрос отсутствующих id → досылка
      *  событий. Ответы не порождают новых манифестов, поэтому обмен
      *  завершается. Невалидный payload или ошибка — тихий пропуск. */
-    private fun handleDagSync(message: Message) {
-        val store = dagStore ?: return
+    private fun handleDagSync(message: Message): Boolean {
+        val store = dagStore ?: return false
         val parsed = try {
             parseDagSync(message)
         } catch (_: Exception) {
             null
-        } ?: return
-        if (parsed.groupId != chatId) return
+        } ?: return false
+        if (parsed.groupId != chatId) return false
+        // Манифест и запросы должны быть аутентифицированы автором: без этого
+        // multi-hop relay позволял бы усиливать произвольный спам-поток.
+        val signerKeys = try {
+            identityStore?.getGroupPeerPublicKeys(chatId, message.sender)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val validSignature = try {
+            verifyDagSyncSignature(
+                message,
+                java.nio.ByteBuffer.wrap(signerKeys.ed25519Public),
+                java.nio.ByteBuffer.wrap(signerKeys.mldsaPublic),
+            )
+        } catch (_: Exception) {
+            false
+        }
+        if (!validSignature) return false
         // Досылка событий: проверяем подписи по ключам автора из
         // IdentityStore и вставляем в DagStore.
         for (event in parsed.events) {
@@ -1862,6 +1888,7 @@ class ChatState(
                 // Повторим при следующем контакте.
             }
         }
+        return true
     }
 
     /** Применяет membership-события с кворумом majority и обновляет состав
@@ -2142,13 +2169,14 @@ class ChatState(
      *  манифестами при контакте). */
     fun sendDagManifest() {
         val store = dagStore ?: return
+        val keyPair = identityKeyPair ?: return
         val manifest = try {
             store.manifest(chatId)
         } catch (_: Exception) {
             null
         } ?: return
         val message = try {
-            buildDagSyncMessage(
+            buildSignedDagSyncMessage(
                 nextMessageId(),
                 selfPeerId,
                 chatId,
@@ -2156,6 +2184,7 @@ class ChatState(
                 manifest.eventIds,
                 emptyList(),
                 emptyList(),
+                keyPair,
             )
         } catch (_: Exception) {
             return
@@ -2174,6 +2203,7 @@ class ChatState(
      *  event_id и досылает. */
     fun sendDagSync(peer: String, eventIds: List<String>) {
         val store = dagStore ?: return
+        val keyPair = identityKeyPair ?: return
         val events = try {
             store.eventsByIds(eventIds).filter { it.groupId == chatId }
         } catch (_: Exception) {
@@ -2181,7 +2211,7 @@ class ChatState(
         }
         if (events.isEmpty()) return
         val message = try {
-            buildDagSyncMessage(
+            buildSignedDagSyncMessage(
                 nextMessageId(),
                 selfPeerId,
                 peer,
@@ -2189,6 +2219,7 @@ class ChatState(
                 emptyList(),
                 events,
                 emptyList(),
+                keyPair,
             )
         } catch (_: Exception) {
             return
@@ -2204,8 +2235,9 @@ class ChatState(
     /** Запрашивает у [peer] отсутствующие локально DAG-события
      *  ([MessageType.DAG_SYNC] с непустым `requested_event_ids`). */
     private fun sendDagRequest(peer: String, eventIds: List<String>) {
+        val keyPair = identityKeyPair ?: return
         val message = try {
-            buildDagSyncMessage(
+            buildSignedDagSyncMessage(
                 nextMessageId(),
                 selfPeerId,
                 peer,
@@ -2213,6 +2245,7 @@ class ChatState(
                 emptyList(),
                 emptyList(),
                 eventIds,
+                keyPair,
             )
         } catch (_: Exception) {
             return

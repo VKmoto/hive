@@ -9,6 +9,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::CryptoError;
+use crate::identity::IdentityKeyPair;
 use crate::post_quantum::{ml_dsa_sign, ml_dsa_verify};
 use crate::types::{ForwardedFrom, MessageId, MessageType, PeerId, Priority};
 
@@ -566,6 +567,140 @@ pub fn build_dag_sync_message(
     ))
 }
 
+/// Канонический материал подписи DAG sync. Покрывает метаданные внешнего
+/// Message (id/sender/recipient) и все поля синхронизации, но не поле auth.
+fn dag_sync_sign_material(
+    message: &Message,
+    payload: &serde_json::Value,
+) -> Option<Vec<u8>> {
+    let group_id = payload.get("group_id")?;
+    let event_ids = payload.get("event_ids")?;
+    let events = payload.get("events")?;
+    let requested_event_ids = payload.get("requested_event_ids")?;
+    let canonical = serde_json::json!({
+        "version": 1u8,
+        "id": message.id,
+        "sender": message.sender,
+        "recipient": message.recipient,
+        "group_id": group_id,
+        "event_ids": event_ids,
+        "events": events,
+        "requested_event_ids": requested_event_ids,
+    });
+    let bytes = serde_json::to_vec(&canonical).ok()?;
+    let mut material = Vec::with_capacity(18 + bytes.len());
+    material.extend_from_slice(b"roy-dag-sync-v1\0");
+    material.extend_from_slice(&bytes);
+    Some(material)
+}
+
+/// Строит DAG sync с гибридной подписью Ed25519 + ML-DSA поверх канонических
+/// метаданных и JSON-полей синхронизации. Подпись позволяет транзитному узлу
+/// аутентифицировать manifest/request до multi-hop relay.
+#[uniffi::export]
+pub fn build_signed_dag_sync_message(
+    id: String,
+    sender: PeerId,
+    recipient: PeerId,
+    group_id: String,
+    event_ids: Vec<String>,
+    events: Vec<crate::dag::DagEvent>,
+    requested_event_ids: Vec<String>,
+    keypair: &IdentityKeyPair,
+) -> Result<Message, CryptoError> {
+    if keypair.secret_signing_key.len() != 32 || keypair.secret_signing_key_pq.len() != 32 {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let unsigned = serde_json::json!({
+        "group_id": &group_id,
+        "event_ids": &event_ids,
+        "events": &events,
+        "requested_event_ids": &requested_event_ids,
+    });
+    let unsigned_bytes = serde_json::to_vec(&unsigned).map_err(|_| CryptoError::KeyDerivation)?;
+    let mut message = Message::new(
+        id,
+        sender,
+        recipient,
+        MessageType::DagSync,
+        unsigned_bytes,
+    );
+    let material =
+        dag_sync_sign_material(&message, &unsigned).ok_or(CryptoError::KeyDerivation)?;
+    let signing_key = SigningKey::from_bytes(
+        keypair
+            .secret_signing_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| CryptoError::KeyDerivation)?,
+    );
+    let classical_sig = signing_key.sign(&material).to_bytes();
+    let pq_sig = ml_dsa_sign(&keypair.secret_signing_key_pq, &material)
+        .map_err(|_| CryptoError::KeyDerivation)?;
+    let signed = serde_json::json!({
+        "group_id": &group_id,
+        "event_ids": &event_ids,
+        "events": &events,
+        "requested_event_ids": &requested_event_ids,
+        "auth": {
+            "version": 1u8,
+            "ed25519": STANDARD.encode(classical_sig),
+            "mldsa": STANDARD.encode(pq_sig),
+        },
+    });
+    message.payload =
+        serde_json::to_vec(&signed).map_err(|_| CryptoError::KeyDerivation)?;
+    message.size_bytes = message.payload.len() as u64;
+    Ok(message)
+}
+
+/// Проверяет гибридную подпись DAG sync строго по публичным ключам автора.
+/// Непроверенное/legacy сообщение не должно пересылаться транзитным узлом.
+#[uniffi::export]
+pub fn verify_dag_sync_signature(
+    message: &Message,
+    ed25519_pk: &[u8],
+    mldsa_pk: &[u8],
+) -> bool {
+    if message.message_type != MessageType::DagSync {
+        return false;
+    }
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&message.payload) else {
+        return false;
+    };
+    let Some(auth) = json.get("auth") else {
+        return false;
+    };
+    if auth.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
+        return false;
+    }
+    let Some(ed_b64) = auth.get("ed25519").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Some(pq_b64) = auth.get("mldsa").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Ok(ed_sig) = STANDARD.decode(ed_b64) else {
+        return false;
+    };
+    let Ok(pq_sig) = STANDARD.decode(pq_b64) else {
+        return false;
+    };
+    let Some(material) = dag_sync_sign_material(message, &json) else {
+        return false;
+    };
+    let Ok(vk) = ed25519_dalek::VerifyingKey::try_from(ed25519_pk) else {
+        return false;
+    };
+    let Ok(signature) = ed25519_dalek::Signature::try_from(ed_sig.as_slice()) else {
+        return false;
+    };
+    if vk.verify_strict(&material, &signature).is_err() {
+        return false;
+    }
+    ml_dsa_verify(mldsa_pk, &material, &pq_sig).unwrap_or(false)
+}
+
 /// Разбирает payload [`MessageType::DagSync`]. Возвращает `None`, если
 /// payload невалидный JSON, поля отсутствуют или тип сообщения не
 /// [`MessageType::DagSync`].
@@ -1090,6 +1225,73 @@ mod tests {
         let parsed = parse_dag_sync(&combined).expect("parse combined");
         assert_eq!(parsed.event_ids, vec!["a".to_string()]);
         assert_eq!(parsed.requested_event_ids, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn signed_dag_sync_roundtrip_and_reject_tampering() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let other = crate::identity::generate_identity_keypair().expect("other keypair");
+        let msg = build_signed_dag_sync_message(
+            "ds-1".into(),
+            "alice".into(),
+            "bob".into(),
+            "group-1".into(),
+            vec!["a".into(), "b".into()],
+            vec![],
+            vec!["missing".into()],
+            &kp,
+        )
+        .expect("build signed");
+        assert_eq!(msg.message_type, MessageType::DagSync);
+        let parsed = parse_dag_sync(&msg).expect("parse signed");
+        assert_eq!(parsed.group_id, "group-1");
+        assert_eq!(parsed.event_ids, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(parsed.requested_event_ids, vec!["missing".to_string()]);
+        assert!(verify_dag_sync_signature(
+            &msg,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        ));
+        assert!(!verify_dag_sync_signature(
+            &msg,
+            &other.public_signing_key,
+            &other.public_signing_key_pq
+        ));
+
+        let legacy = build_dag_sync_message(
+            "ds-legacy".into(),
+            "alice".into(),
+            "bob".into(),
+            "group-1".into(),
+            vec!["a".into()],
+            vec![],
+            vec![],
+        )
+        .expect("legacy");
+        assert!(!verify_dag_sync_signature(
+            &legacy,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        ));
+
+        let mut forged_payload = msg.clone();
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&forged_payload.payload).expect("json");
+        json["event_ids"] = serde_json::json!(["evil"]);
+        forged_payload.payload = serde_json::to_vec(&json).expect("payload");
+        assert!(!verify_dag_sync_signature(
+            &forged_payload,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        ));
+
+        let mut forged_sender = msg;
+        forged_sender.sender = "mallory".into();
+        assert!(!verify_dag_sync_signature(
+            &forged_sender,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        ));
     }
 
     #[test]
