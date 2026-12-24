@@ -1400,9 +1400,10 @@ mod tests {
         assert!(state.members.contains(&"bob".to_owned()));
         assert!(!state.applied_events.contains(&remove.event_id));
 
-        // Валидный голос carol (второй действующий, кроме объекта) —
-        // кворум (2/2): remove применяется.
-        cast_vote(&dag, "g1", &remove.event_id, "carol", true, 6);
+        // Мусорный payload не стал голосом alice. Теперь валидные голоса
+        // alice и carol (два действующих, кроме объекта) дают кворум 2/2.
+        cast_vote(&dag, "g1", &remove.event_id, "alice", true, 6);
+        cast_vote(&dag, "g1", &remove.event_id, "carol", true, 7);
         let state = log.apply_pending("g1").expect("apply");
         assert!(!state.members.contains(&"bob".to_owned()));
         assert!(state.applied_events.contains(&remove.event_id));
