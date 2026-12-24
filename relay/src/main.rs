@@ -45,7 +45,9 @@ impl CommandBudget {
     }
 
     fn take(&mut self, now: Instant) -> bool {
-        let elapsed = now.saturating_duration_since(self.last_refill).as_secs_f64();
+        let elapsed = now
+            .saturating_duration_since(self.last_refill)
+            .as_secs_f64();
         self.tokens = (self.tokens + elapsed * COMMANDS_PER_SECOND).min(COMMAND_BURST);
         self.last_refill = now;
         if self.tokens >= 1.0 {
