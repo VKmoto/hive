@@ -513,7 +513,8 @@ pub fn parse_sender_key_distribution(
 /// Данные синхронизации DAG ([`MessageType::DagSync`], этап 16).
 ///
 /// Либо манифест владения (`event_ids` — список event_id группы), либо
-/// досылка событий (`events` — полные [`crate::dag::DagEvent`]).
+/// досылка событий (`events` — полные [`crate::dag::DagEvent`]), либо запрос
+/// пропусков (`requested_event_ids` — event_id, отсутствующие у отправителя).
 /// `group_id` — группа, к которой относится синхронизация.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DagSyncData {
@@ -522,10 +523,18 @@ pub struct DagSyncData {
     pub event_ids: Vec<String>,
     /// Досылка: полные события (для пропусков из манифеста получателя).
     pub events: Vec<crate::dag::DagEvent>,
+    /// Запрос: event_id, отсутствующие у отправителя (анти-entropy: получатель
+    /// просит дослать события, которых нет в его манифесте).
+    pub requested_event_ids: Vec<String>,
 }
 
 /// Строит служебное сообщение [`MessageType::DagSync`] (этап 16, spec
-/// §23.7). Payload — JSON `{group_id, event_ids: [...], events: [...]}`.
+/// §23.7). Payload — JSON `{group_id, event_ids: [...], events: [...],
+/// requested_event_ids: [...]}`.
+///
+/// `requested_event_ids` — event_id, отсутствующие у отправителя: получатель
+/// запрашивает их досылку (анти-entropy). Пустой вектор, если запрос не
+/// требуется.
 ///
 /// Сообщения DAG синхронизации **не шифруются ключом группы**: содержимое —
 /// подписанные события (защита обеспечивается подписями авторов в самих
@@ -539,11 +548,13 @@ pub fn build_dag_sync_message(
     group_id: String,
     event_ids: Vec<String>,
     events: Vec<crate::dag::DagEvent>,
+    requested_event_ids: Vec<String>,
 ) -> Result<Message, CryptoError> {
     let payload = serde_json::to_vec(&serde_json::json!({
         "group_id": group_id,
         "event_ids": event_ids,
         "events": events,
+        "requested_event_ids": requested_event_ids,
     }))
     .map_err(|_| CryptoError::KeyDerivation)?;
     Ok(Message::new(
@@ -556,13 +567,20 @@ pub fn build_dag_sync_message(
 }
 
 /// Разбирает payload [`MessageType::DagSync`]. Возвращает `None`, если
-/// payload невалидный JSON или поля отсутствуют.
+/// payload невалидный JSON, поля отсутствуют или тип сообщения не
+/// [`MessageType::DagSync`].
+///
+/// Поле `requested_event_ids` необязательно (обратная совместимость): при
+/// отсутствии или не-массиве — пустой вектор.
 ///
 /// События из payload **не проверяются** на подписи здесь — это делает
 /// клиент через [`crate::dag::verify_dag_event`] (проверка по ключам
 /// автора из IdentityStore).
 #[uniffi::export]
 pub fn parse_dag_sync(message: &Message) -> Option<DagSyncData> {
+    if message.message_type != MessageType::DagSync {
+        return None;
+    }
     let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
     let group_id = json.get("group_id")?.as_str()?.to_string();
     let event_ids = json
@@ -577,10 +595,16 @@ pub fn parse_dag_sync(message: &Message) -> Option<DagSyncData> {
         .iter()
         .filter_map(|v| serde_json::from_value::<crate::dag::DagEvent>(v.clone()).ok())
         .collect();
+    let requested_event_ids = json
+        .get("requested_event_ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
     Some(DagSyncData {
         group_id,
         event_ids,
         events,
+        requested_event_ids,
     })
 }
 
@@ -1014,6 +1038,7 @@ mod tests {
             "group-1".into(),
             vec!["a".into(), "b".into()],
             vec![],
+            vec![],
         )
         .expect("build");
         assert_eq!(msg.message_type, MessageType::DagSync);
@@ -1021,6 +1046,83 @@ mod tests {
         assert_eq!(parsed.group_id, "group-1");
         assert_eq!(parsed.event_ids, vec!["a".to_string(), "b".to_string()]);
         assert!(parsed.events.is_empty());
+        assert!(parsed.requested_event_ids.is_empty());
+    }
+
+    #[test]
+    fn dag_sync_roundtrip_requested_event_ids() {
+        // Запрос пропусков: манифест пуст, requested_event_ids непустой —
+        // все три списка переживают roundtrip build → parse.
+        let msg = build_dag_sync_message(
+            "d-2".into(),
+            "alice".into(),
+            "bob".into(),
+            "group-1".into(),
+            vec![],
+            vec![],
+            vec!["miss-1".into(), "miss-2".into()],
+        )
+        .expect("build");
+        assert_eq!(msg.message_type, MessageType::DagSync);
+        let parsed = parse_dag_sync(&msg).expect("parse");
+        assert_eq!(parsed.group_id, "group-1");
+        assert!(parsed.event_ids.is_empty());
+        assert!(parsed.events.is_empty());
+        assert_eq!(
+            parsed.requested_event_ids,
+            vec!["miss-1".to_string(), "miss-2".to_string()]
+        );
+        // Запрос и манифест одновременно: event_ids и requested_event_ids.
+        let combined = build_dag_sync_message(
+            "d-3".into(),
+            "alice".into(),
+            "bob".into(),
+            "group-1".into(),
+            vec!["a".into()],
+            vec![],
+            vec!["x".into()],
+        )
+        .expect("build");
+        let parsed = parse_dag_sync(&combined).expect("parse combined");
+        assert_eq!(parsed.event_ids, vec!["a".to_string()]);
+        assert_eq!(parsed.requested_event_ids, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn parse_dag_sync_missing_requested_field_is_empty_vec() {
+        // Payload старого формата (без requested_event_ids) парсится: поле
+        // опущено → пустой Vec (обратная совместимость).
+        let payload = br#"{"group_id":"group-1","event_ids":["a"],"events":[]}"#.to_vec();
+        let msg = Message::new(
+            "d-4".into(),
+            "alice".into(),
+            "bob".into(),
+            MessageType::DagSync,
+            payload,
+        );
+        let parsed = parse_dag_sync(&msg).expect("parse legacy payload");
+        assert_eq!(parsed.group_id, "group-1");
+        assert_eq!(parsed.event_ids, vec!["a".to_string()]);
+        assert!(parsed.events.is_empty());
+        assert!(parsed.requested_event_ids.is_empty());
+    }
+
+    #[test]
+    fn parse_dag_sync_wrong_message_type_is_none() {
+        // Тип сообщения обязан быть DagSync: любой другой тип → None.
+        let msg = build_dag_sync_message(
+            "d-5".into(),
+            "alice".into(),
+            "bob".into(),
+            "group-1".into(),
+            vec![],
+            vec![],
+            vec![],
+        )
+        .expect("build");
+        let mut wrong_type = msg;
+        wrong_type.message_type = MessageType::Text;
+        assert_eq!(parse_dag_sync(&wrong_type), None);
     }
 
     #[test]

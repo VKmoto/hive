@@ -120,8 +120,10 @@ import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
 import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
+import com.hive.messenger.core.DagManifest
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.buildDagSyncMessage
+import com.hive.messenger.core.missingEvents
 import com.hive.messenger.core.parseDagSync
 import com.hive.messenger.core.verifyDagEvent
 import com.hive.messenger.core.encodeMessage
@@ -1211,10 +1213,9 @@ class ChatState(
     /** Обрабатывает синхронизацию DAG ([MessageType.DAG_SYNC], этап 16,
      *  spec §23.7): извлекает события из payload, проверяет подписи по
      *  ключам автора из [IdentityStore] и вставляет их в [DagStore].
-     *  После вставки отправляет свой манифест в ответ (обмен манифестами
-     *  при контакте — анти-entropy: каждый узел сообщает, чем владеет, и
-     *  синхронизируется). Невалидный payload или ошибка — тихий пропуск
-     *  (DAG — инфраструктура, не критична для UX). */
+     *  Протокол анти-entropy: манифест → запрос отсутствующих id → досылка
+     *  событий. Ответы не порождают новых манифестов, поэтому обмен
+     *  завершается. Невалидный payload или ошибка — тихий пропуск. */
     private fun handleDagSync(message: Message) {
         val store = dagStore ?: return
         val parsed = try {
@@ -1226,6 +1227,7 @@ class ChatState(
         // Досылка событий: проверяем подписи по ключам автора из
         // IdentityStore и вставляем в DagStore.
         for (event in parsed.events) {
+            if (event.groupId != parsed.groupId) continue
             val authorKeys = try {
                 identityStore?.getPeerPublicKeys(event.author)
             } catch (_: Exception) {
@@ -1249,9 +1251,24 @@ class ChatState(
         }
         // Применяем membership-события с кворумом и обновляем состав (этап 17).
         applyPendingMembers()
-        // Обмен манифестами при контакте: отправляем свой манифест в ответ,
-        // чтобы отправитель синхронизировался с нами (анти-entropy).
-        sendDagManifest()
+        // В ответ на запрос досылаем только известные нам события этой
+        // группы; неизвестные id молча игнорируются.
+        if (parsed.requestedEventIds.isNotEmpty()) {
+            sendDagSync(message.sender, parsed.requestedEventIds)
+        }
+        // Получили манифест: запрашиваем недостающие нам события.
+        if (parsed.eventIds.isNotEmpty()) {
+            try {
+                val local = store.manifest(chatId)
+                val remote = DagManifest(parsed.groupId, parsed.eventIds)
+                val missing = missingEvents(local, remote)
+                if (missing.isNotEmpty()) {
+                    sendDagRequest(message.sender, missing)
+                }
+            } catch (_: Exception) {
+                // Повторим при следующем контакте.
+            }
+        }
     }
 
     /** Применяет membership-события с кворумом majority и обновляет состав
@@ -1287,6 +1304,7 @@ class ChatState(
                 chatId,
                 manifest.eventIds,
                 emptyList(),
+                emptyList(),
             )
         } catch (_: Exception) {
             return
@@ -1306,7 +1324,7 @@ class ChatState(
     fun sendDagSync(peer: String, eventIds: List<String>) {
         val store = dagStore ?: return
         val events = try {
-            store.eventsByIds(eventIds)
+            store.eventsByIds(eventIds).filter { it.groupId == chatId }
         } catch (_: Exception) {
             emptyList()
         }
@@ -1319,6 +1337,7 @@ class ChatState(
                 chatId,
                 emptyList(),
                 events,
+                emptyList(),
             )
         } catch (_: Exception) {
             return
@@ -1327,6 +1346,30 @@ class ChatState(
             outbox.push(message)
         } catch (_: Exception) {
             // Ошибка очереди — досылка не отправлена.
+        }
+        drain()
+    }
+
+    /** Запрашивает у [peer] отсутствующие локально DAG-события
+     *  ([MessageType.DAG_SYNC] с непустым `requested_event_ids`). */
+    private fun sendDagRequest(peer: String, eventIds: List<String>) {
+        val message = try {
+            buildDagSyncMessage(
+                nextMessageId(),
+                selfPeerId,
+                peer,
+                chatId,
+                emptyList(),
+                emptyList(),
+                eventIds,
+            )
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            outbox.push(message)
+        } catch (_: Exception) {
+            return
         }
         drain()
     }
