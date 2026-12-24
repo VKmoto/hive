@@ -73,10 +73,11 @@ impl Hub {
     fn publish(&self, from: u64, topic: &str, frame: Vec<u8>) -> usize {
         let mut delivered = 0;
         for (id, client) in &self.clients {
-            if *id != from && client.topics.contains(topic) {
-                if client.outbound.send(frame.clone()).is_ok() {
-                    delivered += 1;
-                }
+            if *id != from
+                && client.topics.contains(topic)
+                && client.outbound.send(frame.clone()).is_ok()
+            {
+                delivered += 1;
             }
         }
         delivered
