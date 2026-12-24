@@ -620,6 +620,23 @@ impl SenderKeysStore {
         )?;
         Ok(())
     }
+
+    /// Удаляет все sender keys группы, кроме указанной актуальной эпохи.
+    /// Вызывать только после успешной ротации и распространения новых ключей:
+    /// старые эпохи больше не нужны для расшифровки будущих сообщений и
+    /// должны быть уничтожены для forward secrecy.
+    pub fn prune_old_sender_keys(
+        &self,
+        group: &str,
+        keep_epoch: u32,
+    ) -> Result<u64, SenderKeysStoreError> {
+        let conn = self.lock()?;
+        let deleted = conn.execute(
+            "DELETE FROM sender_keys WHERE group_id = ?1 AND epoch <> ?2",
+            params![group, keep_epoch as i64],
+        )?;
+        Ok(deleted as u64)
+    }
 }
 
 impl SenderKeysStore {
@@ -1004,5 +1021,38 @@ mod tests {
             decrypt_sender_message(input),
             Err(SenderKeysError::InvalidKeyLength)
         );
+    }
+
+    #[test]
+    fn prune_old_sender_keys_keeps_only_current_epoch_in_group() {
+        let store = SenderKeysStore::open(":memory:").expect("open store");
+        for epoch in 0..3u32 {
+            store
+                .save_sender_key("group-1", "alice", epoch, &[epoch as u8; 32])
+                .expect("save");
+        }
+        store
+            .save_sender_key("group-2", "alice", 0, &[9u8; 32])
+            .expect("save other group");
+        let deleted = store
+            .prune_old_sender_keys("group-1", 2)
+            .expect("prune");
+        assert_eq!(deleted, 2);
+        assert!(store
+            .get_sender_key("group-1", "alice", 0)
+            .expect("get old 0")
+            .is_none());
+        assert!(store
+            .get_sender_key("group-1", "alice", 1)
+            .expect("get old 1")
+            .is_none());
+        assert!(store
+            .get_sender_key("group-1", "alice", 2)
+            .expect("get keep")
+            .is_some());
+        assert!(store
+            .get_sender_key("group-2", "alice", 0)
+            .expect("other group")
+            .is_some());
     }
 }

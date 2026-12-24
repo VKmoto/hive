@@ -1948,6 +1948,13 @@ class ChatState(
         senderKeySharedEpoch = null
         if (selfPeerId in members.value) {
             ensureOwnSenderKey(target)
+            // После успешной ротации старые эпохи больше не нужны;
+            // удаляем их, включая ключи ушедших участников.
+            try {
+                senderKeysStore?.pruneOldSenderKeys(chatId, target)
+            } catch (_: Exception) {
+                // Повторим очистку при следующей ротации/запуске.
+            }
         }
         return true
     }
