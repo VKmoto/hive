@@ -83,8 +83,8 @@ import com.hive.messenger.diagnostics.DiagnosticsLog
 import com.hive.messenger.diagnostics.DiagLog
 import com.hive.messenger.core.relayTopicId
 
-// URL задаётся после развёртывания изолированного relay-сервиса.
-private val ROY_RELAY_URLS: List<String> = emptyList()
+// Изолированный relay; публичный TLS завершает Nginx Proxy Manager.
+private val ROY_RELAY_URLS: List<String> = listOf("wss://relay.aikeybot.ru/roy")
 
 /**
  * Точка входа клиента «Рой».
