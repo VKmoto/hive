@@ -54,6 +54,7 @@ const MAX_UPLOADS_PER_DEVICE_HOUR: usize = 10;
 const MAX_TIMESTAMP_SKEW_SECONDS: u64 = 300;
 const MAX_HTTP_REQUEST_BYTES: usize = 100 * 1024;
 
+#[cfg(test)]
 fn plain_http_response() -> Vec<u8> {
     http_static("200 OK", "text/html; charset=utf-8", DECOY_HTML, false)
 }
@@ -71,18 +72,46 @@ fn http_static(status: &str, content_type: &str, body: &str, head_only: bool) ->
 
 fn plain_http_response_for(request_prefix: &[u8]) -> Vec<u8> {
     let head = String::from_utf8_lossy(request_prefix);
-    let parts: Vec<&str> = head.lines().next().unwrap_or_default().split_whitespace().collect();
+    let parts: Vec<&str> = head
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
     let method = parts.first().copied().unwrap_or_default();
-    let target = parts.get(1).copied().unwrap_or_default().split('?').next().unwrap_or_default();
+    let target = parts
+        .get(1)
+        .copied()
+        .unwrap_or_default()
+        .split('?')
+        .next()
+        .unwrap_or_default();
     let head_only = method == "HEAD";
     if method != "GET" && !head_only {
-        return http_static("405 Method Not Allowed", "text/html; charset=utf-8", NOT_FOUND_HTML, false);
+        return http_static(
+            "405 Method Not Allowed",
+            "text/html; charset=utf-8",
+            NOT_FOUND_HTML,
+            false,
+        );
     }
     match target {
-        "/" | "/index.html" => http_static("200 OK", "text/html; charset=utf-8", DECOY_HTML, head_only),
-        "/robots.txt" => http_static("200 OK", "text/plain; charset=utf-8", "User-agent: *\nDisallow: /\n", head_only),
+        "/" | "/index.html" => {
+            http_static("200 OK", "text/html; charset=utf-8", DECOY_HTML, head_only)
+        }
+        "/robots.txt" => http_static(
+            "200 OK",
+            "text/plain; charset=utf-8",
+            "User-agent: *\nDisallow: /\n",
+            head_only,
+        ),
         "/favicon.svg" => http_static("200 OK", "image/svg+xml", FAVICON_SVG, head_only),
-        _ => http_static("404 Not Found", "text/html; charset=utf-8", NOT_FOUND_HTML, head_only),
+        _ => http_static(
+            "404 Not Found",
+            "text/html; charset=utf-8",
+            NOT_FOUND_HTML,
+            head_only,
+        ),
     }
 }
 
@@ -669,7 +698,9 @@ async fn handle_connection(
             return;
         }
         let mut stream = stream;
-        let _ = stream.write_all(&plain_http_response_for(&prefix[..prefix_len])).await;
+        let _ = stream
+            .write_all(&plain_http_response_for(&prefix[..prefix_len]))
+            .await;
         let _ = stream.shutdown().await;
         return;
     }
