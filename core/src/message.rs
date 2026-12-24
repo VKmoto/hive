@@ -301,6 +301,168 @@ pub fn parse_epoch_secret(
     })
 }
 
+/// Данные дистрибуции sender key ([`MessageType::SenderKeyDistribution`],
+/// этап 17, spec §23.10 п.3).
+///
+/// Sender key участника, упакованный под ML-KEM общий секрет получателя
+/// (звезда). `wrapped_sender_key` дешифруется получателем его ML-KEM secret
+/// seed; подпись отправителя аутентифицирует источник.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SenderKeyDistributionData {
+    pub group_id: String,
+    pub epoch: u32,
+    /// peer_id отправителя sender key (владелец ключа).
+    pub sender_peer_id: PeerId,
+    /// Sender key, упакованный под общий ML-KEM секрет получателя.
+    pub wrapped_sender_key: Vec<u8>,
+}
+
+/// Входные данные для построения [`MessageType::SenderKeyDistribution`].
+/// Record вместо множества аргументов — idiomatic для uniffi и обходит
+/// clippy `too_many_arguments`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SenderKeyDistributionInput {
+    pub id: String,
+    pub sender: PeerId,
+    pub recipient: PeerId,
+    pub group_id: String,
+    pub epoch: u32,
+    /// peer_id владельца sender key (обычно == sender).
+    pub sender_peer_id: PeerId,
+    /// Sender key, упакованный под общий ML-KEM секрет получателя.
+    pub wrapped_sender_key: Vec<u8>,
+    /// Приватный ключ Ed25519 отправителя (32 байта).
+    pub signing_key: Vec<u8>,
+    /// Приватный seed ML-DSA отправителя (32 байта).
+    pub signing_key_pq: Vec<u8>,
+}
+
+/// Префикс-домен подписи дистрибуции sender key (domain separation).
+const SENDER_KEY_DIST_SIGN_PREFIX: &[u8] = b"roy-sender-key-dist-v1";
+
+/// Материал подписи дистрибуции sender key: префикс домена + group_id +
+/// epoch + sender_peer_id + wrapped_sender_key. Подпись покрывает все
+/// передаваемые байты — подмена любого из них делает подпись невалидной.
+fn sender_key_dist_material(
+    group_id: &str,
+    epoch: u32,
+    sender_peer_id: &str,
+    wrapped_sender_key: &[u8],
+) -> Vec<u8> {
+    let mut material = Vec::with_capacity(
+        SENDER_KEY_DIST_SIGN_PREFIX.len()
+            + group_id.len()
+            + std::mem::size_of::<u32>()
+            + sender_peer_id.len()
+            + wrapped_sender_key.len(),
+    );
+    material.extend_from_slice(SENDER_KEY_DIST_SIGN_PREFIX);
+    material.extend_from_slice(group_id.as_bytes());
+    material.extend_from_slice(&epoch.to_le_bytes());
+    material.extend_from_slice(sender_peer_id.as_bytes());
+    material.extend_from_slice(wrapped_sender_key);
+    material
+}
+
+/// Создаёт служебное сообщение дистрибуции sender key
+/// ([`MessageType::SenderKeyDistribution`], этап 17, spec §23.10 п.3).
+///
+/// Payload — JSON `{"group_id": .., "epoch": .., "sender_peer_id": ..,
+/// "wrapped_sender_key": base64, "sig_ed25519": base64, "sig_mldsa": base64}`.
+/// `wrapped_sender_key` — sender key, упакованный под общий ML-KEM секрет
+/// получателя. Двойная подпись (Ed25519 + ML-DSA) ставится по материалу
+/// [`sender_key_dist_material`] — аутентификация отправителя: получатель
+/// проверяет её по сохранённым ключам отправителя
+/// ([`parse_sender_key_distribution`]). Приоритет высокий.
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — подписные ключи невалидной длины или
+/// ошибка ML-DSA подписи.
+#[uniffi::export]
+pub fn build_sender_key_distribution_message(
+    input: SenderKeyDistributionInput,
+) -> Result<Message, CryptoError> {
+    let material = sender_key_dist_material(
+        &input.group_id,
+        input.epoch,
+        &input.sender_peer_id,
+        &input.wrapped_sender_key,
+    );
+    let sk = SigningKey::from_bytes(
+        input
+            .signing_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| CryptoError::KeyDerivation)?,
+    );
+    let sig_classical = sk.sign(&material).to_bytes().to_vec();
+    let sig_pq =
+        ml_dsa_sign(&input.signing_key_pq, &material).map_err(|_| CryptoError::KeyDerivation)?;
+    let payload = serde_json::json!({
+        "group_id": input.group_id,
+        "epoch": input.epoch,
+        "sender_peer_id": input.sender_peer_id,
+        "wrapped_sender_key": STANDARD.encode(&input.wrapped_sender_key),
+        "sig_ed25519": STANDARD.encode(&sig_classical),
+        "sig_mldsa": STANDARD.encode(&sig_pq),
+    })
+    .to_string()
+    .into_bytes();
+    Ok(Message::new(
+        input.id,
+        input.sender,
+        input.recipient,
+        MessageType::SenderKeyDistribution,
+        payload,
+    ))
+}
+
+/// Разбирает и **проверяет подпись** payload
+/// [`MessageType::SenderKeyDistribution`].
+///
+/// Возвращает `None`, если payload невалидный JSON, base64-поля не
+/// декодируются или **любая из двух подписей не прошла проверку** по
+/// ключам отправителя (`sender_ed25519_public`, `sender_mldsa_public`).
+/// Fail-closed: неподписанный/поддельный sender key отклоняется — подмена
+/// sender key невозможна без ключей отправителя.
+#[uniffi::export]
+pub fn parse_sender_key_distribution(
+    message: &Message,
+    sender_ed25519_public: &[u8],
+    sender_mldsa_public: &[u8],
+) -> Option<SenderKeyDistributionData> {
+    let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
+    let group_id = json.get("group_id")?.as_str()?.to_string();
+    let epoch = json.get("epoch")?.as_u64()? as u32;
+    let sender_peer_id = json.get("sender_peer_id")?.as_str()?.to_string();
+    let wrapped_sender_key = STANDARD
+        .decode(json.get("wrapped_sender_key")?.as_str()?)
+        .ok()?;
+    let sig_classical = STANDARD.decode(json.get("sig_ed25519")?.as_str()?).ok()?;
+    let sig_pq = STANDARD.decode(json.get("sig_mldsa")?.as_str()?).ok()?;
+    // Проверка подписей по материалу: обе должны пройти (гибрид стойкости).
+    let material = sender_key_dist_material(
+        &group_id,
+        epoch,
+        &sender_peer_id,
+        &wrapped_sender_key,
+    );
+    let vk = ed25519_dalek::VerifyingKey::try_from(sender_ed25519_public).ok()?;
+    let sig = ed25519_dalek::Signature::try_from(sig_classical.as_slice()).ok()?;
+    vk.verify_strict(&material, &sig).ok()?;
+    let pq_ok = ml_dsa_verify(sender_mldsa_public, &material, &sig_pq).unwrap_or(false);
+    if !pq_ok {
+        return None;
+    }
+    Some(SenderKeyDistributionData {
+        group_id,
+        epoch,
+        sender_peer_id,
+        wrapped_sender_key,
+    })
+}
+
 /// Данные синхронизации DAG ([`MessageType::DagSync`], этап 16).
 ///
 /// Либо манифест владения (`event_ids` — список event_id группы), либо

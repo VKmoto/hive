@@ -182,6 +182,7 @@ fn message_type_index(ty: &MessageType) -> u8 {
         MessageType::Reaction => 18,
         MessageType::EpochSecret => 19,
         MessageType::DagSync => 20,
+        MessageType::SenderKeyDistribution => 21,
     }
 }
 
@@ -209,6 +210,7 @@ fn message_type_from_index(index: u8) -> Result<MessageType, WireFormatError> {
         18 => Ok(MessageType::Reaction),
         19 => Ok(MessageType::EpochSecret),
         20 => Ok(MessageType::DagSync),
+        21 => Ok(MessageType::SenderKeyDistribution),
         _ => Err(WireFormatError::UnknownMessageType),
     }
 }
@@ -356,6 +358,7 @@ mod tests {
             MessageType::Reaction,
             MessageType::EpochSecret,
             MessageType::DagSync,
+            MessageType::SenderKeyDistribution,
         ] {
             let message = Message::new("m".into(), "a".into(), "b".into(), ty, vec![7]);
             let encoded = encode_message(&message).expect("encode");

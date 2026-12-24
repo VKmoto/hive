@@ -64,9 +64,10 @@ pub use membership::{
 };
 pub use message::{
     build_dag_sync_message, build_delivery_ack_message, build_direct_message,
-    build_epoch_secret_message, build_reaction_message, delivery_ack_acked_id,
-    delivery_ack_is_read, parse_dag_sync, parse_epoch_secret, parse_reaction, DagSyncData,
-    EpochSecretData, EpochSecretInput, Message, ReactionData,
+    build_epoch_secret_message, build_reaction_message, build_sender_key_distribution_message,
+    delivery_ack_acked_id, delivery_ack_is_read, parse_dag_sync, parse_epoch_secret,
+    parse_reaction, parse_sender_key_distribution, DagSyncData, EpochSecretData, EpochSecretInput,
+    Message, ReactionData, SenderKeyDistributionData, SenderKeyDistributionInput,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

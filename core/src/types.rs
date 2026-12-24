@@ -69,6 +69,11 @@ pub enum MessageType {
     /// или досылка событий при анти-entropy. Payload — JSON с манифестом
     /// или списком событий. Добавлен в конец списка (wire-правило).
     DagSync,
+    /// Дистрибуция sender key участника (этап 17, spec §23.10 п.3): sender
+    /// key, упакованный под ML-KEM общий секрет получателя (звезда).
+    /// Payload — JSON с group_id, epoch, sender_peer_id, wrapped_sender_key
+    /// и двойной подписью отправителя. Добавлен в конец списка (wire-правило).
+    SenderKeyDistribution,
 }
 
 impl MessageType {
