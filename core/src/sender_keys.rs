@@ -511,8 +511,14 @@ mod tests {
             .save_sender_key("group-1", "alice", 1, &[2u8; 32])
             .expect("save e1");
         // Разные эпохи — разные ключи.
-        let e0 = store.get_sender_key("group-1", "alice", 0).expect("get").expect("some");
-        let e1 = store.get_sender_key("group-1", "alice", 1).expect("get").expect("some");
+        let e0 = store
+            .get_sender_key("group-1", "alice", 0)
+            .expect("get")
+            .expect("some");
+        let e1 = store
+            .get_sender_key("group-1", "alice", 1)
+            .expect("get")
+            .expect("some");
         assert_ne!(e0, e1);
         // list_senders по эпохе.
         let senders_e1 = store.list_senders("group-1", 1).expect("list");
