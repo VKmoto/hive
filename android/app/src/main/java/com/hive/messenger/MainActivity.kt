@@ -70,6 +70,7 @@ import com.hive.messenger.core.IdentityStore
 import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.DagStore
+import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.derivePeerId
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
@@ -210,6 +211,15 @@ fun RoyApp() {
         DagStore.open(dbPath)
     }
 
+    // Membership-лог (этап 17, spec §23.10): состав группы из join/leave/remove
+    // событий DAG с кворумом majority. Голоса — отдельная БД (roy_members.db),
+    // ключуется по (group_id, event_id); DAG общий.
+    val membershipLog = remember {
+        val dagPath = context.getDatabasePath("roy_dag.db").absolutePath
+        val votesPath = context.getDatabasePath("roy_members.db").absolutePath
+        MembershipLog.open(dagPath, votesPath)
+    }
+
     // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
     // legacy до API 30: ACCESS_FINE_LOCATION). Без них транспорт не стартует.
     val blePermissions = buildList {
@@ -326,6 +336,7 @@ fun RoyApp() {
         identityKeyPair = identityKeyPair,
         deliveryRegistry = deliveryRegistry,
         dagStore = dagStore,
+        membershipLog = membershipLog,
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
     )

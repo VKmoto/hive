@@ -120,6 +120,8 @@ import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
 import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
+import com.hive.messenger.core.DagEventKind
+import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.buildDagSyncMessage
 import com.hive.messenger.core.parseDagSync
 import com.hive.messenger.core.verifyDagEvent
@@ -168,6 +170,7 @@ class ChatState(
     private val identityKeyPair: IdentityKeyPair? = null,
     private val deliveryRegistry: DeliveryRegistry? = null,
     private val dagStore: DagStore? = null,
+    private val membershipLog: MembershipLog? = null,
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
@@ -192,6 +195,10 @@ class ChatState(
     // Внутреннее состояние UI; входящие реакции обрабатываются в onIncoming,
     // исходящие — при отправке (sendReaction).
     val reactions = mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
+    // Состав группы (этап 17, spec §23.10): peer_id участников, выведенный
+    // из membership-лога (join/leave/remove с кворумом majority). Обновляется
+    // при приёме DAG-событий и при открытии чата.
+    val members = mutableStateOf<List<String>>(emptyList())
     var draft by mutableStateOf("")
         private set
 
@@ -1247,10 +1254,43 @@ class ChatState(
             } catch (_: Exception) {
                 // Ошибка вставки (дубликат, БД) — пропускаем.
             }
+            // Голосуем за membership-события (этап 17): валидное событие
+            // с kind ∈ {Join, Leave, Remove} — голос «за» применение.
+            // Кворум majority применяется в applyPendingMembers.
+            if (isMembershipKind(event.kind)) {
+                try {
+                    membershipLog?.voteApprove(event.eventId, selfPeerId)
+                } catch (_: Exception) {
+                    // Ошибка БД голосов — пропускаем (голос не зарегистрирован).
+                }
+            }
         }
+        // Применяем membership-события с кворумом и обновляем состав (этап 17).
+        applyPendingMembers()
         // Обмен манифестами при контакте: отправляем свой манифест в ответ,
         // чтобы отправитель синхронизировался с нами (анти-entropy).
         sendDagManifest()
+    }
+
+    /** Является ли kind membership-событием (Join/Leave/Remove) — этап 17.
+     *  uniffi EnumTemplate: flat enum → Kotlin enum class; варианты в
+     *  SHOUTY_SNAKE_CASE. */
+    private fun isMembershipKind(kind: DagEventKind): Boolean {
+        return kind == DagEventKind.JOIN || kind == DagEventKind.LEAVE || kind == DagEventKind.REMOVE
+    }
+
+    /** Применяет membership-события с кворумом majority и обновляет состав
+     *  группы (этап 17, spec §23.10). Вызывается после приёма DAG-событий
+     *  и при открытии чата. Состав доступен через [members]. */
+    fun applyPendingMembers() {
+        val log = membershipLog ?: return
+        try {
+            val state = log.applyPending(chatId)
+            members.value = state.members
+        } catch (_: Exception) {
+            // Ошибка применения (БД) — состав не обновлён (повтор при
+            // следующем контакте).
+        }
     }
 
     /** Отправляет манифест владения группы (список event_id, которыми
@@ -1707,10 +1747,11 @@ fun rememberChatState(
     identityKeyPair: IdentityKeyPair? = null,
     deliveryRegistry: DeliveryRegistry? = null,
     dagStore: DagStore? = null,
+    membershipLog: MembershipLog? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore) {
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -1726,6 +1767,7 @@ fun rememberChatState(
             identityKeyPair = identityKeyPair,
             deliveryRegistry = deliveryRegistry,
             dagStore = dagStore,
+            membershipLog = membershipLog,
             keystoreEncrypt = keystoreEncrypt,
             keystoreDecrypt = keystoreDecrypt,
         )
@@ -1751,6 +1793,12 @@ fun ChatScreen(state: ChatState) {
     // Состояние панели выбора реакции (spec §15.9): какое сообщение выбрано.
     var reactionTargetId by remember { mutableStateOf<String?>(null) }
 
+    // Инициализация состава группы при открытии чата (этап 17): применяем
+    // membership-события с кворумом и обновляем [ChatState.members].
+    LaunchedEffect(state.chatId) {
+        state.applyPendingMembers()
+    }
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
@@ -1762,6 +1810,13 @@ fun ChatScreen(state: ChatState) {
             .fillMaxSize()
             .padding(bottom = 4.dp),
     ) {
+        // Индикатор состава группы (этап 17, spec §23.10): количество
+        // участников из membership-лога. Показывается только если состав
+        // известен (не пуст) и есть больше одного участника.
+        val memberCount = state.members.value.size
+        if (memberCount > 1) {
+            MembersIndicator(memberCount)
+        }
         Column(modifier = Modifier.weight(1f)) {
             if (messages.isEmpty()) {
                 EmptyChatHint()
@@ -2090,6 +2145,25 @@ private fun EmptyChatHint() {
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/**
+ * Индикатор состава группы (этап 17, spec §23.10): «Участников: N».
+ *
+ * Компактная строка над лентой сообщений; показывается, когда в группе
+ * больше одного участника (состав выведен из membership-лога с кворумом).
+ */
+@Composable
+private fun MembersIndicator(count: Int) {
+    Text(
+        text = stringResource(R.string.members_count, count),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        textAlign = TextAlign.Center,
+    )
 }
 
 /**

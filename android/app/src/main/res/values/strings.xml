@@ -11,6 +11,7 @@
     <string name="chat_message_count">%1$d messages</string>
     <string name="back_button">Back</string>
     <string name="chat_empty_hint">No messages yet</string>
+    <string name="members_count">Members: %1$d</string>
     <string name="message_input_hint">Message</string>
     <string name="send_button">Send</string>
     <string name="chat_placeholder_title">Group chat</string>

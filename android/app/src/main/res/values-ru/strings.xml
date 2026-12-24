@@ -11,6 +11,7 @@
     <string name="chat_message_count">%1$d сообщ.</string>
     <string name="back_button">Назад</string>
     <string name="chat_empty_hint">Сообщений пока нет</string>
+    <string name="members_count">Участников: %1$d</string>
     <string name="message_input_hint">Сообщение</string>
     <string name="send_button">Отправить</string>
     <string name="chat_placeholder_title">Групповой чат</string>
