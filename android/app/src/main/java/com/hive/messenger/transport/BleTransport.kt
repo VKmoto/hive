@@ -505,6 +505,10 @@ class BleTransport(private val context: Context) : Transport {
     }
 
     override fun send(data: ByteArray, onSuccess: () -> Unit, onError: (Exception) -> Unit) {
+        if (data.isEmpty()) {
+            onError(Exception("Empty payload"))
+            return
+        }
         var immediateError: Exception? = null
         var start: PendingWrite? = null
         synchronized(lock) {
@@ -513,30 +517,67 @@ class BleTransport(private val context: Context) : Transport {
             } else {
                 val hasClient = connected && clientReady && gatt != null &&
                     clientRxCharacteristic != null
-                val serverDevice = if (hasClient) null else {
-                    subscribedCentrals.values.firstOrNull()
+                // Рассылаем всем доступным соседям: одному GATT-client
+                // (если он готов) и всем подписанным централам сервера.
+                val targets = ArrayList<BluetoothDevice?>()
+                if (hasClient) targets.add(null)
+                if (gattServer != null && serverTxCharacteristic != null) {
+                    targets.addAll(subscribedCentrals.values)
                 }
-                val hasServer = serverDevice != null && gattServer != null &&
-                    serverTxCharacteristic != null
-                if (!hasClient && !hasServer) {
+                if (targets.isEmpty()) {
                     immediateError = Exception("Not connected")
                 } else {
-                    // MTU согласован только с GATT-client соединением. Для
-                    // уведомлений GATT-сервера используем безопасный минимум:
-                    // серверная сторона не обязана знать MTU каждого централа.
-                    val frames = outboundFraming.chunk(
-                        data,
-                        if (hasClient) negotiatedMtu else DEFAULT_MTU,
-                    )
-                    if (frames.isEmpty()) {
-                        immediateError = Exception("Empty payload")
-                    } else {
-                        val pending = PendingWrite(frames, serverDevice, onSuccess, onError)
+                    if (targets.size == 1) {
+                        val target = targets[0]
+                        val frames = outboundFraming.chunk(
+                            data,
+                            if (target == null) negotiatedMtu else DEFAULT_MTU,
+                        )
+                        val pending = PendingWrite(frames, target, onSuccess, onError)
                         if (activeWrite == null) {
                             activeWrite = pending
                             start = pending
                         } else {
                             writeQueue.addLast(pending)
+                        }
+                    } else {
+                        var remaining = targets.size
+                        var anySuccess = false
+                        var firstError: Exception? = null
+                        fun complete(success: Boolean, error: Exception?) {
+                            if (success) {
+                                anySuccess = true
+                            } else if (firstError == null) {
+                                firstError = error
+                            }
+                            remaining -= 1
+                            if (remaining == 0) {
+                                if (anySuccess) {
+                                    onSuccess()
+                                } else {
+                                    onError(firstError ?: Exception("All BLE links failed"))
+                                }
+                            }
+                        }
+                        for (target in targets) {
+                            // MTU согласован только с GATT-client соединением;
+                            // централам шлём кадры под безопасный минимум.
+                            val frames = outboundFraming.chunk(
+                                data,
+                                if (target == null) negotiatedMtu else DEFAULT_MTU,
+                            )
+                            val pending = PendingWrite(
+                                frames,
+                                target,
+                                { complete(true, null) },
+                                { error -> complete(false, error) },
+                            )
+                            if (activeWrite == null) {
+                                activeWrite = pending
+                                if (start == null) start = pending
+                            } else {
+                                writeQueue.addLast(pending)
+                            }
                         }
                     }
                 }
