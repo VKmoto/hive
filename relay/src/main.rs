@@ -35,10 +35,17 @@ const COMMAND_BURST: f64 = 100.0;
 const COMMANDS_PER_SECOND: f64 = 50.0;
 const DECOY_HTML: &str =
     "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
+     <link rel=icon href=/favicon.svg type=image/svg+xml>\
      <title>Service status</title><style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#243040}\
      main{border:1px solid #d8dee9;border-radius:12px;padding:1.4rem 1.8rem}li{color:#1d6b40}</style></head>\
      <body><main><h1>Service status</h1><p>The service is available and accepting HTTPS connections.</p>\
      <ul><li>Operational</li></ul></main></body></html>";
+const FAVICON_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\">\
+     <rect width=\"32\" height=\"32\" rx=\"7\" fill=\"#1d6b40\"/>\
+     <path d=\"M8 15h4l3-7 3 16 3-9h3\" fill=\"none\" stroke=\"white\" stroke-width=\"2\"/>\
+     </svg>";
+const NOT_FOUND_HTML: &str =
+    "<!doctype html><html><head><title>404 Not Found</title></head><body><h1>404 Not Found</h1></body></html>";
 
 const UPLOAD_TTL_SECONDS: u64 = 7 * 24 * 60 * 60;
 const UPLOAD_WINDOW_SECONDS: u64 = 60 * 60;
@@ -48,13 +55,35 @@ const MAX_TIMESTAMP_SKEW_SECONDS: u64 = 300;
 const MAX_HTTP_REQUEST_BYTES: usize = 100 * 1024;
 
 fn plain_http_response() -> Vec<u8> {
+    http_static("200 OK", "text/html; charset=utf-8", DECOY_HTML, false)
+}
+
+fn http_static(status: &str, content_type: &str, body: &str, head_only: bool) -> Vec<u8> {
+    let payload = if head_only { "" } else { body };
     format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n\
          Content-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n{}",
-        DECOY_HTML.len(),
-        DECOY_HTML
+        body.len(),
+        payload
     )
     .into_bytes()
+}
+
+fn plain_http_response_for(request_prefix: &[u8]) -> Vec<u8> {
+    let head = String::from_utf8_lossy(request_prefix);
+    let parts: Vec<&str> = head.lines().next().unwrap_or_default().split_whitespace().collect();
+    let method = parts.first().copied().unwrap_or_default();
+    let target = parts.get(1).copied().unwrap_or_default().split('?').next().unwrap_or_default();
+    let head_only = method == "HEAD";
+    if method != "GET" && !head_only {
+        return http_static("405 Method Not Allowed", "text/html; charset=utf-8", NOT_FOUND_HTML, false);
+    }
+    match target {
+        "/" | "/index.html" => http_static("200 OK", "text/html; charset=utf-8", DECOY_HTML, head_only),
+        "/robots.txt" => http_static("200 OK", "text/plain; charset=utf-8", "User-agent: *\nDisallow: /\n", head_only),
+        "/favicon.svg" => http_static("200 OK", "image/svg+xml", FAVICON_SVG, head_only),
+        _ => http_static("404 Not Found", "text/html; charset=utf-8", NOT_FOUND_HTML, head_only),
+    }
 }
 
 fn is_websocket_upgrade(prefix: &[u8]) -> bool {
@@ -640,7 +669,7 @@ async fn handle_connection(
             return;
         }
         let mut stream = stream;
-        let _ = stream.write_all(&plain_http_response()).await;
+        let _ = stream.write_all(&plain_http_response_for(&prefix[..prefix_len])).await;
         let _ = stream.shutdown().await;
         return;
     }
@@ -1004,6 +1033,29 @@ mod tests {
         assert!(!is_websocket_upgrade(
             b"GET / HTTP/1.1\r\nHost: relay.test\r\n"
         ));
+        let robots = String::from_utf8(plain_http_response_for(
+            b"GET /robots.txt HTTP/1.1\r\nHost: relay.test\r\n",
+        ))
+        .expect("robots");
+        assert!(robots.starts_with("HTTP/1.1 200 OK"));
+        assert!(robots.contains("text/plain"));
+        assert!(robots.contains("Disallow: /"));
+        let favicon = String::from_utf8(plain_http_response_for(
+            b"GET /favicon.svg HTTP/1.1\r\nHost: relay.test\r\n",
+        ))
+        .expect("favicon");
+        assert!(favicon.contains("image/svg+xml"));
+        let missing = String::from_utf8(plain_http_response_for(
+            b"GET /not-found HTTP/1.1\r\nHost: relay.test\r\n",
+        ))
+        .expect("missing");
+        assert!(missing.starts_with("HTTP/1.1 404 Not Found"));
+        let head = String::from_utf8(plain_http_response_for(
+            b"HEAD / HTTP/1.1\r\nHost: relay.test\r\n",
+        ))
+        .expect("head");
+        assert!(head.starts_with("HTTP/1.1 200 OK"));
+        assert!(head.ends_with("\r\n\r\n"));
     }
 
     #[tokio::test]
