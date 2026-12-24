@@ -19,6 +19,7 @@ use roy_core::{
     pad_internet_frame, relay_device_id, unpad_internet_frame, verify_relay_auth, RelayAuthProof,
 };
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -28,6 +29,24 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TOPICS_PER_CONNECTION: usize = 256;
 const COMMAND_BURST: f64 = 100.0;
 const COMMANDS_PER_SECOND: f64 = 50.0;
+const DECOY_HTML: &str =
+    "<!doctype html><html><head><meta charset=utf-8><title>Welcome</title></head>\
+     <body><h1>Welcome</h1><p>Service is running.</p></body></html>";
+
+fn plain_http_response() -> Vec<u8> {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n{}",
+        DECOY_HTML.len(),
+        DECOY_HTML
+    )
+    .into_bytes()
+}
+
+fn is_websocket_upgrade(prefix: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(prefix).to_ascii_lowercase();
+    head.starts_with("get ") && head.contains("upgrade: websocket")
+}
 
 /// Простой token bucket на одно WebSocket-соединение. Не даёт одному
 /// аутентифицированному клиенту монополизировать CPU relay пачкой команд.
@@ -307,6 +326,20 @@ async fn handle_connection(
     hub: Arc<Mutex<Hub>>,
     next_id: Arc<AtomicU64>,
 ) {
+    // Маскировка от активного сканирования (§14.5): обычный HTTP-запрос без
+    // WebSocket upgrade получает нейтральную страницу, а не ошибку relay.
+    let mut prefix = [0_u8; 2048];
+    let prefix_len = tokio::time::timeout(Duration::from_secs(3), stream.peek(&mut prefix))
+        .await
+        .ok()
+        .and_then(|result| result.ok())
+        .unwrap_or(0);
+    if !is_websocket_upgrade(&prefix[..prefix_len]) {
+        let mut stream = stream;
+        let _ = stream.write_all(&plain_http_response()).await;
+        let _ = stream.shutdown().await;
+        return;
+    }
     let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
         eprintln!("relay: websocket handshake failed from {peer}");
         return;
@@ -602,6 +635,18 @@ mod tests {
         // Через 21 мс при 50 командах/с накапливается одна команда.
         assert!(budget.take(start + Duration::from_millis(21)));
         assert!(!budget.take(start + Duration::from_millis(21)));
+    }
+
+    #[test]
+    fn plain_http_gets_neutral_web_page_and_ws_is_distinguished() {
+        let response = String::from_utf8(plain_http_response()).expect("utf8");
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("text/html"));
+        assert!(!response.to_ascii_lowercase().contains("roy"));
+        assert!(is_websocket_upgrade(
+            b"GET /roy HTTP/1.1\r\nHost: relay.test\r\nUpgrade: WebSocket\r\n"
+        ));
+        assert!(!is_websocket_upgrade(b"GET / HTTP/1.1\r\nHost: relay.test\r\n"));
     }
 
     #[tokio::test]
