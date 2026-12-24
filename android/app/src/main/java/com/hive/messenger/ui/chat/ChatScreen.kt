@@ -1223,8 +1223,20 @@ class ChatState(
         // ключом пары (не ключом группы) — поэтому проверка DM идёт ДО
         // group-key расшифровки.
         if (raw.messageType == MessageType.DIRECT) {
-            if (alreadySeen(raw.id)) return
             if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
+            if (alreadySeen(raw.id)) {
+                // Повтор DM после потери ACK: подтверждаем только если этот
+                // входящий DM действительно сохранён локально.
+                val known = try {
+                    dmStore?.hasMessage(raw.id, raw.sender, raw.recipient) == true
+                } catch (_: Exception) {
+                    false
+                }
+                if (known && raw.sender != selfDmAddress) {
+                    sendDeliveryAck(raw.id, raw.sender)
+                }
+                return
+            }
             if (handleIncomingDm(raw)) {
                 rememberSeen(raw.id)
             }
@@ -1260,6 +1272,18 @@ class ChatState(
             if (handleSenderKeyDistribution(raw)) {
                 rememberSeen(raw.id)
             }
+            return
+        }
+        // Повтор уже обработанного группового сообщения. Если старый sender
+        // key удалён после ротации, повтор нельзя расшифровать заново; но
+        // сохранённый входящий факт доказывает доставку — отвечаем ACK снова.
+        if (alreadySeen(raw.id) && requiresDeliveryAck(raw) && raw.sender != selfPeerId) {
+            val known = try {
+                storage.hasIncoming(raw.id, chatId)
+            } catch (_: Exception) {
+                false
+            }
+            if (known) sendDeliveryAck(raw.id, raw.sender)
             return
         }
         // Дешифрование ключом группы (spec §7): payload восстанавливается.

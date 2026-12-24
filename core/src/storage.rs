@@ -232,6 +232,20 @@ impl Storage {
         Ok(messages)
     }
 
+    /// Есть ли уже сохранённое входящее сообщение с таким id в чате.
+    /// Нужно для повторной выдачи DeliveryAck, даже если ключ старой эпохи
+    /// уже удалён и расшифровать дубликат заново невозможно.
+    pub fn has_incoming(&self, message_id: &str, chat_id: &str) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let exists: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE id = ?1 AND chat_id = ?2 AND direction = 0)",
+            params![message_id, chat_id],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
     /// Количество сообщений в хранилище.
     pub fn count(&self) -> Result<u64, StorageError> {
         let conn = self.lock()?;
@@ -367,6 +381,22 @@ mod tests {
         assert!(!storage
             .set_delivery_status("no-such-id", DeliveryStatus::Delivered)
             .expect("set status"));
+    }
+
+    #[test]
+    fn has_incoming_recognizes_only_saved_incoming_in_this_chat() {
+        let storage = storage();
+        let msg = message("m1", "alice", "bob");
+        storage
+            .insert(&msg, Direction::In, "chat-1", 1000, DeliveryStatus::Delivered)
+            .expect("insert incoming");
+        assert!(storage.has_incoming("m1", "chat-1").expect("exists"));
+        assert!(!storage.has_incoming("m1", "chat-2").expect("other chat"));
+        assert!(!storage.has_incoming("missing", "chat-1").expect("missing"));
+        storage
+            .insert(&msg, Direction::Out, "chat-1", 1000, DeliveryStatus::Sent)
+            .expect("overwrite outgoing");
+        assert!(!storage.has_incoming("m1", "chat-1").expect("outgoing"));
     }
 
     #[test]

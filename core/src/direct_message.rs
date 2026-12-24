@@ -170,6 +170,24 @@ impl DirectMessageStore {
         Ok(())
     }
 
+    /// Есть ли сохранённое DM с такими id, отправителем и получателем.
+    /// Для повторного ACK без повторного извлечения/расшифровки payload.
+    pub fn has_message(
+        &self,
+        message_id: &str,
+        sender: &str,
+        recipient: &str,
+    ) -> Result<bool, DirectMessageStoreError> {
+        let conn = self.lock()?;
+        let exists: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM direct_messages
+             WHERE id = ?1 AND sender = ?2 AND recipient = ?3)",
+            params![message_id, sender, recipient],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
     /// Возвращает сообщения DM с партнёром `peer_id` в порядке создания
     /// (старые сначала), расшифровывая payload.
     ///
@@ -407,6 +425,15 @@ mod tests {
                 &secret,
             )
             .expect("insert");
+        assert!(store
+            .has_message("dm1", "alice", "bob")
+            .expect("has incoming"));
+        assert!(!store
+            .has_message("dm1", "bob", "alice")
+            .expect("wrong direction"));
+        assert!(!store
+            .has_message("missing", "alice", "bob")
+            .expect("missing"));
 
         let list = store.list("bob", 10, &secret).expect("list");
         assert_eq!(list.len(), 2);
