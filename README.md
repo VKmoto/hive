@@ -49,8 +49,9 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
 - [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinResult`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
-- [x] Криптография mesh-пакетов (spec §7): AES-256-GCM с AAD = `message_id`; секрет текущей эпохи хранится в GroupVault (spec §24.2); DM шифруются гибридом ECDH + ML-KEM (spec §7)
-- [ ] Личные сообщения (DM, spec §7), миграция в работе: `DirectMessage` + `DirectMessageStore` есть; целевые адресация по X25519 public key и ключ пары ECDH+ML-KEM вне группы/эпохи ещё не внедрены
+- [x] Групповое шифрование: Sender Keys с AES-256-GCM и подписью автора Ed25519+ML-DSA; старые group-key примитивы остались в ядре историческими и клиентом не используются
+- [x] DM-криптография: адресация по X25519 public key, ключ пары ECDH+ML-KEM без group_id/epoch/пароля, `DirectMessageStore` и экран диалога
+- [ ] Личные сообщения: запуск нового DM-диалога из пользовательского интерфейса ещё не доведён до готовности
 - [x] Голосовые заметки (spec §4.1): Opus через opus-pure (`encode_voice_note`/`decode_voice_note`), `build_voice_message` (high)
 - [x] Медиа (spec §4.1, §4.3): `build_photo_message`/`build_file_message`/`build_video_message` (bulk), лимиты видео 60 с / 50 МБ
 - [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
@@ -63,12 +64,12 @@ Push в `main` или pull request запускает workflow **CI**:
 - [x] Связка BLE-транспорта с чатом: отправка через `PersistentOutbox` (персистентная store-and-forward в SQLite, spec §5.1.1) + `Dedup` (дедупликация, spec §5.2.1) + `transport.send`; drop_oldest с явным уведомлением в UI
 - [x] Вход по QR: `JoinGroupScreen` (CameraX + ZXing-декодер, парсинг JSON-приглашения, ввод пароля)
 - [x] DM-диалог: `DmScreen` (лента личных сообщений, `DirectMessageStore`)
-- [x] Этап 2 (остаток): delivered_to (реестр подтверждений, ✓/✓✓), синхронизация эпохи между устройствами через `group_key_rotate`; DM-ключи — гибрид ECDH+ML-KEM (§7, без PBKDF2)
-- [ ] Этап 17 (в работе): membership-события + Sender Keys end-to-end (ядро готово, клиент не подключён — см. ARCHITECTURE §5.2)
+- [x] Этап 2 (остаток): delivered_to/read-подтверждения (✓/✓✓); синхронизация эпохи теперь через подписанные DAG Rotate-события
+- [ ] Этап 17: membership-события с явными голосами, Sender Keys в ChatState, ML-KEM-звезда, auto/rekey, DAG-ротация и очистка старых sender keys реализованы и прошли CI; сценарий на реальных устройствах ещё НЕ проверялся
 - [ ] Этапы 3–9: гибрид/gateway, видео через Wi-Fi Direct/релей, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 - [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)
 - [ ] Этапы 11–14: орфография, гео-каналы, транскрибация, AI-диспетчер шума (spec §15)
-- [ ] Этапы 16, 25–27: DAG + анти-entropy, GRM, модерация, идентичность устройства для модерации (spec §23–26)
+- [ ] Этапы 16, 25–27: DAG + анти-entropy реализованы (CI); GRM, модерация и идентичность устройства для модерации (spec §23–26) — нет
 
 ## Ближайшие шаги
 
