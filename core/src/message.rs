@@ -973,14 +973,8 @@ mod tests {
         let wrapped = vec![0xAAu8; 60];
         // Собираем пакет в обход builder, чтобы подписи были валидны, а
         // ciphertext — заведомо неверной длины. Parser обязан отказать.
-        let material = sender_key_dist_material(
-            "group-1",
-            7,
-            "alice",
-            "bob",
-            &short_ciphertext,
-            &wrapped,
-        );
+        let material =
+            sender_key_dist_material("group-1", 7, "alice", "bob", &short_ciphertext, &wrapped);
         let signing_key =
             SigningKey::from_bytes(kp.secret_signing_key.as_slice().try_into().expect("seed"));
         let sig_classical = signing_key.sign(&material).to_bytes();
