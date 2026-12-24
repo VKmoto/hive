@@ -5,7 +5,14 @@
 //! расписание повторов. Реальный TLS-канал обязан использовать только
 //! `wss://` с валидным публичным сертификатом.
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use ed25519_dalek::{Signer, SigningKey};
 use getrandom::fill;
+use sha2::{Digest, Sha256};
+
+use crate::identity::IdentityKeyPair;
+use crate::post_quantum::{ml_dsa_sign, ml_dsa_verify};
 
 /// Ошибка конфигурации/кадра интернет-транспорта.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -13,6 +20,7 @@ pub enum InternetError {
     InvalidEndpoint(String),
     InvalidFrame(String),
     Random(String),
+    InvalidAuth(String),
 }
 
 impl std::fmt::Display for InternetError {
@@ -21,6 +29,7 @@ impl std::fmt::Display for InternetError {
             InternetError::InvalidEndpoint(msg) => write!(f, "invalid WSS endpoint: {msg}"),
             InternetError::InvalidFrame(msg) => write!(f, "invalid internet frame: {msg}"),
             InternetError::Random(msg) => write!(f, "random source failed: {msg}"),
+            InternetError::InvalidAuth(msg) => write!(f, "invalid relay auth: {msg}"),
         }
     }
 }
@@ -209,6 +218,107 @@ pub fn wss_retry_delay_ms(
     Some(base_ms.saturating_mul(factor) / 10_000)
 }
 
+const RELAY_AUTH_DOMAIN: &[u8] = b"roy-relay-auth-v1\0";
+
+/// Доказательство устройства релею: подписи challenge серверным nonce.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RelayAuthProof {
+    pub ed25519_signature: Vec<u8>,
+    pub mldsa_signature: Vec<u8>,
+}
+
+fn relay_auth_material(relay_host: &str, nonce: &[u8]) -> Result<Vec<u8>, InternetError> {
+    let endpoint = parse_wss_endpoint(&format!("wss://{relay_host}/"))
+        .map_err(|_| InternetError::InvalidAuth("invalid relay host".into()))?;
+    if endpoint.host.len() > u16::MAX as usize {
+        return Err(InternetError::InvalidAuth("relay host too long".into()));
+    }
+    if !(16..=64).contains(&nonce.len()) {
+        return Err(InternetError::InvalidAuth(
+            "nonce must be 16..=64 bytes".into(),
+        ));
+    }
+    let host_bytes = endpoint.host.as_bytes();
+    let mut material = Vec::with_capacity(RELAY_AUTH_DOMAIN.len() + 2 + host_bytes.len() + nonce.len());
+    material.extend_from_slice(RELAY_AUTH_DOMAIN);
+    material.extend_from_slice(&(host_bytes.len() as u16).to_le_bytes());
+    material.extend_from_slice(host_bytes);
+    material.extend_from_slice(nonce);
+    Ok(material)
+}
+
+/// Подписывает серверный challenge ключами устройства. Приватные ключи
+/// остаются на устройстве; релею передаются только подписи.
+#[uniffi::export]
+pub fn sign_relay_auth(
+    keypair: &IdentityKeyPair,
+    relay_host: &str,
+    nonce: &[u8],
+) -> Result<RelayAuthProof, InternetError> {
+    if keypair.secret_signing_key.len() != 32 || keypair.secret_signing_key_pq.len() != 32 {
+        return Err(InternetError::InvalidAuth(
+            "malformed device signing keys".into(),
+        ));
+    }
+    let material = relay_auth_material(relay_host, nonce)?;
+    let signing_key = SigningKey::from_bytes(
+        keypair
+            .secret_signing_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| InternetError::InvalidAuth("bad Ed25519 key".into()))?,
+    );
+    let ed25519_signature = signing_key.sign(&material).to_bytes().to_vec();
+    let mldsa_signature = ml_dsa_sign(&keypair.secret_signing_key_pq, &material)
+        .map_err(|_| InternetError::InvalidAuth("ML-DSA sign failed".into()))?;
+    Ok(RelayAuthProof {
+        ed25519_signature,
+        mldsa_signature,
+    })
+}
+
+/// Проверка proof сервером/тестом по публичным ключам заявленного устройства.
+#[uniffi::export]
+pub fn verify_relay_auth(
+    relay_host: &str,
+    nonce: &[u8],
+    ed25519_pk: &[u8],
+    mldsa_pk: &[u8],
+    proof: &RelayAuthProof,
+) -> bool {
+    let Ok(material) = relay_auth_material(relay_host, nonce) else {
+        return false;
+    };
+    let Ok(vk) = ed25519_dalek::VerifyingKey::try_from(ed25519_pk) else {
+        return false;
+    };
+    let Ok(signature) = ed25519_dalek::Signature::try_from(proof.ed25519_signature.as_slice())
+    else {
+        return false;
+    };
+    if vk.verify_strict(&material, &signature).is_err() {
+        return false;
+    }
+    ml_dsa_verify(mldsa_pk, &material, &proof.mldsa_signature).unwrap_or(false)
+}
+
+/// Непрозрачный идентификатор topic для публичного релея: SHA-256 от
+/// group_id с доменным разделением, 128 бит в URL-safe base64. Релей не видит
+/// исходный group_id, но все участники группы выводят одинаковый topic.
+#[uniffi::export]
+pub fn relay_topic_id(group_id: &str) -> Result<String, InternetError> {
+    if group_id.is_empty() || group_id.len() > 256 {
+        return Err(InternetError::InvalidAuth(
+            "group_id length must be 1..=256 bytes".into(),
+        ));
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"roy-relay-topic-v1\0");
+    hasher.update(group_id.as_bytes());
+    let digest = hasher.finalize();
+    Ok(URL_SAFE_NO_PAD.encode(&digest[..16]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,5 +391,63 @@ mod tests {
         assert_eq!(wss_retry_delay_ms(8, 2_000, true), Some(3_600_000));
         assert_eq!(wss_retry_delay_ms(50, 2_000, true), Some(3_600_000));
         assert_eq!(wss_retry_delay_ms(1, 2_000, false), None);
+    }
+
+    #[test]
+    fn relay_auth_proof_binds_host_nonce_and_device_keys() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let other = crate::identity::generate_identity_keypair().expect("other");
+        let nonce = [7_u8; 32];
+        let proof = sign_relay_auth(&kp, "relay.aikeybot.ru", &nonce).expect("proof");
+        assert!(verify_relay_auth(
+            "relay.aikeybot.ru",
+            &nonce,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            &proof
+        ));
+        assert!(!verify_relay_auth(
+            "evil.example.org",
+            &nonce,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            &proof
+        ));
+        let mut changed_nonce = nonce;
+        changed_nonce[0] ^= 1;
+        assert!(!verify_relay_auth(
+            "relay.aikeybot.ru",
+            &changed_nonce,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            &proof
+        ));
+        assert!(!verify_relay_auth(
+            "relay.aikeybot.ru",
+            &nonce,
+            &other.public_signing_key,
+            &other.public_signing_key_pq,
+            &proof
+        ));
+        let mut bad_proof = proof;
+        bad_proof.ed25519_signature[0] ^= 1;
+        assert!(!verify_relay_auth(
+            "relay.aikeybot.ru",
+            &nonce,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            &bad_proof
+        ));
+    }
+
+    #[test]
+    fn relay_topic_is_stable_opaque_and_group_bound() {
+        let a = relay_topic_id("group-secret-alpha").expect("a");
+        let b = relay_topic_id("group-secret-alpha").expect("b");
+        let c = relay_topic_id("group-secret-beta").expect("c");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.len(), 22); // 16 байт в base64url без padding.
+        assert!(!a.contains("group-secret"));
     }
 }
