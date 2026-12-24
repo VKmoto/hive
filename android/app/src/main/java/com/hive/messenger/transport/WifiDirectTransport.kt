@@ -7,13 +7,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pDnsSdServiceInfo
+import android.net.wifi.p2p.WifiP2pDnsSdServiceRequest
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.p2p.WifiP2pManager.ActionListener
 import android.net.wifi.p2p.WifiP2pManager.Channel
 import android.net.wifi.p2p.WifiP2pManager.ChannelListener
 import android.net.wifi.p2p.WifiP2pManager.ConnectionInfoListener
-import android.net.wifi.p2p.WifiP2pManager.PeerListListener
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -74,6 +75,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
     /** Идёт попытка P2P connect. */
     private var connecting = false
 
+    private var localServiceInfo: WifiP2pDnsSdServiceInfo? = null
+    private var serviceRequest: WifiP2pDnsSdServiceRequest? = null
+
     // --- Серверная часть ---
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
@@ -95,11 +99,12 @@ class WifiDirectTransport(private val context: Context) : Transport {
         /** Порт серверного приёма входящих. */
         private const val SERVER_PORT = 8888
 
+        private const val ROY_SERVICE_TYPE = "_roy._tcp"
+        private const val ROY_SERVICE_INSTANCE = "Roy"
+        private const val DNS_SD_SERVICE_ACTION = "android.net.wifi.p2p.DNS_SD_SERVICE"
+
         /** Интервал повторного discovery, если группа не сформирована (мс). */
         private const val DISCOVERY_RETRY_MS = 10_000L
-
-        /** Интервал опроса списка пиров (мс). */
-        private const val PEER_POLL_MS = 5_000L
 
         /** Задержка перед запросом connection info после connect (мс). */
         private const val CONNECTION_INFO_DELAY_MS = 2_000L
@@ -132,9 +137,79 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
         // 2. Receiver: отслеживаем состояние P2P (пиры, соединение, группа).
         registerReceiverIfNeeded()
+        registerDnsSdListeners()
 
-        // 3. Discovery: ищем Roy-узлы.
-        startDiscovery()
+        // 3. Рекламируем Roy-сервис и ищем совместимые DNS-SD service requests.
+        advertiseRoyServiceAndDiscover()
+    }
+
+    private fun registerDnsSdListeners() {
+        wifiP2pManager.setDnsSdResponseListeners(
+            channel,
+            WifiP2pManager.DnsSdServiceResponseListener { _, registrationType, device ->
+                if (!running || device == null) return@DnsSdServiceResponseListener
+                if (registrationType?.startsWith(ROY_SERVICE_TYPE) == true) {
+                    Log.i(TAG, "Found Roy service: ${device.deviceName}")
+                    connectToPeer(device)
+                }
+            },
+            WifiP2pManager.DnsSdTxtRecordListener { _, txtRecordMap, _ ->
+                if (txtRecordMap["v"] != "1") {
+                    Log.w(TAG, "Ignoring incompatible Roy service TXT")
+                }
+            },
+        )
+    }
+
+    private fun advertiseRoyServiceAndDiscover() {
+        if (!running) return
+        try {
+            val info = WifiP2pDnsSdServiceInfo.newInstance(
+                ROY_SERVICE_INSTANCE,
+                ROY_SERVICE_TYPE,
+                mapOf("v" to "1"),
+            )
+            localServiceInfo = info
+            wifiP2pManager.addLocalService(channel, info, object : ActionListener {
+                override fun onSuccess() {
+                    Log.i(TAG, "Local Roy service advertised")
+                    addServiceRequest()
+                }
+
+                override fun onFailure(reasonCode: Int) {
+                    Log.w(TAG, "addLocalService failed: $reasonCode")
+                    addServiceRequest()
+                }
+            })
+        } catch (e: SecurityException) {
+            Log.w(TAG, "DNS-SD denied: ${e.message}")
+            onStartError?.invoke(e)
+        }
+    }
+
+    private fun addServiceRequest() {
+        if (!running) return
+        try {
+            val request = WifiP2pDnsSdServiceRequest.newInstance(ROY_SERVICE_TYPE)
+            serviceRequest = request
+            wifiP2pManager.addServiceRequest(channel, request, object : ActionListener {
+                override fun onSuccess() {
+                    Log.i(TAG, "Roy DNS-SD service request added")
+                    startDiscovery()
+                }
+
+                override fun onFailure(reasonCode: Int) {
+                    Log.w(TAG, "addServiceRequest failed: $reasonCode")
+                    serviceRequest = null
+                    mainHandler.postDelayed({
+                        if (running) startDiscovery()
+                    }, DISCOVERY_RETRY_MS)
+                }
+            })
+        } catch (e: SecurityException) {
+            Log.w(TAG, "DNS-SD request denied: ${e.message}")
+            onStartError?.invoke(e)
+        }
     }
 
     private fun startServer(): Boolean {
@@ -167,19 +242,19 @@ class WifiDirectTransport(private val context: Context) : Transport {
     }
 
     private fun startDiscovery() {
+        if (serviceRequest == null) {
+            // Повторная регистрация service request, если первая не удалась.
+            addServiceRequest()
+            return
+        }
         try {
-            wifiP2pManager.discoverPeers(channel, object : ActionListener {
+            wifiP2pManager.discoverServices(channel, object : ActionListener {
                 override fun onSuccess() {
-                    Log.i(TAG, "Peer discovery started")
-                    // Discovery асинхронен; на части прошивок PEERS_CHANGED
-                    // может не прийти — периодически переспрашиваем список.
-                    mainHandler.postDelayed({
-                        if (running) wifiP2pManager.requestPeers(channel, peerListListener)
-                    }, PEER_POLL_MS)
+                    Log.i(TAG, "Roy DNS-SD discovery started")
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    Log.w(TAG, "Peer discovery failed: $reasonCode")
+                    Log.w(TAG, "DNS-SD discovery failed: $reasonCode")
                     // Повторяем discovery с задержкой, не считаем фатальным:
                     // Wi-Fi может включиться позже.
                     mainHandler.postDelayed({
@@ -225,6 +300,19 @@ class WifiDirectTransport(private val context: Context) : Transport {
         serverSocket = null
         connected = false
         connecting = false
+        // Убираем DNS-SD рекламу и запрос, чтобы не оставлять сервис после stop.
+        try {
+            serviceRequest?.let { request ->
+                wifiP2pManager.removeServiceRequest(channel, request, null)
+            }
+            localServiceInfo?.let { info ->
+                wifiP2pManager.removeLocalService(channel, info, null)
+            }
+        } catch (_: Exception) {
+            // Канал/сервис уже удалены системой.
+        }
+        serviceRequest = null
+        localServiceInfo = null
         // P2P-группа: снимаем, чтобы не оставлять Wi-Fi Direct активным.
         try {
             wifiP2pManager.removeGroup(channel, null)
@@ -244,7 +332,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
             if (!running) return
             when (intent.action) {
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION ->
-                    wifiP2pManager.requestPeers(channel, peerListListener)
+                    Log.d(TAG, "P2P peers changed (service discovery decides)")
+
+                DNS_SD_SERVICE_ACTION -> Log.d(TAG, "DNS-SD service event")
 
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION ->
                     wifiP2pManager.requestConnectionInfo(channel, connectionInfoListener)
@@ -263,6 +353,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
         addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
         addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
         addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
+        addAction(DNS_SD_SERVICE_ACTION)
     }
 
     /** Регистрация receiver с учётом dynamic-флагов Android 13+ (API 33). */
@@ -280,26 +371,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
     // ------------------------------------------------------------------
     // Discovery → подключение
     // ------------------------------------------------------------------
-
-    private val peerListListener: PeerListListener = PeerListListener { deviceList ->
-        if (!running) return@PeerListListener
-        val devices = deviceList.deviceList
-        // Подключаемся к первому пиру, который ещё не подключён/не приглашён.
-        val candidate = devices.firstOrNull {
-            it.status != WifiP2pDevice.CONNECTED &&
-                it.status != WifiP2pDevice.INVITED &&
-                it.status != WifiP2pDevice.FAILED
-        }
-        if (candidate != null) {
-            Log.i(TAG, "Found peer: ${candidate.deviceName} (${candidate.deviceAddress})")
-            connectToPeer(candidate)
-        } else if (devices.isEmpty()) {
-            Log.i(TAG, "No peers found; retry poll")
-            mainHandler.postDelayed({
-                if (running) wifiP2pManager.requestPeers(channel, peerListListener)
-            }, PEER_POLL_MS)
-        }
-    }
 
     private fun connectToPeer(device: WifiP2pDevice) {
         if (!running || connecting) return
@@ -323,9 +394,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
             override fun onFailure(reasonCode: Int) {
                 connecting = false
                 Log.w(TAG, "Connection failed: $reasonCode")
-                // Пиры могут появиться позже — повторный опрос.
+                // Узлы могут появиться позже — повторный DNS-SD discovery.
                 mainHandler.postDelayed({
-                    if (running) wifiP2pManager.requestPeers(channel, peerListListener)
+                    if (running) startDiscovery()
                 }, RECONNECT_DELAY_MS)
             }
         })
