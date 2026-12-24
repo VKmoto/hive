@@ -36,6 +36,8 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use getrandom::fill;
+use rusqlite::{params, Connection};
+use std::sync::{Arc, Mutex};
 
 use crate::crypto::CryptoError;
 
@@ -257,6 +259,165 @@ pub fn decrypt_with_sender_key(
         .map_err(|_| SenderKeysError::Crypto("decrypt failed".into()))
 }
 
+/// Ошибка хранилища sender keys. Реализует `std::error::Error` и
+/// `uniffi::Error`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum SenderKeysStoreError {
+    /// Ошибка SQLite (открытие файла, запрос).
+    Database(String),
+}
+
+impl std::fmt::Display for SenderKeysStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SenderKeysStoreError::Database(msg) => write!(f, "sender keys store error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for SenderKeysStoreError {}
+
+impl From<rusqlite::Error> for SenderKeysStoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        SenderKeysStoreError::Database(e.to_string())
+    }
+}
+
+/// Хранилище sender keys участников группы (этап 17, spec §23.10).
+///
+/// SQLite `roy_sender_keys.db`: таблица `sender_keys` —
+/// `(group_id, sender_peer_id, epoch, sender_key_blob)`. `sender_key_blob`
+/// — sender key участника, **зашифрованный ключом Android Keystore** на
+/// стороне клиента (keystoreEncrypt/Decrypt — лямбды из MainActivity). Rust-
+/// ядро operates с непрозрачным blob'ом: при чтении из БД plaintext ключа
+/// не существует (паттерн [`crate::identity_store::IdentityStore`]).
+///
+/// Ключ уникален по `(group_id, sender_peer_id, epoch)`: при rekey (смена
+/// эпохи) добавляется новая запись, старые эпохи можно чистить.
+#[derive(Debug, uniffi::Object)]
+pub struct SenderKeysStore {
+    conn: Mutex<Connection>,
+}
+
+#[uniffi::export]
+impl SenderKeysStore {
+    /// Открывает (или создаёт) хранилище sender keys по пути к файлу SQLite.
+    #[uniffi::constructor]
+    pub fn open(path: &str) -> Result<Arc<Self>, SenderKeysStoreError> {
+        let conn = Connection::open(path)?;
+        let store = Arc::new(Self {
+            conn: Mutex::new(conn),
+        });
+        store.init_schema()?;
+        Ok(store)
+    }
+
+    /// Сохраняет sender key участника `sender` для группы `group` в эпохе
+    /// `epoch`. `sender_key_blob` — зашифрованный Keystore-ключом blob.
+    /// Идемпотентно (INSERT OR REPLACE по ключу).
+    pub fn save_sender_key(
+        &self,
+        group: &str,
+        sender: &str,
+        epoch: u32,
+        sender_key_blob: &[u8],
+    ) -> Result<(), SenderKeysStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO sender_keys
+             (group_id, sender_peer_id, epoch, sender_key_blob)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![group, sender, epoch as i64, sender_key_blob],
+        )?;
+        Ok(())
+    }
+
+    /// Возвращает sender key blob участника `sender` для группы `group`
+    /// или `None`, если ключ не сохранялся.
+    pub fn get_sender_key(
+        &self,
+        group: &str,
+        sender: &str,
+        epoch: u32,
+    ) -> Result<Option<Vec<u8>>, SenderKeysStoreError> {
+        let conn = self.lock()?;
+        let result: Result<Vec<u8>, rusqlite::Error> = conn.query_row(
+            "SELECT sender_key_blob FROM sender_keys
+             WHERE group_id = ?1 AND sender_peer_id = ?2 AND epoch = ?3",
+            params![group, sender, epoch as i64],
+            |row| row.get(0),
+        );
+        match result {
+            Ok(blob) => Ok(Some(blob)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(SenderKeysStoreError::Database(e.to_string())),
+        }
+    }
+
+    /// Возвращает список sender'ов группы `group` (peer_id), у которых есть
+    /// sender key в эпохе `epoch`.
+    pub fn list_senders(
+        &self,
+        group: &str,
+        epoch: u32,
+    ) -> Result<Vec<String>, SenderKeysStoreError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT sender_peer_id FROM sender_keys
+             WHERE group_id = ?1 AND epoch = ?2
+             ORDER BY sender_peer_id ASC",
+        )?;
+        let rows = stmt.query_map(params![group, epoch as i64], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Удаляет sender key участника `sender` для группы `group` (например,
+    /// при leave/remove участника или при очистке старых эпох).
+    pub fn delete_sender_key(
+        &self,
+        group: &str,
+        sender: &str,
+        epoch: u32,
+    ) -> Result<(), SenderKeysStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM sender_keys
+             WHERE group_id = ?1 AND sender_peer_id = ?2 AND epoch = ?3",
+            params![group, sender, epoch as i64],
+        )?;
+        Ok(())
+    }
+}
+
+impl SenderKeysStore {
+    /// Берёт блокировку соединения; паника только при отравленном мьютексе.
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, SenderKeysStoreError> {
+        self.conn
+            .lock()
+            .map_err(|_| SenderKeysStoreError::Database("mutex poisoned".to_owned()))
+    }
+
+    /// Создаёт схему хранилища sender keys.
+    fn init_schema(&self) -> Result<(), SenderKeysStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sender_keys (
+                group_id TEXT NOT NULL,
+                sender_peer_id TEXT NOT NULL,
+                epoch INTEGER NOT NULL,
+                sender_key_blob BLOB NOT NULL,
+                PRIMARY KEY (group_id, sender_peer_id, epoch)
+             )",
+            [],
+        )?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +483,52 @@ mod tests {
         // AAD = message_id: подмена id —fail.
         let result = decrypt_with_sender_key(&packet, "m2", &key);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn sender_keys_store_roundtrip() {
+        let store = SenderKeysStore::open(":memory:").expect("open store");
+        let blob = vec![1u8; 32];
+        store
+            .save_sender_key("group-1", "alice", 0, &blob)
+            .expect("save");
+        let got = store
+            .get_sender_key("group-1", "alice", 0)
+            .expect("get")
+            .expect("some");
+        assert_eq!(blob, got);
+        let senders = store.list_senders("group-1", 0).expect("list");
+        assert_eq!(senders, vec!["alice".to_owned()]);
+    }
+
+    #[test]
+    fn sender_keys_store_epoch_isolation() {
+        let store = SenderKeysStore::open(":memory:").expect("open store");
+        store
+            .save_sender_key("group-1", "alice", 0, &[1u8; 32])
+            .expect("save e0");
+        store
+            .save_sender_key("group-1", "alice", 1, &[2u8; 32])
+            .expect("save e1");
+        // Разные эпохи — разные ключи.
+        let e0 = store.get_sender_key("group-1", "alice", 0).expect("get").expect("some");
+        let e1 = store.get_sender_key("group-1", "alice", 1).expect("get").expect("some");
+        assert_ne!(e0, e1);
+        // list_senders по эпохе.
+        let senders_e1 = store.list_senders("group-1", 1).expect("list");
+        assert_eq!(senders_e1, vec!["alice".to_owned()]);
+    }
+
+    #[test]
+    fn sender_keys_store_delete() {
+        let store = SenderKeysStore::open(":memory:").expect("open store");
+        store
+            .save_sender_key("group-1", "alice", 0, &[1u8; 32])
+            .expect("save");
+        store
+            .delete_sender_key("group-1", "alice", 0)
+            .expect("delete");
+        let got = store.get_sender_key("group-1", "alice", 0).expect("get");
+        assert!(got.is_none());
     }
 }
