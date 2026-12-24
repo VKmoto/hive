@@ -362,9 +362,7 @@ pub fn derive_dm_key_ecdh_pair(
     let salt = dm_salt(DM_ECDH_SALT_PREFIX, first, second);
     // PBKDF2 с итерациями=1: shared_secret уже является cryptographically
     // случайным секретом (ECDH), итерации только смешивают salt.
-    Ok(
-        pbkdf2_hmac_array::<Sha256, 32>(shared_secret, &salt, DM_KEY_PBKDF2_ROUNDS).to_vec(),
-    )
+    Ok(pbkdf2_hmac_array::<Sha256, 32>(shared_secret, &salt, DM_KEY_PBKDF2_ROUNDS).to_vec())
 }
 
 /// Выводит **гибридный** DM-ключ из классического (X25519) и постквантового
