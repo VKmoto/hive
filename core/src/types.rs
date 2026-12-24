@@ -113,7 +113,6 @@ pub mod limits {
 pub struct ForwardedFrom {
     pub group_id: GroupId,
     pub message_id: MessageId,
-    pub original_sender_id: PeerId,
 }
 
 /// Статус доставки сообщения (раздел 5.5: подтверждения `delivered_to`).

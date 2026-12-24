@@ -254,7 +254,6 @@ pub fn encode_message(message: &Message) -> Result<Vec<u8>, WireFormatError> {
     if let Some(forwarded) = &message.forwarded_from {
         writer.text(&forwarded.group_id)?;
         writer.text(&forwarded.message_id)?;
-        writer.text(&forwarded.original_sender_id)?;
     }
     Ok(writer.bytes)
 }
@@ -277,7 +276,6 @@ pub fn decode_message(bytes: Vec<u8>) -> Result<Message, WireFormatError> {
         Some(ForwardedFrom {
             group_id: reader.text()?,
             message_id: reader.text()?,
-            original_sender_id: reader.text()?,
         })
     } else {
         None
@@ -327,7 +325,6 @@ mod tests {
         let message = sample().with_forwarded_from(ForwardedFrom {
             group_id: "group-1".into(),
             message_id: "orig-1".into(),
-            original_sender_id: "carol".into(),
         });
         let encoded = encode_message(&message).expect("encode");
         let decoded = decode_message(encoded).expect("decode");

@@ -473,7 +473,6 @@ mod tests {
         let msg = message("m1", "alice", "bob").with_forwarded_from(ForwardedFrom {
             group_id: "group-1".into(),
             message_id: "orig-1".into(),
-            original_sender_id: "carol".into(),
         });
         storage
             .insert(&msg, Direction::In, "chat", 1000, DeliveryStatus::Delivered)
@@ -484,7 +483,6 @@ mod tests {
         let ff = list[0].forwarded_from.as_ref().expect("forwarded");
         assert_eq!(ff.group_id, "group-1");
         assert_eq!(ff.message_id, "orig-1");
-        assert_eq!(ff.original_sender_id, "carol");
     }
 
     #[test]

@@ -1282,6 +1282,7 @@ class ChatState(
      *  выводится лениво при следующем обращении. Payload невалиден или
      *  эпоха не больше текущей — тихий пропуск (сообщение отбрасывается выше). */
     private fun applyGroupKeyRotate(message: Message) {
+        if (selfPeerId.isEmpty() || message.sender !in members.value) return
         val epoch = try {
             parseGroupKeyRotatePayload(java.nio.ByteBuffer.wrap(message.payload))
         } catch (_: Exception) {
@@ -1573,6 +1574,11 @@ class ChatState(
         val log = membershipLog ?: return
         val store = dagStore ?: return
         try {
+            val before = try {
+                log.state(chatId)
+            } catch (_: Exception) {
+                null
+            }
             val state = log.applyPending(chatId)
             members.value = state.members
             val active = state.members.toSet()
@@ -1633,7 +1639,17 @@ class ChatState(
             // Join/rekey: новый действующий участник получает собственный
             // sender key автоматически; остальные досылают ему свой ключ.
             if (selfPeerId in active) {
-                currentEpoch()?.let { ensureOwnSenderKey(it) }
+                val wasMember = selfPeerId in (before?.members ?: emptyList())
+                val membershipChanged = before?.appliedEvents?.toSet() != applied
+                if (wasMember && membershipChanged) {
+                    // Подтверждённый кворумом join/leave/remove: все
+                    // действующие участники переводят свои sender keys на
+                    // новую эпоху. Новый участник эту ветку не проходит:
+                    // для него ниже создаётся первый собственный ключ.
+                    sendKeyRotate()
+                } else {
+                    currentEpoch()?.let { ensureOwnSenderKey(it) }
+                }
             }
         } catch (_: Exception) {
             // Ошибка применения (БД) — состав не обновлён (повтор при
