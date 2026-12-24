@@ -384,7 +384,9 @@ fn sender_message_material(context: &SenderMessageContext, packet: &[u8]) -> Vec
 /// ML-DSA seed не 32 байта; [`SenderKeysError::Crypto`] — ошибка шифрования
 /// или подписи.
 #[uniffi::export]
-pub fn encrypt_sender_message(input: EncryptSenderMessageInput) -> Result<Vec<u8>, SenderKeysError> {
+pub fn encrypt_sender_message(
+    input: EncryptSenderMessageInput,
+) -> Result<Vec<u8>, SenderKeysError> {
     if input.sender_key.len() != SENDER_KEY_LEN {
         return Err(SenderKeysError::InvalidKeyLength);
     }
@@ -476,8 +478,8 @@ pub fn decrypt_sender_message(
         .map_err(|_| SenderKeysError::Crypto("invalid ed25519 signature".into()))?;
     vk.verify_strict(&material, &ed_sig)
         .map_err(|_| SenderKeysError::Crypto("sender signature invalid".into()))?;
-    let pq_ok = crate::post_quantum::ml_dsa_verify(&input.mldsa_public, &material, sig_pq)
-        .unwrap_or(false);
+    let pq_ok =
+        crate::post_quantum::ml_dsa_verify(&input.mldsa_public, &material, sig_pq).unwrap_or(false);
     if !pq_ok {
         return Err(SenderKeysError::Crypto("sender signature invalid".into()));
     }
