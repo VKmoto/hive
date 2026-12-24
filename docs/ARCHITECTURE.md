@@ -332,7 +332,10 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   очищается при disconnect. Для уведомлений GATT-сервера используется
   безопасный MTU 23 (MTU согласован только с client-соединением).
   `isRunning` истинно только при живом канале;
-  сканирование возобновляется после обрыва; `start/stop` идемпотентны.
+  `send` рассылает кадры GATT-клиенту и всем подписанным централам, агрегируя
+  результат (onSuccess после всех попыток при хотя бы одной успешной записи).
+  Сканирование идёт окнами 10 с с паузой 5 с и возобновляется после обрыва;
+  `start/stop` идемпотентны.
 - **Wi‑Fi Direct (Qwen4, проверено lead):** зарегистрирован и снимается
   BroadcastReceiver (API33 flags), discovery→connect→connection info→TCP
   цикл замкнут; пул peer-сокетов покрывает исходящие к group owner и
@@ -345,14 +348,14 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   neverForLocation и FINE_LOCATION maxSdk32. Входящие байты обоих транспортов
   маршалятся в main thread перед `ChatState.onIncoming`.
 - **Ещё не проверено на устройствах и не готово:** нужен реальный прогон
-  BLE↔BLE и Wi‑Fi Direct↔Wi‑Fi Direct на двух телефонах; несколько BLE
-  пиров одновременно не образуют автоматический flood (отправка идёт одному
-  активному client/central), нет BLE scan-timeout/адаптивного presence;
+  BLE↔BLE и Wi‑Fi Direct↔Wi‑Fi Direct на двух телефонах; BLE рассылает всем
+  прямым соседям, но многопрыжкового relay/эпидемического форварда в ChatState
+  нет; adaptive presence кроме фиксированных окон сканирования нет;
   Wi‑Fi Direct подключается к первому P2P-пиру без Roy service discovery
   (может выбрать постороннее устройство); Android API-поведение разных
   прошивок не проверено. Доступная чистая логика `BleFraming` покрыта
   JUnit-тестами (разбиение по MTU, сборка, многокадровые сообщения, битый
-  кадр/reset); CI запускает `testDebugUnitTest`. CI на `f5c34e6` зелёный
+  кадр/reset); CI запускает `testDebugUnitTest`. CI на `f7694b3` зелёный
   (Rust, supply chain, Android unit tests, debug и signed release).
 
 ## 6. Открытые вопросы
