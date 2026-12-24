@@ -1034,9 +1034,7 @@ mod tests {
         store
             .save_sender_key("group-2", "alice", 0, &[9u8; 32])
             .expect("save other group");
-        let deleted = store
-            .prune_old_sender_keys("group-1", 2)
-            .expect("prune");
+        let deleted = store.prune_old_sender_keys("group-1", 2).expect("prune");
         assert_eq!(deleted, 2);
         assert!(store
             .get_sender_key("group-1", "alice", 0)
