@@ -286,8 +286,8 @@ private fun DmBubble(
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.7f),
                 )
-                // Статус доставки (spec §5.5): ✓ SENT, ✓✓ DELIVERED — только
-                // для исходящих DM.
+                // Статус доставки (spec §5.5): ✓ — подтверждена доставка,
+                // ✓✓ — прочтение. До ACK показываем ожидание.
                 if (isOutgoing) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
@@ -295,9 +295,9 @@ private fun DmBubble(
                             DeliveryStatus.QUEUED -> "…"
                             DeliveryStatus.SENDING -> "↗"
                             DeliveryStatus.READ -> "✓✓"
-                            DeliveryStatus.DELIVERED -> "✓✓"
+                            DeliveryStatus.DELIVERED -> "✓"
                             DeliveryStatus.FAILED -> "!"
-                            DeliveryStatus.SENT -> "✓"
+                            DeliveryStatus.SENT -> "⌛"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (message.deliveryStatus == DeliveryStatus.FAILED) {
