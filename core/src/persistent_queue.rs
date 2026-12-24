@@ -219,7 +219,7 @@ impl PersistentOutbox {
              ON CONFLICT(message_id, route) DO UPDATE SET
                 attempt_count = excluded.attempt_count,
                 next_attempt_at = excluded.next_attempt_at",
-            params![message_id, attempt as i64, next_attempt_at as i64],
+            params![message_id, attempt, next_attempt_at as i64],
         )?;
         Ok(delay_seconds)
     }
