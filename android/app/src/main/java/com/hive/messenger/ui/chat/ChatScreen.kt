@@ -416,6 +416,9 @@ class ChatState(
      *  DM — один партнёр; группа — все действующие участники, кроме себя.
      *  Для одиночной группы/служебных сообщений набор пуст — ACK не ждём. */
     private fun ackRequiredPeers(message: Message): Set<String> {
+        // Чужое сообщение в outbox — только relay-копия: ACK идут оригинальному
+        // отправителю, поэтому эта сторона не ждёт подтверждений для неё.
+        if (message.sender != selfPeerId) return emptySet()
         if (message.messageType == MessageType.DIRECT) {
             return if (message.recipient.isEmpty()) emptySet() else setOf(message.recipient)
         }
@@ -452,6 +455,30 @@ class ChatState(
                 }
             }
         }
+    }
+
+    private fun shouldRelayMessage(message: Message): Boolean {
+        val type = message.messageType
+        return (type != MessageType.DIRECT && requiresDeliveryAckType(type)) ||
+            type == MessageType.REACTION ||
+            type == MessageType.DELIVERY_ACK
+    }
+
+    /** Передаёт уже аутентифицированный шифротекст дальше по mesh. Не шифруем
+     *  повторно и не создаём новый message_id: dedup гарантирует, что каждый
+     *  узел перешлёт такое сообщение не более одного раза. ACK тоже
+     *  пересылаются, чтобы дойти до оригинального отправителя через несколько
+     *  прыжков. */
+    private fun relayAuthenticated(message: Message) {
+        if (message.sender == selfPeerId || !shouldRelayMessage(message)) return
+        try {
+            val dropped = outbox.push(message)
+            if (dropped.isNotEmpty()) dropNotice = dropped.first()
+        } catch (_: Exception) {
+            // Уже есть в outbox/БД недоступна: не зацикливаем, повторит сосед.
+            return
+        }
+        drain()
     }
 
     /** Шифрует сообщение личным sender key и подписывает авторство Ed25519 +
@@ -1378,6 +1405,12 @@ class ChatState(
             }
             return
         }
+        // Собственное сообщение вернулось эхом через соседа — не сохраняем
+        // вторую входящую копию и не пересылаем снова. Реакции на себя уже
+        // применены отправителем локально.
+        if (message.sender == selfPeerId) return
+        // Многопрыжковый relay: уже проверенный шифртекст передаём соседям.
+        relayAuthenticated(message)
         // Служебное подтверждение доставки/прочтения (spec §5.5): переводим
         // исходное сообщение в DELIVERED/READ. Не сохраняем в ленту, не шлём
         // ответный ACK.
