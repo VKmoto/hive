@@ -25,6 +25,10 @@
 //! dm_key    = KDF(classical || pq)                     // 32 байта
 //! ```
 //!
+//! Ключ зависит **только от ключей пары** (не от `group_id`/`epoch`):
+//! одинаковые секреты и публичные ключи пары в разных группах дают один и
+//! тот же DM-ключ (решение пользователя: DM-ключ только из пары ключей).
+//!
 //! ML-KEM-секрет получателя рождается **случайно** при инкапсуляции (в
 //! отличие от ECDH, который симметричен). Поэтому он должен быть сохранён:
 //!
@@ -188,30 +192,64 @@ pub fn public_keys_from_identity(keypair: &IdentityKeyPair) -> PublicKeys {
 
 /// Префикс домена для вывода peer_id (domain separation: peer_id не
 /// пересекается с другими хеш-материалами проекта).
-const PEER_ID_PREFIX: &[u8] = b"roy-peer-id-v1";
+const PEER_ID_PREFIX: &[u8] = b"roy-peer-id-v2";
+/// Устаревший глобальный домен: оставлен только для совместимости
+/// промежуточной миграции клиента; новые group-пути его не используют.
+const LEGACY_PEER_ID_PREFIX: &[u8] = b"roy-peer-id-v1";
 
-/// Выводит стабильный `peer_id` устройства из его device-ключей (spec §26.2:
-/// «peer_id участника, выведенному из его device-ключей»).
+/// Выводит стабильный `peer_id` устройства **внутри группы** из его
+/// device-ключей и идентификатора группы (spec §26.2: peer_id scoped к
+/// группе).
 ///
-/// `peer_id` = hex(SHA-256(`PEER_ID_PREFIX` ‖ x25519_public)) — детерминирован
-/// (одно устройство → один peer_id), не раскрывает приватный ключ (односторонняя
+/// `peer_id` = hex(SHA-256(`PEER_ID_PREFIX` ‖ u32_le(group_id.len()) ‖
+/// group_id ‖ x25519_public)) — детерминирован (одно устройство в одной
+/// группе → один peer_id), не раскрывает приватный ключ (односторонняя
 /// функция) и не привязан к аппаратным идентификаторам (IMEI/Android ID).
 /// X25519 public_key уже передаётся участникам в обмене ключей, поэтому
-/// peer_id стабилен и совпадает у всех участников для одного устройства.
+/// peer_id совпадает у всех участников для одного устройства в одной группе.
+///
+/// Peer_id стабилен в пределах группы и **некоррелируем между группами**:
+/// одно устройство в разных группах получает разные peer_id (group_id
+/// входит в солевой материал), поэтому наблюдатель не может связать
+/// активность одного устройства между группами. Длина group_id записывается
+/// как u32 little-endian перед байтами группы — материал однозначен.
 ///
 /// Используется как `sender`/`author` в сообщениях и DAG-событиях (замена
 /// placeholder `"me"`).
 ///
 /// # Errors
 ///
-/// [`CryptoError::KeyDerivation`] — если `x25519_public` не 32 байта.
+/// [`CryptoError::KeyDerivation`] — если `group_id` пустой или
+/// `x25519_public` не 32 байта.
+#[uniffi::export]
+pub fn derive_group_peer_id(group_id: &str, x25519_public: &[u8]) -> Result<String, CryptoError> {
+    if group_id.is_empty() || x25519_public.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let group_len = (group_id.len() as u32).to_le_bytes();
+    let mut material = Vec::with_capacity(PEER_ID_PREFIX.len() + 4 + group_id.len() + KEY_LEN);
+    material.extend_from_slice(PEER_ID_PREFIX);
+    material.extend_from_slice(&group_len);
+    material.extend_from_slice(group_id.as_bytes());
+    material.extend_from_slice(x25519_public);
+    let digest = Sha256::digest(&material);
+    Ok(digest.iter().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+    }))
+}
+
+/// Устаревший глобальный peer_id для ещё не мигрировавших DM/UI-путей.
+/// Цель — полностью удалить после перевода всех вызовов на
+/// [`derive_group_peer_id`] и X25519-адресацию DM.
 #[uniffi::export]
 pub fn derive_peer_id(x25519_public: &[u8]) -> Result<String, CryptoError> {
     if x25519_public.len() != KEY_LEN {
         return Err(CryptoError::KeyDerivation);
     }
-    let mut material = Vec::with_capacity(PEER_ID_PREFIX.len() + KEY_LEN);
-    material.extend_from_slice(PEER_ID_PREFIX);
+    let mut material = Vec::with_capacity(LEGACY_PEER_ID_PREFIX.len() + KEY_LEN);
+    material.extend_from_slice(LEGACY_PEER_ID_PREFIX);
     material.extend_from_slice(x25519_public);
     let digest = Sha256::digest(&material);
     Ok(digest.iter().fold(String::new(), |mut acc, b| {
@@ -255,18 +293,125 @@ pub fn derive_shared_secret(
     Ok(shared.as_bytes().to_vec())
 }
 
-/// Выводит DM-ключ из общего секрета ECDH и параметров пары.
-///
-/// `dm_key` = PBKDF2(shared_secret, salt="roy-dm-ecdh-v1:{group_id}:{epoch}:{peer_a}\u{1}{peer_b}").
-/// Ключ симметричен для пары (peer_a, peer_b) — порядок участников не важен.
-///
-/// Отличается от [`crate::crypto::derive_dm_key`]: тот выводил ключ из пароля
-/// группы (все участники группы могли дешифровать DM любой пары). Этот —
-/// только из личных ключей пары (Signal-подход).
+/// Канонический порядок двух публичных ключей пары: лексикографическая
+/// сортировка (меньший ключ — first). Гарантирует симметрию DM-ключа:
+/// порядок передачи участников не важен, оба участника строят одинаковый
+/// солевой материал.
 ///
 /// # Errors
 ///
-/// [`CryptoError::KeyDerivation`] — если shared_secret невалидной длины.
+/// [`CryptoError::KeyDerivation`] — если любой из ключей не 32 байта.
+fn canonical_pubkeys<'a>(
+    peer_a_public: &'a [u8],
+    peer_b_public: &'a [u8],
+) -> Result<(&'a [u8], &'a [u8]), CryptoError> {
+    if peer_a_public.len() != KEY_LEN || peer_b_public.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    Ok(if peer_a_public <= peer_b_public {
+        (peer_a_public, peer_b_public)
+    } else {
+        (peer_b_public, peer_a_public)
+    })
+}
+
+/// Собирает соль DM-ключа: доменный префикс ‖ first ‖ second (raw bytes).
+fn dm_salt(prefix: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut salt = Vec::with_capacity(prefix.len() + 2 * KEY_LEN);
+    salt.extend_from_slice(prefix);
+    salt.extend_from_slice(first);
+    salt.extend_from_slice(second);
+    salt
+}
+
+/// Доменный префикс соли DM-ключа из чистого ECDH (v2: только ключи пары,
+/// без group_id/epoch/пароля группы).
+const DM_ECDH_SALT_PREFIX: &[u8] = b"roy-dm-ecdh-v2:";
+
+/// Доменный префикс соли гибридного DM-ключа (v2: только ключи пары,
+/// без group_id/epoch/пароля группы).
+const DM_HYBRID_SALT_PREFIX: &[u8] = b"roy-dm-hybrid-v2:";
+
+/// Выводит DM-ключ из общего секрета ECDH и публичных ключей пары
+/// участников (решение пользователя: DM-ключ только из пары ключей — без
+/// group_id/epoch/пароля группы).
+///
+/// `dm_key` = PBKDF2(shared_secret, salt=`roy-dm-ecdh-v2:` ‖ first ‖
+/// second), где first/second — публичные ключи X25519 пары в
+/// лексикографическом (каноническом) порядке.
+///
+/// Ключ симметричен для пары: порядок участников не важен — перестановка
+/// `peer_a_public`/`peer_b_public` даёт тот же ключ. Ключ зависит только от
+/// ключей пары: одинаковые shared_secret и pubkeys в разных группах дают
+/// один и тот же ключ.
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если shared_secret или любой из
+/// публичных ключей не 32 байта.
+#[uniffi::export]
+pub fn derive_dm_key_ecdh_pair(
+    shared_secret: &[u8],
+    peer_a_public: &[u8],
+    peer_b_public: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    if shared_secret.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let (first, second) = canonical_pubkeys(peer_a_public, peer_b_public)?;
+    let salt = dm_salt(DM_ECDH_SALT_PREFIX, first, second);
+    // PBKDF2 с итерациями=1: shared_secret уже является cryptographically
+    // случайным секретом (ECDH), итерации только смешивают salt.
+    Ok(
+        pbkdf2_hmac_array::<Sha256, 32>(shared_secret, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS)
+            .to_vec(),
+    )
+}
+
+/// Выводит **гибридный** DM-ключ из классического (X25519) и постквантового
+/// (ML-KEM) секретов пары участников (этап B).
+///
+/// `dm_key` = PBKDF2(classical ‖ pq, salt=`roy-dm-hybrid-v2:` ‖ first ‖
+/// second), где first/second — публичные ключи X25519 пары в
+/// лексикографическом (каноническом) порядке.
+///
+/// Ключ симметричен для пары: порядок участников не важен, оба участника
+/// выводят один и тот же ключ, если у обоих есть классический и PQ-секрет
+/// пары. Ключ зависит **только от ключей пары** — не от `group_id`/`epoch`
+/// (решение пользователя): одинаковые classical/pq-секреты и pubkeys пары
+/// в разных группах дают один и тот же ключ.
+///
+/// # Errors
+///
+/// [`CryptoError::KeyDerivation`] — если classical_secret, pq_secret или
+/// любой из публичных ключей не 32 байта.
+#[uniffi::export]
+pub fn derive_dm_key_hybrid_pair(
+    classical_secret: &[u8],
+    pq_secret: &[u8],
+    peer_a_public: &[u8],
+    peer_b_public: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    if classical_secret.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    if pq_secret.len() != KEY_LEN {
+        return Err(CryptoError::KeyDerivation);
+    }
+    let (first, second) = canonical_pubkeys(peer_a_public, peer_b_public)?;
+    let salt = dm_salt(DM_HYBRID_SALT_PREFIX, first, second);
+    let mut material = Vec::with_capacity(2 * KEY_LEN);
+    material.extend_from_slice(classical_secret);
+    material.extend_from_slice(pq_secret);
+    // PBKDF2 с итерациями=1: вход — cryptographically случайные секреты
+    // (ECDH + ML-KEM), итерации только смешивают salt.
+    Ok(pbkdf2_hmac_array::<Sha256, 32>(&material, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS).to_vec())
+}
+
+/// Устаревший DM-ключ с солью группы/эпохи. Оставлен только для
+/// совместимости текущего клиента до перехода на
+/// [`derive_dm_key_ecdh_pair`]; новые вызовы использовать этот вариант не
+/// должны.
 #[uniffi::export]
 pub fn derive_dm_key_ecdh(
     shared_secret: &[u8],
@@ -284,27 +429,15 @@ pub fn derive_dm_key_ecdh(
         (peer_b, peer_a)
     };
     let salt = format!("roy-dm-ecdh-v1:{group_id}:{epoch}:{first}\u{1}{second}");
-    // PBKDF2 с итерациями=1: shared_secret уже является cryptographically
-    // случайным секретом (ECDH), итерации только смешивают salt.
     Ok(
         pbkdf2_hmac_array::<Sha256, 32>(shared_secret, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS)
             .to_vec(),
     )
 }
 
-/// Выводит **гибридный** DM-ключ из классического (X25519) и постквантового
-/// (ML-KEM) секретов пары участников (этап B).
-///
-/// `dm_key` = PBKDF2(classical || pq, salt="roy-dm-hybrid-v1:{group_id}:{epoch}:{peer_a}\u{1}{peer_b}").
-/// Соль привязывает ключ к группе, эпохе и паре участников (другая пара —
-/// другой ключ). Ключ симметричен для пары: порядок участников не важен,
-/// оба участника выводят один и тот же ключ, если у обоих есть классический
-/// и PQ-секрет пары.
-///
-/// # Errors
-///
-/// [`CryptoError::KeyDerivation`] — если classical_secret или pq_secret
-/// невалидной длины (не 32 байта).
+/// Устаревший гибридный DM-ключ с солью группы/эпохи. Оставлен только для
+/// совместимости текущего клиента до перехода на
+/// [`derive_dm_key_hybrid_pair`].
 #[uniffi::export]
 pub fn derive_dm_key_hybrid(
     classical_secret: &[u8],
@@ -329,8 +462,6 @@ pub fn derive_dm_key_hybrid(
     let mut material = Vec::with_capacity(2 * KEY_LEN);
     material.extend_from_slice(classical_secret);
     material.extend_from_slice(pq_secret);
-    // PBKDF2 с итерациями=1: вход — cryptographically случайные секреты
-    // (ECDH + ML-KEM), итерации только смешивают salt.
     Ok(pbkdf2_hmac_array::<Sha256, 32>(&material, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS).to_vec())
 }
 
@@ -540,29 +671,68 @@ mod tests {
         let classical = derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ecdh");
         let pq = vec![0x5au8; KEY_LEN];
 
-        let key_ab = derive_dm_key_hybrid(&classical, &pq, "g", 1, "alice", "bob").expect("key ab");
-        let key_ba = derive_dm_key_hybrid(&classical, &pq, "g", 1, "bob", "alice").expect("key ba");
+        let key_ab =
+            derive_dm_key_hybrid_pair(&classical, &pq, &alice.public_key, &bob.public_key)
+                .expect("key ab");
+        let key_ba =
+            derive_dm_key_hybrid_pair(&classical, &pq, &bob.public_key, &alice.public_key)
+                .expect("key ba");
         assert_eq!(key_ab, key_ba);
         assert_eq!(key_ab.len(), KEY_LEN);
 
-        // Другая пара — другой ключ.
+        // Другая пара (другие pubkeys) — другой ключ.
         let carol = generate_identity_keypair().expect("carol");
         let classical2 = derive_shared_secret(&alice.secret_key, &carol.public_key).expect("ecdh2");
         let key_ac =
-            derive_dm_key_hybrid(&classical2, &pq, "g", 1, "alice", "carol").expect("key ac");
+            derive_dm_key_hybrid_pair(&classical2, &pq, &alice.public_key, &carol.public_key)
+                .expect("key ac");
         assert_ne!(key_ab, key_ac);
 
-        // Другая эпоха — другой ключ.
-        let key_g2 = derive_dm_key_hybrid(&classical, &pq, "g", 2, "alice", "bob").expect("key g2");
-        assert_ne!(key_ab, key_g2);
+        // Ключ зависит только от пары ключей: в сигнатуре нет group_id/epoch,
+        // одинаковые секреты + та же пара дают один и тот же ключ при любом
+        // вызове (детерминизм без скрытого контекста).
+        let key_ab_again =
+            derive_dm_key_hybrid_pair(&classical, &pq, &alice.public_key, &bob.public_key)
+                .expect("key ab again");
+        assert_eq!(key_ab, key_ab_again);
     }
 
     #[test]
     fn hybrid_dm_key_invalid_lengths_error() {
         let classical = vec![0u8; KEY_LEN];
         let pq = vec![0u8; KEY_LEN];
-        assert!(derive_dm_key_hybrid(&[0u8; 16], &pq, "g", 0, "a", "b").is_err());
-        assert!(derive_dm_key_hybrid(&classical, &[0u8; 16], "g", 0, "a", "b").is_err());
+        let pk_a = vec![1u8; KEY_LEN];
+        let pk_b = vec![2u8; KEY_LEN];
+        assert!(derive_dm_key_hybrid_pair(&[0u8; 16], &pq, &pk_a, &pk_b).is_err());
+        assert!(derive_dm_key_hybrid_pair(&classical, &[0u8; 16], &pk_a, &pk_b).is_err());
+        assert!(derive_dm_key_hybrid_pair(&classical, &pq, &[0u8; 16], &pk_b).is_err());
+        assert!(derive_dm_key_hybrid_pair(&classical, &pq, &pk_a, &[0u8; 16]).is_err());
+    }
+
+    #[test]
+    fn ecdh_dm_key_is_pair_symmetric() {
+        let shared = vec![0x42u8; KEY_LEN];
+        let pk_a = vec![1u8; KEY_LEN];
+        let pk_b = vec![2u8; KEY_LEN];
+        let key_ab = derive_dm_key_ecdh_pair(&shared, &pk_a, &pk_b).expect("key ab");
+        let key_ba = derive_dm_key_ecdh_pair(&shared, &pk_b, &pk_a).expect("key ba");
+        assert_eq!(key_ab, key_ba);
+        assert_eq!(key_ab.len(), KEY_LEN);
+
+        // Другой shared secret — другой ключ.
+        let other = vec![0x43u8; KEY_LEN];
+        let key_other = derive_dm_key_ecdh_pair(&other, &pk_a, &pk_b).expect("key other");
+        assert_ne!(key_ab, key_other);
+    }
+
+    #[test]
+    fn ecdh_dm_key_invalid_lengths_error() {
+        let shared = vec![0u8; KEY_LEN];
+        let pk_a = vec![1u8; KEY_LEN];
+        let pk_b = vec![2u8; KEY_LEN];
+        assert!(derive_dm_key_ecdh_pair(&[0u8; 16], &pk_a, &pk_b).is_err());
+        assert!(derive_dm_key_ecdh_pair(&shared, &[0u8; 16], &pk_b).is_err());
+        assert!(derive_dm_key_ecdh_pair(&shared, &pk_a, &[0u8; 16]).is_err());
     }
 
     #[test]
@@ -637,10 +807,10 @@ mod tests {
     }
 
     #[test]
-    fn derive_peer_id_is_deterministic() {
+    fn derive_peer_id_is_deterministic_in_group() {
         let kp = generate_identity_keypair().expect("kp");
-        let id1 = derive_peer_id(&kp.public_key).expect("peer id");
-        let id2 = derive_peer_id(&kp.public_key).expect("peer id");
+        let id1 = derive_group_peer_id("group-a", &kp.public_key).expect("peer id");
+        let id2 = derive_group_peer_id("group-a", &kp.public_key).expect("peer id");
         assert_eq!(id1, id2);
         // hex(SHA-256) = 64 символа.
         assert_eq!(id1.len(), 64);
@@ -650,15 +820,26 @@ mod tests {
     fn derive_peer_id_differs_per_device() {
         let a = generate_identity_keypair().expect("a");
         let b = generate_identity_keypair().expect("b");
-        let id_a = derive_peer_id(&a.public_key).expect("peer a");
-        let id_b = derive_peer_id(&b.public_key).expect("peer b");
+        let id_a = derive_group_peer_id("group-a", &a.public_key).expect("peer a");
+        let id_b = derive_group_peer_id("group-a", &b.public_key).expect("peer b");
         assert_ne!(id_a, id_b);
+    }
+
+    #[test]
+    fn derive_peer_id_differs_per_group() {
+        let kp = generate_identity_keypair().expect("kp");
+        let id_g1 = derive_group_peer_id("group-one", &kp.public_key).expect("peer g1");
+        let id_g2 = derive_group_peer_id("group-two", &kp.public_key).expect("peer g2");
+        // Одно устройство в разных группах — разные peer_id (некоррелируемость).
+        assert_ne!(id_g1, id_g2);
     }
 
     #[test]
     fn derive_peer_id_invalid_length_is_error() {
         let short = vec![0u8; 16];
-        assert!(derive_peer_id(&short).is_err());
-        assert!(derive_peer_id(b"").is_err());
+        assert!(derive_group_peer_id("group-a", &short).is_err());
+        assert!(derive_group_peer_id("group-a", b"").is_err());
+        // Пустой group_id — ошибка.
+        assert!(derive_group_peer_id("", &[0u8; KEY_LEN]).is_err());
     }
 }

@@ -99,8 +99,8 @@ import com.hive.messenger.core.decodeVoiceNote
 import com.hive.messenger.core.deriveGroupKey
 import com.hive.messenger.core.deriveGroupKeyPq
 import com.hive.messenger.core.unwrapGroupSecretForMember
-import com.hive.messenger.core.deriveDmKeyEcdh
-import com.hive.messenger.core.deriveDmKeyHybrid
+import com.hive.messenger.core.deriveDmKeyEcdhPair
+import com.hive.messenger.core.deriveDmKeyHybridPair
 import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
 import com.hive.messenger.core.derivePeerId
@@ -349,28 +349,25 @@ class ChatState(
         } catch (_: Exception) {
             null
         } ?: return null
+        val myPublic = identityKeyPair?.publicKey ?: return null
         return if (peerKeys.mlkemPublic.isEmpty()) {
             // Старый участник (обмен v1): только ECDH-ключ, без PQ.
             try {
-                deriveDmKeyEcdh(
+                deriveDmKeyEcdhPair(
                     java.nio.ByteBuffer.wrap(classical),
-                    dmGroupId,
-                    dmEpoch,
-                    selfPeerId,
-                    peer,
+                    java.nio.ByteBuffer.wrap(myPublic),
+                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 null
             }
         } else {
             try {
-                deriveDmKeyHybrid(
+                deriveDmKeyHybridPair(
                     java.nio.ByteBuffer.wrap(classical),
                     java.nio.ByteBuffer.wrap(pqSecret),
-                    dmGroupId,
-                    dmEpoch,
-                    selfPeerId,
-                    peer,
+                    java.nio.ByteBuffer.wrap(myPublic),
+                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 null
@@ -387,6 +384,7 @@ class ChatState(
         peerKeys: PeerPublicKeys,
         peer: String,
     ): Pair<ByteArray?, ByteArray>? {
+        val myPublic = identityKeyPair?.publicKey ?: return null
         val cached = cachedDmSharedSecret(selfPeerId, peer)
         if (cached != null) {
             val key = derivePairKey(mySecret, peerKeys, cached, peer) ?: return null
@@ -404,12 +402,10 @@ class ChatState(
                 return null
             }
             val key = try {
-                deriveDmKeyEcdh(
+                deriveDmKeyEcdhPair(
                     java.nio.ByteBuffer.wrap(classical),
-                    dmGroupId,
-                    dmEpoch,
-                    selfPeerId,
-                    peer,
+                    java.nio.ByteBuffer.wrap(myPublic),
+                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 return null
@@ -438,7 +434,7 @@ class ChatState(
      *     (DM не шифруется и не отправляется открытым текстом).
      *
      *  Для старого участника (обмен v1, без ML-KEM) используется чистый
-     *  ECDH-ключ ([deriveDmKeyEcdh]) — обратная совместимость.
+     *  ECDH-ключ ([deriveDmKeyEcdhPair]) — обратная совместимость.
      *
      *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer. */
     private fun pairKey(me: String, peer: String): ByteArray? {
