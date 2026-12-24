@@ -559,7 +559,15 @@ mod tests {
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         // Без явного голоса событие остаётся pending.
         let state = log.apply_pending("g1").expect("apply");
         assert!(!state.members.contains(&"bob".to_owned()));
@@ -578,7 +586,15 @@ mod tests {
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         cast_vote(&dag, "g1", &join.event_id, "alice", false, 3);
 
         let state = log.apply_pending("g1").expect("apply");
@@ -592,7 +608,15 @@ mod tests {
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         // bob — объект голосования (и ещё не участник); mallory/carol —
         // посторонние. Их голоса не учитываются.
         cast_vote(&dag, "g1", &join.event_id, "bob", true, 3);
@@ -608,7 +632,15 @@ mod tests {
 
         // Собственный leave объекта не может сам себе засчитать решающий
         // голос.
-        let leave = make_event(&dag, "g1", DagEventKind::Leave, "bob", "bob", 7, seed_of("bob"));
+        let leave = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Leave,
+            "bob",
+            "bob",
+            7,
+            seed_of("bob"),
+        );
         cast_vote(&dag, "g1", &leave.event_id, "bob", true, 8);
         let state = log.apply_pending("g1").expect("apply");
         assert!(state.members.contains(&"bob".to_owned()));
@@ -625,12 +657,28 @@ mod tests {
         bootstrap_alice(&log, "g1");
 
         // Сначала join (применяем по голосу alice).
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         cast_vote(&dag, "g1", &join.event_id, "alice", true, 3);
         log.apply_pending("g1").expect("apply join");
 
         // Потом leave по голосу alice.
-        let leave = make_event(&dag, "g1", DagEventKind::Leave, "bob", "bob", 4, seed_of("bob"));
+        let leave = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Leave,
+            "bob",
+            "bob",
+            4,
+            seed_of("bob"),
+        );
         cast_vote(&dag, "g1", &leave.event_id, "alice", true, 5);
         let state = log.apply_pending("g1").expect("apply leave");
 
@@ -643,7 +691,15 @@ mod tests {
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         cast_vote(&dag, "g1", &join.event_id, "alice", true, 3);
 
         let first = log.apply_pending("g1").expect("apply");
@@ -659,7 +715,15 @@ mod tests {
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         // alice сначала голосует «за», затем «против»: первый голос по
         // топологическому порядку окончательный, повторный игнорируется.
         cast_vote(&dag, "g1", &join.event_id, "alice", true, 3);
@@ -676,7 +740,15 @@ mod tests {
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         // Vote с мусорным payload не считается голосом.
         let bad_vote = build_dag_event(DagEventInput {
             group_id: "g1".to_owned(),
@@ -704,7 +776,15 @@ mod tests {
 
         // Rotate — не membership-событие, должно игнорироваться даже с
         // явными голосами.
-        let rotate = make_event(&dag, "g1", DagEventKind::Rotate, "alice", "x", 2, seed_of("alice"));
+        let rotate = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Rotate,
+            "alice",
+            "x",
+            2,
+            seed_of("alice"),
+        );
         cast_vote(&dag, "g1", &rotate.event_id, "alice", true, 3);
         let state = log.apply_pending("g1").expect("apply");
         assert!(!state.applied_events.contains(&rotate.event_id));
@@ -715,7 +795,15 @@ mod tests {
         let log = open_log();
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         cast_vote(&dag, "g1", &join.event_id, "alice", true, 3);
         log.apply_pending("g1").expect("apply join");
         // Подбираем leave с event_id лексикографически раньше join: без
@@ -754,7 +842,15 @@ mod tests {
         let log = open_log();
         let dag = log.dag_store();
         bootstrap_alice(&log, "g1");
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, seed_of("alice"));
+        let join = make_event(
+            &dag,
+            "g1",
+            DagEventKind::Join,
+            "alice",
+            "bob",
+            2,
+            seed_of("alice"),
+        );
         // Bob ещё не принят, но его Leave уже набрал голос alice и ссылается
         // на pending Join. Применять Leave до Join нельзя: state() позже
         // воспроизведёт J→L и получит другой состав.
