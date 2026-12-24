@@ -127,7 +127,7 @@ class JoinGroupState(
         val selfPeerId = try {
             deriveGroupPeerId(
                 inv.groupId,
-                java.nio.ByteBuffer.wrap(keyPair.publicKey),
+                com.hive.messenger.directByteBuffer(keyPair.publicKey),
             )
         } catch (_: Exception) {
             error = JoinErrorKind.Failed

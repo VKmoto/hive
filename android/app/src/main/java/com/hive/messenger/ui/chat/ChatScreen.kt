@@ -212,7 +212,7 @@ class ChatState(
      *  chatId (spec §26.2). Без ключей identity пустой — отправка fail-closed. */
     val selfPeerId: String = try {
         identityKeyPair?.let {
-            deriveGroupPeerId(chatId, java.nio.ByteBuffer.wrap(it.publicKey))
+            deriveGroupPeerId(chatId, com.hive.messenger.directByteBuffer(it.publicKey))
         } ?: ""
     } catch (_: Exception) {
         ""
@@ -291,7 +291,7 @@ class ChatState(
                 chatId,
                 sender,
                 epoch,
-                java.nio.ByteBuffer.wrap(blob),
+                com.hive.messenger.directByteBuffer(blob),
             )
             true
         } catch (_: Exception) {
@@ -321,11 +321,11 @@ class ChatState(
         if (peerKeys.mlkemPublic.isEmpty()) return false
         return try {
             val encapsulated = mlKemEncapsulate(
-                java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic)
+                com.hive.messenger.directByteBuffer(peerKeys.mlkemPublic)
             )
             val wrapped = wrapSenderKeyForMember(
-                java.nio.ByteBuffer.wrap(key),
-                java.nio.ByteBuffer.wrap(encapsulated.sharedSecret),
+                com.hive.messenger.directByteBuffer(key),
+                com.hive.messenger.directByteBuffer(encapsulated.sharedSecret),
                 chatId,
                 epoch,
                 selfPeerId,
@@ -594,7 +594,7 @@ class ChatState(
             store.saveDmSharedSecret(
                 me,
                 peer,
-                java.nio.ByteBuffer.wrap(keystoreEncrypt(pqSecret)),
+                com.hive.messenger.directByteBuffer(keystoreEncrypt(pqSecret)),
             )
         } catch (_: Exception) {
             // Ошибка сохранения: секрет не персистентен; при следующем
@@ -607,7 +607,7 @@ class ChatState(
     private fun dmPeerKeys(address: String): PeerPublicKeys? {
         val publicKey = parseDmAddress(address) ?: return null
         val keys = identityStore?.getDmPeerPublicKeys(
-            java.nio.ByteBuffer.wrap(publicKey)
+            com.hive.messenger.directByteBuffer(publicKey)
         ) ?: return null
         if (dmAddress(keys.x25519Public) != address) return null
         return keys
@@ -623,8 +623,8 @@ class ChatState(
     ): ByteArray? {
         val classical = try {
             deriveSharedSecret(
-                java.nio.ByteBuffer.wrap(mySecret),
-                java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+                com.hive.messenger.directByteBuffer(mySecret),
+                com.hive.messenger.directByteBuffer(peerKeys.x25519Public),
             )
         } catch (_: Exception) {
             null
@@ -634,9 +634,9 @@ class ChatState(
             // Старый участник (обмен v1): только ECDH-ключ, без PQ.
             try {
                 deriveDmKeyEcdhPair(
-                    java.nio.ByteBuffer.wrap(classical),
-                    java.nio.ByteBuffer.wrap(myPublic),
-                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+                    com.hive.messenger.directByteBuffer(classical),
+                    com.hive.messenger.directByteBuffer(myPublic),
+                    com.hive.messenger.directByteBuffer(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 null
@@ -644,10 +644,10 @@ class ChatState(
         } else {
             try {
                 deriveDmKeyHybridPair(
-                    java.nio.ByteBuffer.wrap(classical),
-                    java.nio.ByteBuffer.wrap(pqSecret),
-                    java.nio.ByteBuffer.wrap(myPublic),
-                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+                    com.hive.messenger.directByteBuffer(classical),
+                    com.hive.messenger.directByteBuffer(pqSecret),
+                    com.hive.messenger.directByteBuffer(myPublic),
+                    com.hive.messenger.directByteBuffer(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 null
@@ -675,17 +675,17 @@ class ChatState(
             // Старый участник (обмен v1): чистый ECDH-ключ.
             val classical = try {
                 deriveSharedSecret(
-                    java.nio.ByteBuffer.wrap(mySecret),
-                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+                    com.hive.messenger.directByteBuffer(mySecret),
+                    com.hive.messenger.directByteBuffer(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 return null
             }
             val key = try {
                 deriveDmKeyEcdhPair(
-                    java.nio.ByteBuffer.wrap(classical),
-                    java.nio.ByteBuffer.wrap(myPublic),
-                    java.nio.ByteBuffer.wrap(peerKeys.x25519Public),
+                    com.hive.messenger.directByteBuffer(classical),
+                    com.hive.messenger.directByteBuffer(myPublic),
+                    com.hive.messenger.directByteBuffer(peerKeys.x25519Public),
                 )
             } catch (_: Exception) {
                 return null
@@ -693,7 +693,7 @@ class ChatState(
             return Pair(null, key)
         }
         val enc = try {
-            mlKemEncapsulate(java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic))
+            mlKemEncapsulate(com.hive.messenger.directByteBuffer(peerKeys.mlkemPublic))
         } catch (_: Exception) {
             return null
         }
@@ -747,7 +747,7 @@ class ChatState(
         val pair = establishDmPair(mySecret, peerKeys, peer) ?: return null
         val (ct, key) = pair
         val body = try {
-            encryptMessagePayload(message, java.nio.ByteBuffer.wrap(key))
+            encryptMessagePayload(message, com.hive.messenger.directByteBuffer(key))
         } catch (_: Exception) {
             return null
         }
@@ -794,8 +794,8 @@ class ChatState(
             val ct = frame.copyOfRange(1, 1 + 1088)
             val secret = try {
                 mlKemDecapsulate(
-                    java.nio.ByteBuffer.wrap(identityKeyPair!!.secretKemSeed),
-                    java.nio.ByteBuffer.wrap(ct),
+                    com.hive.messenger.directByteBuffer(identityKeyPair!!.secretKemSeed),
+                    com.hive.messenger.directByteBuffer(ct),
                 )
             } catch (_: Exception) {
                 return null
@@ -810,9 +810,9 @@ class ChatState(
         val bodyPacket = frame.copyOfRange(bodyStart, frame.size)
         val plainPayload = try {
             decryptMessagePayload(
-                java.nio.ByteBuffer.wrap(bodyPacket),
+                com.hive.messenger.directByteBuffer(bodyPacket),
                 message.id,
-                java.nio.ByteBuffer.wrap(key),
+                com.hive.messenger.directByteBuffer(key),
             )
         } catch (_: Exception) {
             return null
@@ -1088,6 +1088,7 @@ class ChatState(
             wifiDirect = wifiTransport?.isRunning() == true,
             wifiAware = false,
             gateway = false,
+            internetWss = false,
         )
         val route = route(message, availability)
         if (route is Route.VideoBlocked) {
@@ -1180,6 +1181,7 @@ class ChatState(
                 wifiDirect = wifiTransportRef?.isRunning() == true,
                 wifiAware = false,
                 gateway = false,
+                internetWss = false,
             )
             // Peek: запись остаётся в SQLite до onSuccess транспорта. В полёте
             // только один send, иначе параллельный drain отправил бы дубль.
@@ -1237,6 +1239,12 @@ class ChatState(
                         DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no relay route")
                         return
                     }
+                }
+                is Route.Wss -> {
+                    // WssTransport ещё не подключён: честно паркуем без
+                    // расхода попытки и без mesh-backoff.
+                    DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no live WSS session")
+                    return
                 }
                 is Route.VideoBlocked -> {
                     DiagLog.w("RoyChat", "video blocked: no Wi-Fi Direct connection")
@@ -1662,7 +1670,7 @@ class ChatState(
     private fun handlePublicKeyExchange(message: Message): Boolean {
         val store = identityStore ?: return false
         val parsed = try {
-            parsePublicKeyExchange(java.nio.ByteBuffer.wrap(message.payload))
+            parsePublicKeyExchange(com.hive.messenger.directByteBuffer(message.payload))
         } catch (_: Exception) {
             null
         } ?: return false
@@ -1671,7 +1679,7 @@ class ChatState(
         // Привязка ключа к group-scoped peer_id: нельзя сохранить ключи
         // одного устройства под чужим автором сообщения.
         val expectedPeerId = try {
-            deriveGroupPeerId(chatId, java.nio.ByteBuffer.wrap(keys.x25519Public))
+            deriveGroupPeerId(chatId, com.hive.messenger.directByteBuffer(keys.x25519Public))
         } catch (_: Exception) {
             return false
         }
@@ -1721,8 +1729,8 @@ class ChatState(
         val parsed = try {
             parseSenderKeyDistribution(
                 message,
-                java.nio.ByteBuffer.wrap(senderKeys.ed25519Public),
-                java.nio.ByteBuffer.wrap(senderKeys.mldsaPublic),
+                com.hive.messenger.directByteBuffer(senderKeys.ed25519Public),
+                com.hive.messenger.directByteBuffer(senderKeys.mldsaPublic),
             )
         } catch (_: Exception) {
             null
@@ -1732,12 +1740,12 @@ class ChatState(
         val seed = identityKeyPair?.secretKemSeed ?: return false
         return try {
             val shared = mlKemDecapsulate(
-                java.nio.ByteBuffer.wrap(seed),
-                java.nio.ByteBuffer.wrap(parsed.kemCiphertext),
+                com.hive.messenger.directByteBuffer(seed),
+                com.hive.messenger.directByteBuffer(parsed.kemCiphertext),
             )
             val senderKey = unwrapSenderKeyForMember(
-                java.nio.ByteBuffer.wrap(parsed.wrappedSenderKey),
-                java.nio.ByteBuffer.wrap(shared),
+                com.hive.messenger.directByteBuffer(parsed.wrappedSenderKey),
+                com.hive.messenger.directByteBuffer(shared),
                 chatId,
                 parsed.epoch,
                 parsed.senderPeerId,
@@ -1763,8 +1771,8 @@ class ChatState(
         val parsed = try {
             parseSenderKeyDistribution(
                 message,
-                java.nio.ByteBuffer.wrap(senderKeys.ed25519Public),
-                java.nio.ByteBuffer.wrap(senderKeys.mldsaPublic),
+                com.hive.messenger.directByteBuffer(senderKeys.ed25519Public),
+                com.hive.messenger.directByteBuffer(senderKeys.mldsaPublic),
             )
         } catch (_: Exception) {
             null
@@ -1836,8 +1844,8 @@ class ChatState(
         val validSignature = try {
             verifyDagSyncSignature(
                 message,
-                java.nio.ByteBuffer.wrap(signerKeys.ed25519Public),
-                java.nio.ByteBuffer.wrap(signerKeys.mldsaPublic),
+                com.hive.messenger.directByteBuffer(signerKeys.ed25519Public),
+                com.hive.messenger.directByteBuffer(signerKeys.mldsaPublic),
             )
         } catch (_: Exception) {
             false
@@ -1855,8 +1863,8 @@ class ChatState(
             val valid = try {
                 verifyDagEvent(
                     event,
-                    java.nio.ByteBuffer.wrap(authorKeys.ed25519Public),
-                    java.nio.ByteBuffer.wrap(authorKeys.mldsaPublic),
+                    com.hive.messenger.directByteBuffer(authorKeys.ed25519Public),
+                    com.hive.messenger.directByteBuffer(authorKeys.mldsaPublic),
                 )
             } catch (_: Exception) {
                 false
@@ -1924,7 +1932,7 @@ class ChatState(
             for (event in events) {
                 if (event.kind != DagEventKind.VOTE) continue
                 val vote = try {
-                    decodeMembershipVotePayload(java.nio.ByteBuffer.wrap(event.payload))
+                    decodeMembershipVotePayload(com.hive.messenger.directByteBuffer(event.payload))
                 } catch (_: Exception) {
                     null
                 } ?: continue
@@ -1940,7 +1948,7 @@ class ChatState(
                 // автоматически по proof/авторству и не показываются заявками.
                 if (event.kind != DagEventKind.REMOVE) continue
                 val payload = try {
-                    decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
+                    decodeMembershipPayload(com.hive.messenger.directByteBuffer(event.payload))
                 } catch (_: Exception) {
                     null
                 } ?: continue
@@ -2064,7 +2072,7 @@ class ChatState(
             if (event.author != selfPeerId) return@any false
             if (event.kind != kind) return@any false
             val decoded = try {
-                decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
+                decodeMembershipPayload(com.hive.messenger.directByteBuffer(event.payload))
             } catch (_: Exception) {
                 null
             }
@@ -2097,7 +2105,7 @@ class ChatState(
         val proposal = events.firstOrNull { it.eventId == proposalId } ?: return false
         if (proposal.kind != DagEventKind.REMOVE) return false
         val target = try {
-            decodeMembershipPayload(java.nio.ByteBuffer.wrap(proposal.payload)).peerId
+            decodeMembershipPayload(com.hive.messenger.directByteBuffer(proposal.payload)).peerId
         } catch (_: Exception) {
             return false
         }
@@ -2110,7 +2118,7 @@ class ChatState(
         val alreadyVoted = events.any { event ->
             if (event.kind != DagEventKind.VOTE || event.author != selfPeerId) return@any false
             val vote = try {
-                decodeMembershipVotePayload(java.nio.ByteBuffer.wrap(event.payload))
+                decodeMembershipVotePayload(com.hive.messenger.directByteBuffer(event.payload))
             } catch (_: Exception) {
                 null
             }
@@ -2149,7 +2157,7 @@ class ChatState(
             if (event.eventId in applied) return@any false
             if (event.kind != DagEventKind.JOIN || event.author != selfPeerId) return@any false
             val payload = try {
-                decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
+                decodeMembershipPayload(com.hive.messenger.directByteBuffer(event.payload))
             } catch (_: Exception) {
                 null
             }
@@ -2419,7 +2427,7 @@ class ChatState(
             if (event.kind != DagEventKind.ROTATE) continue
             if (event.parents.any { parent -> parent !in appliedMembership }) continue
             val epoch = try {
-                parseGroupKeyRotatePayload(java.nio.ByteBuffer.wrap(event.payload))
+                parseGroupKeyRotatePayload(com.hive.messenger.directByteBuffer(event.payload))
             } catch (_: Exception) {
                 null
             } ?: continue
@@ -2524,7 +2532,7 @@ class ChatState(
                 dm.payload,
                 nowSec.toULong(),
                 DeliveryStatus.DELIVERED,
-                java.nio.ByteBuffer.wrap(deviceSecret),
+                com.hive.messenger.directByteBuffer(deviceSecret),
             )
         } catch (_: Exception) {
             return false
@@ -3261,7 +3269,7 @@ private fun VoiceNoteBubble(message: StoredMessage) {
         }
         // Декодируем Opus → PCM и проигрываем через AudioTrack.
         val audio = try {
-            decodeVoiceNote(java.nio.ByteBuffer.wrap(message.payload))
+            decodeVoiceNote(com.hive.messenger.directByteBuffer(message.payload))
         } catch (_: Exception) {
             return
         }

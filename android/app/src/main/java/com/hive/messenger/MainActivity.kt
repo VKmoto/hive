@@ -202,7 +202,7 @@ fun RoyApp() {
     val dmStore = remember {
         val dbPath = context.getDatabasePath("roy_dm.db").absolutePath
         val devicePublicKey = identityKeyPair?.publicKey ?: ByteArray(32)
-        DirectMessageStore.open(dbPath, java.nio.ByteBuffer.wrap(devicePublicKey))
+        DirectMessageStore.open(dbPath, com.hive.messenger.directByteBuffer(devicePublicKey))
     }
 
     // Хранилище DAG (этап 16, spec §23.7): append-only события membership
@@ -605,6 +605,7 @@ private fun runSmokeTest(): String {
             wifiDirect = false,
             wifiAware = false,
             gateway = false,
+            internetWss = false,
         )
         val route = route(message, availability)
 

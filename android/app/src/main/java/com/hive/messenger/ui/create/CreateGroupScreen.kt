@@ -96,7 +96,7 @@ class CreateGroupState(
             val groupId = group.groupId()
             val selfPeerId = deriveGroupPeerId(
                 groupId,
-                java.nio.ByteBuffer.wrap(keyPair.publicKey),
+                com.hive.messenger.directByteBuffer(keyPair.publicKey),
             )
             val invite = createInvite(
                 group.groupId(),
@@ -113,7 +113,7 @@ class CreateGroupState(
             // при входе нового участника (через existing members).
             try {
                 val epochSecret = generateGroupEpochSecret()
-                vault.setPqSecret(groupId, java.nio.ByteBuffer.wrap(epochSecret))
+                vault.setPqSecret(groupId, com.hive.messenger.directByteBuffer(epochSecret))
             } catch (_: Exception) {
                 // Ошибка генерации PQ-секрета: группа остаётся на классическом
                 // ключе (старый путь). PQ-ротация будет доступна позже.
