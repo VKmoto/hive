@@ -209,7 +209,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
     override fun stop() {
         running = false
         try {
-            channel.unregisterReceiver(p2pReceiver)
+            context.unregisterReceiver(p2pReceiver)
         } catch (_: Exception) {
             // Не зарегистрирован или уже снят.
         }
@@ -277,12 +277,12 @@ class WifiDirectTransport(private val context: Context) : Transport {
     /** Регистрация receiver с учётом dynamic-флагов Android 13+ (API 33). */
     private fun registerReceiverIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            channel.registerReceiver(
-                p2pReceiver, intentFilter, Channel.RECEIVER_NOT_EXPORTED,
+            context.registerReceiver(
+                p2pReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED,
             )
         } else {
             @Suppress("DEPRECATION")
-            channel.registerReceiver(p2pReceiver, intentFilter)
+            context.registerReceiver(p2pReceiver, intentFilter)
         }
     }
 

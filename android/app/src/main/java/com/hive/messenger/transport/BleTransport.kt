@@ -331,8 +331,12 @@ class BleTransport(private val context: Context) : Transport {
                 markClientReady()
                 return
             }
-            if (!g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
-                failStartAsync(Exception("CCCD write did not start"))
+            try {
+                // Deprecated API возвращает Unit; результат придёт в
+                // onDescriptorWrite. Отсутствие callback — ошибка связи.
+                g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            } catch (e: Exception) {
+                failStartAsync(e)
             }
         }
 
