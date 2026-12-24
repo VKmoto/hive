@@ -497,7 +497,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `bd01f5a` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+- CI на `7018c8c` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
   supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
@@ -579,6 +579,16 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
 - В Android диалог «Журнал диагностики» получил кнопку «Отправить
   диагностику» с состояниями отправки, ID принятой загрузки или ошибки.
   Это добавлено в CI 55631e2; на реальном телефоне ещё не проверено.
+- Публичный E2E‑пробник (Node 26 built-in WebSocket + WebCrypto/ML-DSA-65,
+  запускается вручную через существующий контейнер без установки пакетов)
+  прошёл реальный путь `wss://relay.aikeybot.ru/roy`: `AUTH_OK → PONG_OK →
+  SUBSCRIBED → PUBLISHED_OK`; `delivered=0`, потому что подписчик в пробнике
+  один. Это подтверждает TLS, challenge-response, heartbeat и обработку
+  publish на боевом домене, но не заменяет Android E2E.
+- Независимый пробник подписанного HTTPS upload получил `HTTP 200
+  {"ok":true,"id":"..."}`; сохранённый файл имел mode600, UID10001 и точное
+  содержимое. Пробный файл затем удалён. Оба пробника сохранены в
+  `tools/probes/` для повторной проверки.
 
 ## 6. Открытые вопросы
 
