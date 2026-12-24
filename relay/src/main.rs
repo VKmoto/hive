@@ -646,7 +646,9 @@ mod tests {
         assert!(is_websocket_upgrade(
             b"GET /roy HTTP/1.1\r\nHost: relay.test\r\nUpgrade: WebSocket\r\n"
         ));
-        assert!(!is_websocket_upgrade(b"GET / HTTP/1.1\r\nHost: relay.test\r\n"));
+        assert!(!is_websocket_upgrade(
+            b"GET / HTTP/1.1\r\nHost: relay.test\r\n"
+        ));
     }
 
     #[tokio::test]
