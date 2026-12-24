@@ -340,8 +340,18 @@ fun RoyApp() {
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
     )
-    val createGroupState = rememberCreateGroupState(groupVault)
-    val joinGroupState = rememberJoinGroupState(groupVault, selfPeerId)
+    val createGroupState = rememberCreateGroupState(
+        groupVault,
+        identityKeyPair = identityKeyPair,
+        dagStore = dagStore,
+        selfPeerId = selfPeerId,
+    )
+    val joinGroupState = rememberJoinGroupState(
+        groupVault,
+        selfPeerId,
+        identityKeyPair = identityKeyPair,
+        dagStore = dagStore,
+    )
     val dmState = rememberDmState(dmStore, selfPeerId, identityKeyPair)
     val settingsState = rememberSettingsState(outbox)
 
@@ -476,7 +486,10 @@ fun RoyApp() {
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-            CreateGroupScreen(createGroupState)
+            CreateGroupScreen(createGroupState) { groupId ->
+                showCreateGroup = false
+                openChatId = groupId
+            }
         } else if (showSettings) {
             Row(
                 modifier = Modifier

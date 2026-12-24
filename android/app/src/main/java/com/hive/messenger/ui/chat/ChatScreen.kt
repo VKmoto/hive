@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -120,9 +123,16 @@ import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
 import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
+import com.hive.messenger.core.DagEventInput
+import com.hive.messenger.core.DagEventKind
 import com.hive.messenger.core.DagManifest
 import com.hive.messenger.core.MembershipLog
+import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.buildDagSyncMessage
+import com.hive.messenger.core.decodeMembershipPayload
+import com.hive.messenger.core.decodeMembershipVotePayload
+import com.hive.messenger.core.membershipPayloadFor
+import com.hive.messenger.core.membershipVotePayloadFor
 import com.hive.messenger.core.missingEvents
 import com.hive.messenger.core.parseDagSync
 import com.hive.messenger.core.verifyDagEvent
@@ -143,6 +153,20 @@ import kotlinx.coroutines.launch
 import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
 import androidx.compose.foundation.Image
+
+/** Ожидающее membership-предложение для UI: подписанное событие DAG и
+ *  подсчитанные по явным Vote-событиям голоса действующих участников. */
+data class MembershipProposalView(
+    val eventId: String,
+    val kind: DagEventKind,
+    val targetPeerId: String,
+    val author: String,
+    val approvals: Int,
+    val rejections: Int,
+    val required: Int,
+    val selfVote: Boolean?,
+    val canVote: Boolean,
+)
 
 /**
  * Состояние экрана чата (этап 1, spec §11): лента сообщений из [Storage],
@@ -181,7 +205,7 @@ class ChatState(
      *  ключ. Если ключей нет (identityKeyPair = null) — placeholder "me"
      *  (обратная совместимость: чат без identity, например до генерации
      *  ключей). */
-    private val selfPeerId: String = try {
+    val selfPeerId: String = try {
         identityKeyPair?.let { derivePeerId(java.nio.ByteBuffer.wrap(it.publicKey)) } ?: "me"
     } catch (_: Exception) {
         "me"
@@ -200,6 +224,8 @@ class ChatState(
     // из membership-лога (join/leave/remove с кворумом majority). Обновляется
     // при приёме DAG-событий и при открытии чата.
     val members = mutableStateOf<List<String>>(emptyList())
+    // Ожидающие membership-предложения и явные голоса по ним (этап 17).
+    val membershipProposals = mutableStateOf<List<MembershipProposalView>>(emptyList())
     var draft by mutableStateOf("")
         private set
 
@@ -1276,12 +1302,232 @@ class ChatState(
      *  и при открытии чата. Состав доступен через [members]. */
     fun applyPendingMembers() {
         val log = membershipLog ?: return
+        val store = dagStore ?: return
         try {
             val state = log.applyPending(chatId)
             members.value = state.members
+            val active = state.members.toSet()
+            val applied = state.appliedEvents.toSet()
+            // Для отображения берём тот же топологический порядок, что и ядро.
+            val events = store.topologicalOrder(chatId) ?: emptyList()
+            val votes = mutableMapOf<Pair<String, String>, Boolean>()
+            for (event in events) {
+                if (event.kind != DagEventKind.VOTE) continue
+                val vote = try {
+                    decodeMembershipVotePayload(java.nio.ByteBuffer.wrap(event.payload))
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                // Первый голос участника по предложению окончателен.
+                if ((event.author to vote.proposalEventId) !in votes) {
+                    votes[event.author to vote.proposalEventId] = vote.approve
+                }
+            }
+            val proposals = mutableListOf<MembershipProposalView>()
+            for (event in events) {
+                if (event.eventId in applied) continue
+                if (event.kind != DagEventKind.JOIN &&
+                    event.kind != DagEventKind.LEAVE &&
+                    event.kind != DagEventKind.REMOVE
+                ) continue
+                val payload = try {
+                    decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                val eligible = state.members.filter { it != payload.peerId }
+                var approve = 0
+                var reject = 0
+                for (member in eligible) {
+                    when (votes[member to event.eventId]) {
+                        true -> approve += 1
+                        false -> reject += 1
+                        null -> Unit
+                    }
+                }
+                val selfVote = votes[selfPeerId to event.eventId]
+                proposals += MembershipProposalView(
+                    eventId = event.eventId,
+                    kind = event.kind,
+                    targetPeerId = payload.peerId,
+                    author = event.author,
+                    approvals = approve,
+                    rejections = reject,
+                    required = eligible.size / 2 + 1,
+                    selfVote = selfVote,
+                    canVote = selfPeerId in active &&
+                        selfPeerId != payload.peerId &&
+                        selfVote == null,
+                )
+            }
+            membershipProposals.value = proposals
         } catch (_: Exception) {
             // Ошибка применения (БД) — состав не обновлён (повтор при
             // следующем контакте).
+        }
+    }
+
+    /** Подписывает и сохраняет DAG-событие от имени устройства. */
+    private fun appendDagEvent(
+        kind: DagEventKind,
+        payload: ByteArray,
+        parents: List<String>,
+    ): DagEvent? {
+        val keyPair = identityKeyPair ?: return null
+        val store = dagStore ?: return null
+        return try {
+            val events = store.eventsForGroup(chatId)
+            val lamport = (events.maxOfOrNull { it.lamport } ?: 0uL) + 1uL
+            val event = buildDagEvent(
+                DagEventInput(
+                    groupId = chatId,
+                    kind = kind,
+                    author = selfPeerId,
+                    lamport = lamport,
+                    parents = parents,
+                    payload = payload,
+                    signingKey = keyPair.secretSigningKey,
+                    signingKeyPq = keyPair.secretSigningKeyPq,
+                )
+            )
+            if (store.insert(event)) {
+                event
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Создаёт signed membership-предложение и рассылает его через DAG_SYNC.
+     *  Голосование всегда явное: само событие не считается голосом. */
+    fun proposeMembership(kind: DagEventKind, targetPeerId: String): Boolean {
+        val store = dagStore ?: return false
+        if (kind != DagEventKind.JOIN &&
+            kind != DagEventKind.LEAVE &&
+            kind != DagEventKind.REMOVE
+        ) return false
+        val active = members.value.toSet()
+        val selfIsMember = selfPeerId in active
+        val allowed = when (kind) {
+            DagEventKind.JOIN -> targetPeerId == selfPeerId && !selfIsMember || selfIsMember
+            DagEventKind.LEAVE -> targetPeerId == selfPeerId && selfIsMember
+            DagEventKind.REMOVE -> selfIsMember && targetPeerId != selfPeerId
+            else -> false
+        }
+        if (!allowed) return false
+        val events = try {
+            store.eventsForGroup(chatId)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val applied = try {
+            membershipLog?.state(chatId)?.appliedEvents?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        // Не плодим одинаковые ожидающие предложения от этого устройства.
+        val duplicate = events.any { event ->
+            if (event.eventId in applied) return@any false
+            if (event.author != selfPeerId) return@any false
+            if (event.kind != kind) return@any false
+            val decoded = try {
+                decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
+            } catch (_: Exception) {
+                null
+            }
+            decoded?.peerId == targetPeerId
+        }
+        if (duplicate) return false
+        val payload = try {
+            membershipPayloadFor(targetPeerId)
+        } catch (_: Exception) {
+            return false
+        }
+        val event = appendDagEvent(kind, payload, emptyList()) ?: return false
+        // Событие ещё не применено, но его можно досылать как обычный push.
+        sendDagSync(chatId, listOf(event.eventId))
+        applyPendingMembers()
+        return true
+    }
+
+    /** Явный подписанный голос действующего участника по предложению.
+     *  Повторный голос отклоняется до создания события. */
+    fun voteMembership(proposalId: String, approve: Boolean): Boolean {
+        val log = membershipLog ?: return false
+        val store = dagStore ?: return false
+        if (identityKeyPair == null) return false
+        val events = try {
+            store.eventsForGroup(chatId)
+        } catch (_: Exception) {
+            return false
+        }
+        val proposal = events.firstOrNull { it.eventId == proposalId } ?: return false
+        if (proposal.kind != DagEventKind.JOIN &&
+            proposal.kind != DagEventKind.LEAVE &&
+            proposal.kind != DagEventKind.REMOVE
+        ) return false
+        val target = try {
+            decodeMembershipPayload(java.nio.ByteBuffer.wrap(proposal.payload)).peerId
+        } catch (_: Exception) {
+            return false
+        }
+        val state = try {
+            log.state(chatId)
+        } catch (_: Exception) {
+            return false
+        }
+        if (selfPeerId !in state.members || selfPeerId == target) return false
+        val alreadyVoted = events.any { event ->
+            if (event.kind != DagEventKind.VOTE || event.author != selfPeerId) return@any false
+            val vote = try {
+                decodeMembershipVotePayload(java.nio.ByteBuffer.wrap(event.payload))
+            } catch (_: Exception) {
+                null
+            }
+            vote?.proposalEventId == proposalId
+        }
+        if (alreadyVoted) return false
+        val payload = try {
+            membershipVotePayloadFor(proposalId, approve)
+        } catch (_: Exception) {
+            return false
+        }
+        val event = appendDagEvent(DagEventKind.VOTE, payload, listOf(proposalId))
+            ?: return false
+        sendDagSync(chatId, listOf(event.eventId))
+        applyPendingMembers()
+        return true
+    }
+
+    /** Покидающий/новый участник создаёт своё предложение один раз.
+     *  Join-клиент не может сам себя принять: нужны голоса действующих. */
+    fun proposeOwnJoinIfNeeded() {
+        if (members.value.contains(selfPeerId)) return
+        val store = dagStore ?: return
+        val events = try {
+            store.eventsForGroup(chatId)
+        } catch (_: Exception) {
+            return
+        }
+        val applied = try {
+            membershipLog?.state(chatId)?.appliedEvents?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            return
+        }
+        val pendingOwn = events.any { event ->
+            if (event.eventId in applied) return@any false
+            if (event.kind != DagEventKind.JOIN || event.author != selfPeerId) return@any false
+            val payload = try {
+                decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
+            } catch (_: Exception) {
+                null
+            }
+            payload?.peerId == selfPeerId
+        }
+        if (!pendingOwn) {
+            proposeMembership(DagEventKind.JOIN, selfPeerId)
         }
     }
 
@@ -1788,6 +2034,7 @@ fun ChatScreen(state: ChatState) {
     // membership-события с кворумом и обновляем [ChatState.members].
     LaunchedEffect(state.chatId) {
         state.applyPendingMembers()
+        state.proposeOwnJoinIfNeeded()
     }
 
     LaunchedEffect(messages.size) {
@@ -1808,6 +2055,7 @@ fun ChatScreen(state: ChatState) {
         if (memberCount > 1) {
             MembersIndicator(memberCount)
         }
+        MembershipPanel(state)
         Column(modifier = Modifier.weight(1f)) {
             if (messages.isEmpty()) {
                 EmptyChatHint()
@@ -2155,6 +2403,109 @@ private fun MembersIndicator(count: Int) {
             .padding(horizontal = 12.dp, vertical = 4.dp),
         textAlign = TextAlign.Center,
     )
+}
+
+/** Панель управления membership: ожидающие заявки с явными голосами,
+ *  добровольный выход и предложения об удалении участника. */
+@Composable
+private fun MembershipPanel(state: ChatState) {
+    val members = state.members.value
+    val proposals = state.membershipProposals.value
+    val self = state.selfPeerId
+    if (members.isEmpty() && proposals.isEmpty()) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+    ) {
+        if (proposals.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.membership_pending_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        for (proposal in proposals) {
+            val requestLabel = when (proposal.kind) {
+                DagEventKind.JOIN -> R.string.membership_request_join
+                DagEventKind.LEAVE -> R.string.membership_request_leave
+                else -> R.string.membership_request_remove
+            }
+            Text(
+                text = stringResource(requestLabel, proposal.targetPeerId),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = stringResource(
+                    R.string.membership_votes_count,
+                    proposal.approvals,
+                    proposal.rejections,
+                    proposal.required,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when {
+                proposal.selfVote == true -> Text(
+                    text = stringResource(R.string.membership_voted_approve),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                proposal.selfVote == false -> Text(
+                    text = stringResource(R.string.membership_voted_reject),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                proposal.canVote -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { state.voteMembership(proposal.eventId, true) }) {
+                        Text(stringResource(R.string.membership_approve_button))
+                    }
+                    TextButton(onClick = { state.voteMembership(proposal.eventId, false) }) {
+                        Text(stringResource(R.string.membership_reject_button))
+                    }
+                }
+                proposal.kind == DagEventKind.JOIN && proposal.targetPeerId == self -> Text(
+                    text = stringResource(R.string.membership_waiting_approval),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (self in members) {
+            val leavePending = proposals.any {
+                it.kind == DagEventKind.LEAVE && it.targetPeerId == self
+            }
+            LazyRow(verticalAlignment = Alignment.CenterVertically) {
+                item {
+                    TextButton(
+                        enabled = !leavePending,
+                        onClick = {
+                            state.proposeMembership(DagEventKind.LEAVE, self)
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                if (leavePending) {
+                                    R.string.membership_leave_pending
+                                } else {
+                                    R.string.membership_leave_button
+                                }
+                            )
+                        )
+                    }
+                }
+                items(members.filter { it != self }) { member ->
+                    TextButton(
+                        onClick = {
+                            state.proposeMembership(DagEventKind.REMOVE, member)
+                        },
+                    ) {
+                        Text(stringResource(R.string.membership_remove_member, member))
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

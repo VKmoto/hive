@@ -37,9 +37,15 @@ import com.hive.messenger.R
 import com.hive.messenger.core.Group
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.QrMatrix
+import com.hive.messenger.core.DagEventInput
+import com.hive.messenger.core.DagEventKind
+import com.hive.messenger.core.DagStore
+import com.hive.messenger.core.IdentityKeyPair
+import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.generateGroupEpochSecret
 import com.hive.messenger.core.generateInviteQr
+import com.hive.messenger.core.membershipPayloadFor
 
 /**
  * Причина отказа создания группы (для отображения через строковые
@@ -61,11 +67,15 @@ enum class CreateGroupError {
  */
 class CreateGroupState(
     private val vault: GroupVault? = null,
+    private val identityKeyPair: IdentityKeyPair? = null,
+    private val dagStore: DagStore? = null,
+    private val selfPeerId: String = "",
 ) {
     var groupName by mutableStateOf("")
     var password by mutableStateOf("")
     var qrMatrix by mutableStateOf<QrMatrix?>(null)
     var error by mutableStateOf<CreateGroupError?>(null)
+    var createdGroupId by mutableStateOf<String?>(null)
 
     /** Создаёт группу и генерирует QR. */
     fun create() {
@@ -75,23 +85,47 @@ class CreateGroupState(
             error = CreateGroupError.MissingFields
             return
         }
+        val keyPair = identityKeyPair
+        val dag = dagStore
+        if (vault == null || keyPair == null || dag == null || selfPeerId.isBlank()) {
+            error = CreateGroupError.Failed
+            return
+        }
         try {
             val group = Group(name, pwd)
+            val groupId = group.groupId()
             val invite = createInvite(group.groupId(), group.epoch())
             qrMatrix = generateInviteQr(invite)
             error = null
             // Сохраняем учётные данные для вывода ключа шифрования.
-            vault?.save(group.groupId(), pwd, group.epoch().toUInt())
+            vault.save(groupId, pwd, group.epoch().toUInt())
             // PQ-ротация (этап B): генерируем секрет эпохи и сохраняем в vault.
             // Секрет доставляется участникам при первой ротации (звезда) или
             // при входе нового участника (через existing members).
             try {
                 val epochSecret = generateGroupEpochSecret()
-                vault?.setPqSecret(group.groupId(), java.nio.ByteBuffer.wrap(epochSecret))
+                vault.setPqSecret(groupId, java.nio.ByteBuffer.wrap(epochSecret))
             } catch (_: Exception) {
                 // Ошибка генерации PQ-секрета: группа остаётся на классическом
                 // ключе (старый путь). PQ-ротация будет доступна позже.
             }
+            // Genesis membership: создатель закладывает состав собственным
+            // подписанным Join. Без этого membership-лог не может стартовать.
+            val genesis = buildDagEvent(
+                DagEventInput(
+                    groupId = groupId,
+                    kind = DagEventKind.JOIN,
+                    author = selfPeerId,
+                    lamport = 1uL,
+                    parents = emptyList(),
+                    payload = membershipPayloadFor(selfPeerId),
+                    signingKey = keyPair.secretSigningKey,
+                    signingKeyPq = keyPair.secretSigningKeyPq,
+                )
+            )
+            dag.insert(genesis)
+            createdGroupId = groupId
+            error = null
         } catch (e: Exception) {
             error = CreateGroupError.Failed
         }
@@ -99,8 +133,15 @@ class CreateGroupState(
 }
 
 @Composable
-fun rememberCreateGroupState(vault: GroupVault? = null): CreateGroupState {
-    return remember(vault) { CreateGroupState(vault) }
+fun rememberCreateGroupState(
+    vault: GroupVault? = null,
+    identityKeyPair: IdentityKeyPair? = null,
+    dagStore: DagStore? = null,
+    selfPeerId: String = "",
+): CreateGroupState {
+    return remember(vault, identityKeyPair, dagStore, selfPeerId) {
+        CreateGroupState(vault, identityKeyPair, dagStore, selfPeerId)
+    }
 }
 
 /**
@@ -108,7 +149,7 @@ fun rememberCreateGroupState(vault: GroupVault? = null): CreateGroupState {
  * DESIGN.md §5: экран входа / создания группы — QR + пароль.
  */
 @Composable
-fun CreateGroupScreen(state: CreateGroupState) {
+fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {}) {
     val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
@@ -142,6 +183,7 @@ fun CreateGroupScreen(state: CreateGroupState) {
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 state.create()
+                state.createdGroupId?.let(onCreated)
             },
             enabled = state.groupName.isNotBlank() && state.password.isNotBlank(),
         ) {

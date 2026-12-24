@@ -47,6 +47,12 @@ import com.hive.messenger.R
 import com.hive.messenger.core.Group
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.JoinResult
+import com.hive.messenger.core.DagEventInput
+import com.hive.messenger.core.DagEventKind
+import com.hive.messenger.core.DagStore
+import com.hive.messenger.core.IdentityKeyPair
+import com.hive.messenger.core.buildDagEvent
+import com.hive.messenger.core.membershipPayloadFor
 import java.util.concurrent.Executors
 
 /**
@@ -69,7 +75,9 @@ enum class JoinErrorKind {
  */
 class JoinGroupState(
     private val vault: GroupVault? = null,
-    private val selfPeerId: String = "me",
+    private val selfPeerId: String = "",
+    private val identityKeyPair: IdentityKeyPair? = null,
+    private val dagStore: DagStore? = null,
 ) {
     var invite by mutableStateOf<InviteQrContent?>(null)
     var password by mutableStateOf("")
@@ -83,6 +91,12 @@ class JoinGroupState(
         if (inv == null) {
             error = JoinErrorKind.NoQr
             return JoinErrorKind.NoQr
+        }
+        val keyPair = identityKeyPair
+        val dag = dagStore
+        if (vault == null || keyPair == null || dag == null || selfPeerId.isBlank()) {
+            error = JoinErrorKind.Failed
+            return error
         }
         try {
             // Создаём группу с введённым паролем и добавляем себя.
@@ -99,7 +113,22 @@ class JoinGroupState(
                     joinedGroupId = inv.groupId
                     error = null
                     // Сохраняем учётные данные для вывода ключа шифрования.
-                    vault?.save(inv.groupId, password, inv.epoch.toUInt())
+                    vault.save(inv.groupId, password, inv.epoch.toUInt())
+                    // Новый участник подаёт подписанную заявку на вход.
+                    // Принять её должны действующие участники явными голосами.
+                    val request = buildDagEvent(
+                        DagEventInput(
+                            groupId = inv.groupId,
+                            kind = DagEventKind.JOIN,
+                            author = selfPeerId,
+                            lamport = 1uL,
+                            parents = emptyList(),
+                            payload = membershipPayloadFor(selfPeerId),
+                            signingKey = keyPair.secretSigningKey,
+                            signingKeyPq = keyPair.secretSigningKeyPq,
+                        )
+                    )
+                    dag.insert(request)
                     return null
                 }
                 JoinResult.WRONG_PASSWORD -> {
@@ -119,8 +148,15 @@ class JoinGroupState(
 }
 
 @Composable
-fun rememberJoinGroupState(vault: GroupVault? = null, selfPeerId: String = "me"): JoinGroupState {
-    return remember(vault, selfPeerId) { JoinGroupState(vault, selfPeerId) }
+fun rememberJoinGroupState(
+    vault: GroupVault? = null,
+    selfPeerId: String = "",
+    identityKeyPair: IdentityKeyPair? = null,
+    dagStore: DagStore? = null,
+): JoinGroupState {
+    return remember(vault, selfPeerId, identityKeyPair, dagStore) {
+        JoinGroupState(vault, selfPeerId, identityKeyPair, dagStore)
+    }
 }
 
 /**
