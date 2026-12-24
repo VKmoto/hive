@@ -242,52 +242,7 @@ class ChatState(
     var draft by mutableStateOf("")
         private set
 
-    // --- Шифрование (spec §7) ---
-
-    /** Ключ группы: выводится из (group_id, epoch, password) из [GroupVault].
-     *  null, если группа не сохранена в хранилище (нет ключа — нет шифрования).
-     *  uniffi 0.33: Vec<u8> (возврат) → ByteArray; &[u8] (параметр) → ByteBuffer.
-     *  Конвертируем ByteArray → ByteBuffer при вызове encrypt/decrypt.
-     *  Кэш сбрасывается при смене эпохи ([invalidateGroupKey]). */
-    private var groupKeyCache: ByteArray? = null
-
-    private val groupKey: ByteArray?
-        get() = groupKeyCache ?: computeGroupKey().also { groupKeyCache = it }
-
-    private fun computeGroupKey(): ByteArray? {
-        val creds = try {
-            groupVault?.get(chatId)
-        } catch (_: Exception) {
-            null
-        } ?: return null
-        // PQ-группа (этап B): если в vault есть секрет эпохи — ключ
-        // выводится из (password ‖ pq_secret), иначе (старая группа) —
-        // только из пароля.
-        return if (creds.pqSecret.isNotEmpty()) {
-            try {
-                deriveGroupKeyPq(
-                    creds.password,
-                    chatId,
-                    creds.epoch.toUInt(),
-                    java.nio.ByteBuffer.wrap(creds.pqSecret),
-                )
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            try {
-                deriveGroupKey(chatId, creds.epoch.toUInt(), creds.password)
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    /** Сбрасывает кэш ключа группы: при смене эпохи ([MessageType.GROUP_KEY_ROTATE])
-     *  старый ключ уже не подходит, новый выводится лениво при следующем обращении. */
-    private fun invalidateGroupKey() {
-        groupKeyCache = null
-    }
+    // --- Шифрование Sender Keys (spec §23.10) ---
 
     private fun currentEpoch(): UInt? = try {
         groupVault?.get(chatId)?.epoch?.toUInt()
@@ -1160,15 +1115,9 @@ class ChatState(
             }
             return
         }
-        // Секрет эпохи группы (welcome-звезда, этап B / §24): служебное
-        // сообщение. Payload НЕ шифруется ключом группы (защищён ML-KEM:
-        // ciphertext + wrapped), поэтому обрабатывается ДО group-key
-        // расшифровки. Дешифруем ML-KEM ciphertext своим приватным seed,
-        // распаковываем секрет эпохи и сохраняем pq_secret в vault.
+        // EPOCH_SECRET — исторический group-key welcome, после полного
+        // перехода на Sender Keys не обрабатывается и состояние не меняет.
         if (raw.messageType == MessageType.EPOCH_SECRET) {
-            if (alreadySeen(raw.id)) return
-            handleEpochSecret(raw)
-            rememberSeen(raw.id)
             return
         }
         // Синхронизация DAG (этап 16, spec §23.7): манифест владения или
@@ -1331,7 +1280,6 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
-        invalidateGroupKey()
         senderKeySharedWith = emptySet()
         senderKeySharedEpoch = null
         if (selfPeerId in members.value) {
@@ -1407,7 +1355,6 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
-        invalidateGroupKey()
     }
 
     private fun handlePublicKeyExchange(message: Message) {
@@ -2108,7 +2055,6 @@ class ChatState(
         } catch (_: Exception) {
             return false
         }
-        invalidateGroupKey()
         senderKeySharedWith = emptySet()
         senderKeySharedEpoch = null
         if (selfPeerId in members.value) {
