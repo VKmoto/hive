@@ -157,20 +157,14 @@ mod tests {
             internet_wss: true,
             ..Default::default()
         };
-        assert_eq!(
-            route(&msg(MessageType::Text), &only_wss),
-            Route::Wss
-        );
+        assert_eq!(route(&msg(MessageType::Text), &only_wss), Route::Wss);
         assert_eq!(route(&msg(MessageType::Voice), &only_wss), Route::Wss);
         let mesh_and_wss = TransportAvailability {
             ble: true,
             internet_wss: true,
             ..Default::default()
         };
-        assert_eq!(
-            route(&msg(MessageType::Text), &mesh_and_wss),
-            Route::Ble
-        );
+        assert_eq!(route(&msg(MessageType::Text), &mesh_and_wss), Route::Ble);
     }
 
     #[test]

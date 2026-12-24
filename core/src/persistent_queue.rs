@@ -901,7 +901,9 @@ mod tests {
         let first = outbox.record_wss_failure("m1", 10_000).expect("first");
         assert!((12..=18).contains(&first), "first delay {first}");
         assert_eq!(outbox.route_attempt_count("m1", "wss").expect("count"), 1);
-        let second = outbox.record_wss_failure("m1", 10_000 + first).expect("second");
+        let second = outbox
+            .record_wss_failure("m1", 10_000 + first)
+            .expect("second");
         assert!((24..=36).contains(&second), "second delay {second}");
         assert_eq!(outbox.route_attempt_count("m1", "wss").expect("count"), 2);
         // Глобальный mesh-таймер не расходовался WSS-ошибкой.
@@ -916,15 +918,12 @@ mod tests {
         assert_eq!(global_attempts, 0);
         drop(conn);
         assert_eq!(
-            outbox.record_wss_failure("missing", 10_000).expect("missing"),
+            outbox
+                .record_wss_failure("missing", 10_000)
+                .expect("missing"),
             0
         );
-        assert_eq!(
-            outbox
-                .clear_route_attempts("m1", "wss")
-                .expect("clear"),
-            1
-        );
+        assert_eq!(outbox.clear_route_attempts("m1", "wss").expect("clear"), 1);
         assert_eq!(outbox.route_attempt_count("m1", "wss").expect("count"), 0);
         assert!(outbox.remove_sent("m1").expect("remove"));
     }
