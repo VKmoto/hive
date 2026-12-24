@@ -78,8 +78,13 @@ import com.hive.messenger.core.generateMlDsaKeypair
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
+import com.hive.messenger.transport.WssTransport
 import com.hive.messenger.diagnostics.DiagnosticsLog
 import com.hive.messenger.diagnostics.DiagLog
+import com.hive.messenger.core.relayTopicId
+
+// URL задаётся после развёртывания изолированного relay-сервиса.
+private const val ROY_RELAY_URL: String? = null
 
 /**
  * Точка входа клиента «Рой».
@@ -341,6 +346,11 @@ fun RoyApp() {
     // Keystore-ключ устройства: используется для шифрования приватных ключей
     // в [IdentityStore] и KEM-секретов пар в [dmStore] (dm_shared_secrets).
     val keystoreKey = remember { getOrCreateKeystoreSecretKey() }
+    val wssTransport = remember {
+        val url = ROY_RELAY_URL
+        val keys = identityKeyPair
+        if (url.isNullOrBlank() || keys == null) null else WssTransport(url, keys)
+    }
 
     val chatState = rememberChatState(
         storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
@@ -356,6 +366,7 @@ fun RoyApp() {
         membershipLog = membershipLog,
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
+        wssTransport = wssTransport,
     )
     val createGroupState = rememberCreateGroupState(
         groupVault,
@@ -425,6 +436,45 @@ fun RoyApp() {
         onDispose {
             wifiTransport.stop()
         }
+    }
+
+    DisposableEffect(wssTransport) {
+        val wss = wssTransport
+        if (wss != null) {
+            wss.setOnMessageReceived { data ->
+                transportUiHandler.post { currentChatState.value.onIncoming(data) }
+            }
+            wss.start(
+                onSuccess = {
+                    currentChatState.value.drain()
+                    currentChatState.value.sendPublicKeyExchange()
+                    currentChatState.value.sendDagManifest()
+                },
+                onError = { _ -> },
+            )
+        }
+        onDispose { wss?.stop() }
+    }
+
+    // Подписываемся только на topic открытого группового чата и на личный
+    // DM-адрес устройства; релей не видит исходные group_id/peer_id.
+    LaunchedEffect(wssTransport, openChatId, openDmPeerId, selfDmAddress) {
+        val wss = wssTransport ?: return@LaunchedEffect
+        val topics = buildSet {
+            if (!openChatId.isNullOrBlank()) {
+                try {
+                    add(relayTopicId(openChatId))
+                } catch (_: Exception) {
+                }
+            }
+            if (!selfDmAddress.isBlank()) {
+                try {
+                    add(relayTopicId(selfDmAddress))
+                } catch (_: Exception) {
+                }
+            }
+        }
+        wss.setTopics(topics)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

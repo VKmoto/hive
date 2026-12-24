@@ -162,6 +162,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     // Kotlinx coroutines for async support in uniffi bindings.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Core library desugaring: java.time.* used by generated uniffi bindings
     // (Duration, Instant) is not available on Android below API 26 without it.

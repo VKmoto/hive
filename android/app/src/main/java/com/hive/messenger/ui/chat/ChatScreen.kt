@@ -193,6 +193,7 @@ class ChatState(
     val chatId: String,
     private val transport: Transport?,
     private val wifiTransport: Transport?,
+    private val wssTransport: Transport?,
     private val outbox: PersistentOutbox,
     private val dedup: Dedup,
     private val micPermissionGranted: () -> Boolean = { true },
@@ -1088,7 +1089,7 @@ class ChatState(
             wifiDirect = wifiTransport?.isRunning() == true,
             wifiAware = false,
             gateway = false,
-            internetWss = false,
+            internetWss = wssTransport?.isRunning() == true,
         )
         val route = route(message, availability)
         if (route is Route.VideoBlocked) {
@@ -1181,7 +1182,7 @@ class ChatState(
                 wifiDirect = wifiTransportRef?.isRunning() == true,
                 wifiAware = false,
                 gateway = false,
-                internetWss = false,
+                internetWss = wssTransport?.isRunning() == true,
             )
             // Peek: запись остаётся в SQLite до onSuccess транспорта. В полёте
             // только один send, иначе параллельный drain отправил бы дубль.
@@ -1241,10 +1242,13 @@ class ChatState(
                     }
                 }
                 is Route.Wss -> {
-                    // WssTransport ещё не подключён: честно паркуем без
-                    // расхода попытки и без mesh-backoff.
-                    DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no live WSS session")
-                    return
+                    val wss = wssTransport
+                    if (wss != null && wss.isRunning()) {
+                        wss
+                    } else {
+                        DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no live WSS session")
+                        return
+                    }
                 }
                 is Route.VideoBlocked -> {
                     DiagLog.w("RoyChat", "video blocked: no Wi-Fi Direct connection")
@@ -2577,13 +2581,15 @@ fun rememberChatState(
     senderKeysStore: SenderKeysStore? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
+    wssTransport: Transport? = null,
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore) {
+    return remember(storage, chatId, transport, wifiTransport, wssTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore) {
         ChatState(
             storage = storage,
             chatId = chatId,
             transport = transport,
             wifiTransport = wifiTransport,
+            wssTransport = wssTransport,
             outbox = outbox,
             dedup = dedup,
             micPermissionGranted = micPermissionGranted,
