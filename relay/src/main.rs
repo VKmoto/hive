@@ -7,7 +7,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
 use std::net::SocketAddr;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,7 +23,7 @@ use roy_core::{
     pad_internet_frame, relay_device_id, unpad_internet_frame, verify_relay_auth, RelayAuthProof,
 };
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -30,8 +34,18 @@ const MAX_TOPICS_PER_CONNECTION: usize = 256;
 const COMMAND_BURST: f64 = 100.0;
 const COMMANDS_PER_SECOND: f64 = 50.0;
 const DECOY_HTML: &str =
-    "<!doctype html><html><head><meta charset=utf-8><title>Welcome</title></head>\
-     <body><h1>Welcome</h1><p>Service is running.</p></body></html>";
+    "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
+     <title>Service status</title><style>body{font:16px system-ui,sans-serif;max-width:38rem;margin:3rem auto;padding:0 1rem;color:#243040}\
+     main{border:1px solid #d8dee9;border-radius:12px;padding:1.4rem 1.8rem}li{color:#1d6b40}</style></head>\
+     <body><main><h1>Service status</h1><p>The service is available and accepting HTTPS connections.</p>\
+     <ul><li>Operational</li></ul></main></body></html>";
+
+const UPLOAD_TTL_SECONDS: u64 = 7 * 24 * 60 * 60;
+const UPLOAD_WINDOW_SECONDS: u64 = 60 * 60;
+const MAX_UPLOADS_PER_HOUR: usize = 60;
+const MAX_UPLOADS_PER_DEVICE_HOUR: usize = 10;
+const MAX_TIMESTAMP_SKEW_SECONDS: u64 = 300;
+const MAX_HTTP_REQUEST_BYTES: usize = 100 * 1024;
 
 fn plain_http_response() -> Vec<u8> {
     format!(
@@ -182,6 +196,63 @@ struct ForwardedMessage<'a> {
     payload: &'a str,
 }
 
+#[derive(Deserialize)]
+struct DiagnosticsUploadRequest {
+    version: u8,
+    device_id: String,
+    x25519_public: String,
+    ed25519_public: String,
+    mldsa_public: String,
+    timestamp: u64,
+    nonce: String,
+    log: String,
+    proof: ProofDto,
+}
+
+#[derive(Default)]
+struct UploadState {
+    seen_nonces: HashMap<String, u64>,
+    global_uploads: VecDeque<u64>,
+    device_uploads: HashMap<String, VecDeque<u64>>,
+}
+
+impl UploadState {
+    fn allow(
+        &mut self,
+        device_id: &str,
+        nonce: &str,
+        timestamp: u64,
+        now: u64,
+    ) -> Result<(), &'static str> {
+        if timestamp.abs_diff(now) > MAX_TIMESTAMP_SKEW_SECONDS {
+            return Err("stale upload timestamp");
+        }
+        self.seen_nonces.retain(|_, expiry| *expiry >= now);
+        if self.seen_nonces.contains_key(nonce) {
+            return Err("upload nonce already used");
+        }
+        let cutoff = now.saturating_sub(UPLOAD_WINDOW_SECONDS);
+        while self.global_uploads.front().is_some_and(|value| *value <= cutoff) {
+            self.global_uploads.pop_front();
+        }
+        let device_queue = self.device_uploads.entry(device_id.to_string()).or_default();
+        while device_queue.front().is_some_and(|value| *value <= cutoff) {
+            device_queue.pop_front();
+        }
+        if self.global_uploads.len() >= MAX_UPLOADS_PER_HOUR {
+            return Err("global upload rate limit");
+        }
+        if device_queue.len() >= MAX_UPLOADS_PER_DEVICE_HOUR {
+            return Err("device upload rate limit");
+        }
+        self.seen_nonces
+            .insert(nonce.to_string(), now.saturating_add(600));
+        self.global_uploads.push_back(now);
+        device_queue.push_back(now);
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 struct CommandAck<'a> {
     #[serde(rename = "type")]
@@ -319,12 +390,237 @@ fn handle_command(
     }
 }
 
+fn http_response(status: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\n\
+         Content-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> Result<(String, Vec<u8>), String> {
+    let mut buffer = Vec::with_capacity(8192);
+    let mut chunk = [0_u8; 4096];
+    loop {
+        let read = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut chunk))
+            .await
+            .map_err(|_| "request timeout".to_string())?
+            .map_err(|_| "request read failed".to_string())?;
+        if read == 0 {
+            return Err("incomplete request".to_string());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > MAX_HTTP_REQUEST_BYTES {
+            return Err("request too large".to_string());
+        }
+        let Some(header_end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&buffer[..header_end]).to_ascii_lowercase();
+        let content_length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .ok_or_else(|| "content-length required".to_string())?;
+        let body_start = header_end + 4;
+        let total = body_start
+            .checked_add(content_length)
+            .ok_or_else(|| "content-length overflow".to_string())?;
+        if total > MAX_HTTP_REQUEST_BYTES {
+            return Err("request too large".to_string());
+        }
+        if buffer.len() >= total {
+            return Ok((
+                head,
+                buffer[body_start..total].to_vec(),
+            ));
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn cleanup_uploads(directory: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("log") {
+            continue;
+        }
+        let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        let expired = now
+            .duration_since(modified)
+            .map(|age| age.as_secs() > UPLOAD_TTL_SECONDS)
+            .unwrap_or(false);
+        if expired {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+async fn handle_diagnostics_upload(
+    mut stream: TcpStream,
+    uploads: Arc<Mutex<UploadState>>,
+    upload_dir: Arc<PathBuf>,
+) {
+    let (head, body) = match read_http_request(&mut stream).await {
+        Ok(value) => value,
+        Err(reason) => {
+            let response = http_response(
+                "400 Bad Request",
+                &serde_json::json!({"ok": false, "error": reason}).to_string(),
+            );
+            let _ = stream.write_all(&response).await;
+            return;
+        }
+    };
+    let https_proxy = head
+        .lines()
+        .any(|line| line.trim() == "x-forwarded-proto: https");
+    if !head.starts_with("post /api/diagnostics ") || !https_proxy {
+        let response = http_response(
+            "403 Forbidden",
+            &serde_json::json!({"ok": false, "error": "https proxy required"}).to_string(),
+        );
+        let _ = stream.write_all(&response).await;
+        return;
+    }
+    let respond = |status: &str, body: String| http_response(status, &body);
+    let request: DiagnosticsUploadRequest = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = stream
+                .write_all(&respond(
+                    "400 Bad Request",
+                    serde_json::json!({"ok": false, "error": "invalid json"}).to_string(),
+                ))
+                .await;
+            return;
+        }
+    };
+    if request.version != 1 || request.log.len() > 65_536 {
+        let _ = stream
+            .write_all(&respond(
+                "400 Bad Request",
+                serde_json::json!({"ok": false, "error": "unsupported upload"}).to_string(),
+            ))
+            .await;
+        return;
+    }
+    let decode_field = |value: &str| {
+        STANDARD
+            .decode(value.as_bytes())
+            .map_err(|_| "invalid base64".to_string())
+    };
+    let verified = (|| -> Result<(), String> {
+        let x25519 = decode_field(&request.x25519_public)?;
+        let ed25519 = decode_field(&request.ed25519_public)?;
+        let mldsa = decode_field(&request.mldsa_public)?;
+        let nonce_bytes = decode_field(&request.nonce)?;
+        let device_id = relay_device_id(&x25519).map_err(|_| "bad X25519 key".to_string())?;
+        if device_id != request.device_id {
+            return Err("device_id mismatch".to_string());
+        }
+        let proof = RelayAuthProof {
+            ed25519_signature: decode_field(&request.proof.ed25519_signature)?,
+            mldsa_signature: decode_field(&request.proof.mldsa_signature)?,
+        };
+        let valid = roy_core::verify_diagnostics_upload(
+            &request.log,
+            &request.device_id,
+            &ed25519,
+            &mldsa,
+            request.timestamp,
+            &nonce_bytes,
+            &proof,
+        );
+        if !valid {
+            return Err("invalid diagnostics signature".to_string());
+        }
+        Ok(())
+    })();
+    if let Err(reason) = verified {
+        let _ = stream
+            .write_all(&respond(
+                "401 Unauthorized",
+                serde_json::json!({"ok": false, "error": reason}).to_string(),
+            ))
+            .await;
+        return;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    match uploads
+        .lock()
+        .map_err(|_| "upload state poisoned".to_string())
+        .and_then(|mut state| {
+            state
+                .allow(&request.device_id, &request.nonce, request.timestamp, now)
+                .map_err(str::to_string)
+        }) {
+        Ok(()) => {}
+        Err(reason) => {
+            let status = if reason.contains("rate") {
+                "429 Too Many Requests"
+            } else {
+                "400 Bad Request"
+            };
+            let _ = stream
+                .write_all(&respond(
+                    status,
+                    serde_json::json!({"ok": false, "error": reason}).to_string(),
+                ))
+                .await;
+            return;
+        }
+    }
+    let mut random_id = [0_u8; 16];
+    if getrandom::fill(&mut random_id).is_err() {
+        return;
+    }
+    let upload_id = hex(&random_id);
+    let path = upload_dir.join(format!("log-{now}-{upload_id}.log"));
+    let stored = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(request.log.as_bytes()));
+    if stored.is_err() {
+        let _ = stream
+            .write_all(&respond(
+                "500 Internal Server Error",
+                r#"{"ok":false,"error":"storage failed"}"#.to_string(),
+            ))
+            .await;
+        return;
+    }
+    cleanup_uploads(&upload_dir, std::time::SystemTime::now());
+    let _ = stream
+        .write_all(&respond(
+            "200 OK",
+            serde_json::json!({"ok": true, "id": upload_id}).to_string(),
+        ))
+        .await;
+}
+
 async fn handle_connection(
     stream: TcpStream,
     peer: SocketAddr,
     host: Arc<String>,
     hub: Arc<Mutex<Hub>>,
     next_id: Arc<AtomicU64>,
+    uploads: Arc<Mutex<UploadState>>,
+    upload_dir: Arc<PathBuf>,
 ) {
     // Маскировка от активного сканирования (§14.5): обычный HTTP-запрос без
     // WebSocket upgrade получает нейтральную страницу, а не ошибку relay.
@@ -335,6 +631,10 @@ async fn handle_connection(
         .and_then(|result| result.ok())
         .unwrap_or(0);
     if !is_websocket_upgrade(&prefix[..prefix_len]) {
+        if prefix[..prefix_len].starts_with(b"POST /api/diagnostics ") {
+            handle_diagnostics_upload(stream, uploads, upload_dir).await;
+            return;
+        }
         let mut stream = stream;
         let _ = stream.write_all(&plain_http_response()).await;
         let _ = stream.shutdown().await;
@@ -463,11 +763,12 @@ fn listen_address(value: &str, behind_reverse_proxy: bool) -> Result<SocketAddr,
     Ok(parsed)
 }
 
-fn parse_args() -> Result<(String, SocketAddr), String> {
+fn parse_args() -> Result<(String, SocketAddr, PathBuf), String> {
     let mut args = env::args().skip(1);
     let mut host: Option<String> = None;
     let mut listen = "127.0.0.1:8787".to_string();
     let mut behind_reverse_proxy = false;
+    let mut upload_dir = PathBuf::from("/data/diagnostics");
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--host" => host = args.next(),
@@ -477,23 +778,32 @@ fn parse_args() -> Result<(String, SocketAddr), String> {
                     .ok_or_else(|| "--listen requires IP:port".to_string())?
             }
             "--behind-reverse-proxy" => behind_reverse_proxy = true,
+            "--upload-dir" => {
+                upload_dir = PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--upload-dir requires a path".to_string())?,
+                )
+            }
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
     let host = host.ok_or_else(|| "--host <public-relay-hostname> is required".to_string())?;
     let listen = listen_address(&listen, behind_reverse_proxy)?;
-    Ok((host, listen))
+    Ok((host, listen, upload_dir))
 }
 
 #[tokio::main]
 async fn main() {
-    let (host, listen) = match parse_args() {
+    let (host, listen, upload_dir) = match parse_args() {
         Ok(value) => value,
         Err(reason) => {
             eprintln!("roy-relay: {reason}");
             std::process::exit(2);
         }
     };
+    if let Err(error) = fs::create_dir_all(&upload_dir) {
+        eprintln!("roy-relay: upload dir {upload_dir:?} not ready: {error}");
+    }
     let listener = match TcpListener::bind(listen).await {
         Ok(value) => value,
         Err(error) => {
@@ -505,6 +815,9 @@ async fn main() {
     let host = Arc::new(host);
     let hub = Arc::new(Mutex::new(Hub::default()));
     let next_id = Arc::new(AtomicU64::new(1));
+    let uploads = Arc::new(Mutex::new(UploadState::default()));
+    let upload_dir = Arc::new(upload_dir);
+    cleanup_uploads(&upload_dir, std::time::SystemTime::now());
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(value) => value,
@@ -516,8 +829,10 @@ async fn main() {
         let host = Arc::clone(&host);
         let hub = Arc::clone(&hub);
         let next_id = Arc::clone(&next_id);
+        let uploads = Arc::clone(&uploads);
+        let upload_dir = Arc::clone(&upload_dir);
         tokio::spawn(async move {
-            handle_connection(stream, peer, host, hub, next_id).await;
+            handle_connection(stream, peer, host, hub, next_id, uploads, upload_dir).await;
         });
     }
 }
@@ -638,6 +953,36 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_upload_budget_checks_time_nonce_and_rates() {
+        let mut state = UploadState::default();
+        let now = 1_700_000_000;
+        for index in 0..MAX_UPLOADS_PER_DEVICE_HOUR {
+            assert!(state
+                .allow("device-a", &format!("nonce-{index}"), now, now)
+                .is_ok());
+        }
+        assert_eq!(
+            state.allow("device-a", "nonce-extra", now, now),
+            Err("device upload rate limit")
+        );
+        assert!(state.allow("device-b", "nonce-b", now, now).is_ok());
+        assert_eq!(
+            state.allow("device-c", "nonce-c", now + 1_000, now + 1_000),
+            Err("stale upload timestamp")
+        );
+        let mut replay = UploadState::default();
+        assert!(replay.allow("device-a", "same", now, now).is_ok());
+        assert_eq!(
+            replay.allow("device-a", "same", now, now),
+            Err("upload nonce already used")
+        );
+        // Через час окно очищается.
+        assert!(state
+            .allow("device-a", "after-window", now + UPLOAD_WINDOW_SECONDS + 1, now + UPLOAD_WINDOW_SECONDS + 1)
+            .is_ok());
+    }
+
+    #[test]
     fn plain_http_gets_neutral_web_page_and_ws_is_distinguished() {
         let response = String::from_utf8(plain_http_response()).expect("utf8");
         assert!(response.starts_with("HTTP/1.1 200 OK"));
@@ -664,7 +1009,16 @@ mod tests {
                 let host = Arc::clone(&host);
                 let hub = Arc::clone(&hub);
                 let next_id = Arc::clone(&next_id);
-                tokio::spawn(handle_connection(stream, peer, host, hub, next_id));
+                let uploads = Arc::new(Mutex::new(UploadState::default()));
+                tokio::spawn(handle_connection(
+                    stream,
+                    peer,
+                    host,
+                    hub,
+                    next_id,
+                    uploads,
+                    Arc::new(std::env::temp_dir()),
+                ));
             }
         });
         let url = format!("ws://{addr}/roy");

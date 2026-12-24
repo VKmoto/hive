@@ -345,6 +345,104 @@ pub fn verify_relay_auth(
     ml_dsa_verify(mldsa_pk, &material, &proof.mldsa_signature).unwrap_or(false)
 }
 
+const DIAGNOSTICS_UPLOAD_DOMAIN: &[u8] = b"roy-diagnostics-upload-v1\0";
+const MAX_DIAGNOSTICS_LOG_BYTES: usize = 65_536;
+
+fn diagnostics_upload_material(
+    log: &str,
+    device_id: &str,
+    timestamp: u64,
+    nonce: &[u8],
+) -> Result<Vec<u8>, InternetError> {
+    if log.is_empty() || log.len() > MAX_DIAGNOSTICS_LOG_BYTES {
+        return Err(InternetError::InvalidAuth(
+            "diagnostics log size out of bounds".into(),
+        ));
+    }
+    if device_id.len() != 64
+        || !device_id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err(InternetError::InvalidAuth(
+            "device_id must be lowercase hex X25519".into(),
+        ));
+    }
+    if nonce.len() != 16 {
+        return Err(InternetError::InvalidAuth(
+            "diagnostics upload nonce must be 16 bytes".into(),
+        ));
+    }
+    let digest = Sha256::digest(log.as_bytes());
+    let mut material = Vec::with_capacity(DIAGNOSTICS_UPLOAD_DOMAIN.len() + 8 + 32 + 64 + 16);
+    material.extend_from_slice(DIAGNOSTICS_UPLOAD_DOMAIN);
+    material.extend_from_slice(&timestamp.to_le_bytes());
+    material.extend_from_slice(&digest);
+    material.extend_from_slice(device_id.as_bytes());
+    material.extend_from_slice(nonce);
+    Ok(material)
+}
+
+/// Подписывает bounded diagnostics log для HTTPS upload на relay hosting.
+/// Подпись покрывает timestamp, SHA-256 лога, device_id и nonce; сервер
+/// проверяет свежесть timestamp и не принимает повтор nonce.
+#[uniffi::export]
+pub fn sign_diagnostics_upload(
+    keypair: &IdentityKeyPair,
+    device_id: &str,
+    timestamp: u64,
+    nonce: &[u8],
+    log: &str,
+) -> Result<RelayAuthProof, InternetError> {
+    if keypair.secret_signing_key.len() != 32 || keypair.secret_signing_key_pq.len() != 32 {
+        return Err(InternetError::InvalidAuth(
+            "malformed device signing keys".into(),
+        ));
+    }
+    let material = diagnostics_upload_material(log, device_id, timestamp, nonce)?;
+    let signing_key = SigningKey::from_bytes(
+        keypair
+            .secret_signing_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| InternetError::InvalidAuth("bad Ed25519 key".into()))?,
+    );
+    let ed25519_signature = signing_key.sign(&material).to_bytes().to_vec();
+    let mldsa_signature = ml_dsa_sign(&keypair.secret_signing_key_pq, &material)
+        .map_err(|_| InternetError::InvalidAuth("ML-DSA sign failed".into()))?;
+    Ok(RelayAuthProof {
+        ed25519_signature,
+        mldsa_signature,
+    })
+}
+
+/// Проверка подписи diagnostics upload сервером.
+#[uniffi::export]
+pub fn verify_diagnostics_upload(
+    log: &str,
+    device_id: &str,
+    ed25519_pk: &[u8],
+    mldsa_pk: &[u8],
+    timestamp: u64,
+    nonce: &[u8],
+    proof: &RelayAuthProof,
+) -> bool {
+    let Ok(material) = diagnostics_upload_material(log, device_id, timestamp, nonce) else {
+        return false;
+    };
+    let Ok(vk) = ed25519_dalek::VerifyingKey::try_from(ed25519_pk) else {
+        return false;
+    };
+    let Ok(signature) = ed25519_dalek::Signature::try_from(proof.ed25519_signature.as_slice())
+    else {
+        return false;
+    };
+    if vk.verify_strict(&material, &signature).is_err() {
+        return false;
+    }
+    ml_dsa_verify(mldsa_pk, &material, &proof.mldsa_signature).unwrap_or(false)
+}
+
 /// Непрозрачный идентификатор topic для публичного релея: SHA-256 от
 /// group_id с доменным разделением, 128 бит в URL-safe base64. Релей не видит
 /// исходный group_id, но все участники группы выводят одинаковый topic.
@@ -556,5 +654,43 @@ mod tests {
         let public = [0xAB_u8; 32];
         assert_eq!(relay_device_id(&public).expect("id"), "ab".repeat(32));
         assert!(relay_device_id(&[0_u8; 31]).is_err());
+    }
+
+    #[test]
+    fn diagnostics_upload_proof_binds_log_timestamp_device_and_nonce() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let device_id = relay_device_id(&kp.public_key).expect("id");
+        let nonce = [9_u8; 16];
+        let log = "12:00:00 I/RoyApp: UI initialized\n12:00:01 I/RoyWss: auth sent";
+        let proof =
+            sign_diagnostics_upload(&kp, &device_id, 1_700_000_000, &nonce, log).expect("proof");
+        assert!(verify_diagnostics_upload(
+            log,
+            &device_id,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            1_700_000_000,
+            &nonce,
+            &proof
+        ));
+        assert!(!verify_diagnostics_upload(
+            "tampered",
+            &device_id,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            1_700_000_000,
+            &nonce,
+            &proof
+        ));
+        assert!(!verify_diagnostics_upload(
+            log,
+            &device_id,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq,
+            1_700_000_001,
+            &nonce,
+            &proof
+        ));
+        assert!(sign_diagnostics_upload(&kp, &device_id, 1, &nonce, &"x".repeat(65_537)).is_err());
     }
 }
