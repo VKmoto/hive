@@ -375,10 +375,15 @@ fun RoyApp() {
     // drain очереди после подключения (spec §5.1). При первом подключении —
     // отправка своего публичного ключа X25519 участникам группы (этап 17, MLS).
     val currentChatState = rememberUpdatedState(chatState)
+    val transportUiHandler = remember {
+        android.os.Handler(android.os.Looper.getMainLooper())
+    }
     DisposableEffect(transport, blePermissionGranted) {
         if (blePermissionGranted) {
             transport.setOnMessageReceived { data ->
-                currentChatState.value.onIncoming(data)
+                // BLE callback приходит с binder-потока; ChatState/Compose
+                // обновляем только на main thread, сохраняя порядок очереди.
+                transportUiHandler.post { currentChatState.value.onIncoming(data) }
             }
             transport.start(
                 onSuccess = {
@@ -403,7 +408,8 @@ fun RoyApp() {
     DisposableEffect(wifiTransport, wifiPermissionGranted) {
         if (wifiPermissionGranted) {
             wifiTransport.setOnMessageReceived { data ->
-                currentChatState.value.onIncoming(data)
+                // TCP read-loop — фоновый поток; маршалим в main без потери порядка.
+                transportUiHandler.post { currentChatState.value.onIncoming(data) }
             }
             wifiTransport.start(
                 onSuccess = { currentChatState.value.drain() },

@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
@@ -21,18 +22,21 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import java.util.ArrayDeque
 
 /**
  * BLE-транспорт roy (спецификация v2.1, раздел 2.1).
  *
- * Роль: simultaneous — узел и рекламирует сервис (принимает подключения), и
- * подключается к другим узлам (отправка). Готовые кадры
- * ([BleFraming]) пишутся в RX-характеристику удалённого узла; входящие
- * из TX-характеристики кадры собираются тем же [BleFraming].
+ * Роль: simultaneous — узел рекламирует сервис (принимает GATT-подключения)
+ * и одновременно сканирует/подключается к другим Roy-узлам. GATT-операция
+ * асинхронна: следующую запись отправляем только после onCharacteristicWrite
+ * (client) или onNotificationSent (server).
  *
- * Этот класс — обвязка Android BLE API; кадрирование и сборка вынесены
- * в [BleFraming] (чистая логика).
+ * Каждый peer имеет собственный BleFraming входящего потока: кадры разных
+ * централов не смешиваются.
  */
 class BleTransport(private val context: Context) : Transport {
 
@@ -42,63 +46,99 @@ class BleTransport(private val context: Context) : Transport {
         context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val adapter: BluetoothAdapter? = bluetoothManager.adapter
 
-    // --- Серверная часть (advertising + приём) ---
+    // --- GATT server (advertising + приём централов) ---
     private var gattServer: BluetoothGattServer? = null
+    private var serverTxCharacteristic: BluetoothGattCharacteristic? = null
     private var advertiseCallback: AdvertiseCallback? = null
     private var leAdvertiser: BluetoothLeAdvertiser? = null
+    private val subscribedCentrals = HashMap<String, BluetoothDevice>()
+    private val serverFraming = HashMap<String, BleFraming>()
 
-    // --- Клиентская часть (подключение + отправка) ---
+    // --- GATT client (сканирование + подключение к другому Roy-узлу) ---
     private var gatt: BluetoothGatt? = null
-    private var remoteDevice: BluetoothDevice? = null
+    private var clientRxCharacteristic: BluetoothGattCharacteristic? = null
     private var connected = false
+    private var clientReady = false
     private var connecting = false
+    private val clientInboundFraming = BleFraming()
 
     private var onMessageReceived: ((ByteArray) -> Unit)? = null
     private var onStartSuccess: (() -> Unit)? = null
     private var onStartError: ((Exception) -> Unit)? = null
 
-    // Кадрирование входящих (из TX удалённого узла) и исходящих.
-    private val inboundFraming = BleFraming()
-    private val outboundFraming = BleFraming()
+    @Volatile
+    private var running = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val lock = Any()
 
     /** Последний MTU, согласованный с удалённым узлом. */
+    @Volatile
     private var negotiatedMtu = DEFAULT_MTU
+
+    // Последовательная очередь исходящих передач. Один GATT-обмен за раз.
+    private val writeQueue = ArrayDeque<PendingWrite>()
+    private val outboundFraming = BleFraming()
+    private var activeWrite: PendingWrite? = null
+
+    private data class PendingWrite(
+        val frames: List<ByteArray>,
+        val toServerCentral: BluetoothDevice?,
+        val onSuccess: () -> Unit,
+        val onError: (Exception) -> Unit,
+        var index: Int = 0,
+    )
 
     companion object {
         private const val TAG = "RoyBle"
-
-        /** MTU по умолчанию (ATT). */
         private const val DEFAULT_MTU = 23
-
-        /** Клиентская настройка сканирования. */
-        private const val SCAN_TIMEOUT_MS = 10_000L
+        private val CCCD_UUID: java.util.UUID =
+            java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 
     override fun start(onSuccess: () -> Unit, onError: (Exception) -> Unit) {
+        synchronized(lock) {
+            if (running) return
+            running = true
+        }
         onStartSuccess = onSuccess
         onStartError = onError
-
         val bluetoothAdapter = adapter
         if (bluetoothAdapter == null) {
-            onError(Exception("Bluetooth adapter not available"))
+            failStart(Exception("Bluetooth adapter not available"))
             return
         }
         if (!bluetoothAdapter.isEnabled) {
-            onError(Exception("Bluetooth is not enabled"))
+            failStart(Exception("Bluetooth is not enabled"))
             return
         }
+        if (!startServer(bluetoothAdapter)) {
+            failStart(Exception("BLE GATT server/advertising unavailable"))
+            return
+        }
+        startClientScan(bluetoothAdapter)
+    }
 
-        // 1. Запускаем GATT-сервер (advertising + приём).
-        startServer(bluetoothAdapter, onError)
+    private fun failStart(error: Exception) {
+        synchronized(lock) { running = false }
+        mainHandler.post { onStartError?.invoke(error) }
+    }
 
-        // 2. Сканируем соседей и подключаемся к первому найденному Roy-узлу.
-        startClientScan(bluetoothAdapter, onError)
+    /** Сообщает ChatState, что появился реальный канал для передачи. */
+    private fun signalReady() {
+        if (!running) return
+        val callback = onStartSuccess ?: return
+        mainHandler.post { if (running) callback() }
+    }
+
+    private fun failStartAsync(error: Exception) {
+        if (!running) return
+        mainHandler.post { if (running) onStartError?.invoke(error) }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startServer(bluetoothAdapter: BluetoothAdapter, onError: (Exception) -> Unit) {
-        try {
-            gattServer = bluetoothManager.openGattServer(context, serverCallback)
+    private fun startServer(bluetoothAdapter: BluetoothAdapter): Boolean {
+        return try {
+            val server = bluetoothManager.openGattServer(context, serverCallback) ?: return false
             val service = BluetoothGattService(
                 RoyBleProfile.SERVICE_UUID,
                 BluetoothGattService.SERVICE_TYPE_PRIMARY,
@@ -113,19 +153,20 @@ class BleTransport(private val context: Context) : Transport {
                 BluetoothGattCharacteristic.PROPERTY_NOTIFY,
                 BluetoothGattCharacteristic.PERMISSION_READ,
             )
-            // Дескриптор CCCD для TX, чтобы удалённый узел мог подписаться.
             val cccd = BluetoothGattDescriptor(
-                java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"),
-                BluetoothGattDescriptor.PERMISSION_WRITE,
+                CCCD_UUID,
+                BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
             )
             tx.addDescriptor(cccd)
             service.addCharacteristic(rx)
             service.addCharacteristic(tx)
-            gattServer?.addService(service)
+            if (!server.addService(service)) {
+                server.close()
+                return false
+            }
+            gattServer = server
+            serverTxCharacteristic = tx
 
-            // Advertising: имя сервиса + 128-bit UUID сервиса.
-            // Рекламирует BluetoothLeAdvertiser: у GATT-сервера advertise нет —
-            // advertising это отдельная роль Bluetooth-стека.
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
@@ -133,59 +174,79 @@ class BleTransport(private val context: Context) : Transport {
                 .build()
             val data = AdvertiseData.Builder()
                 .setIncludeDeviceName(true)
-                .addServiceUuid(
-                    android.os.ParcelUuid(RoyBleProfile.SERVICE_UUID),
-                )
+                .addServiceUuid(android.os.ParcelUuid(RoyBleProfile.SERVICE_UUID))
                 .build()
-            val advertiser = bluetoothAdapter.bluetoothLeAdvertiser
-            if (advertiser == null) {
-                onError(Exception("BLE advertiser not available"))
-                return
+            val advertiser = bluetoothAdapter.bluetoothLeAdvertiser ?: run {
+                server.close()
+                gattServer = null
+                serverTxCharacteristic = null
+                return false
             }
             leAdvertiser = advertiser
-            advertiseCallback = object : AdvertiseCallback() {
+            val callback = object : AdvertiseCallback() {
                 override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
                     Log.i(TAG, "Advertising started")
                 }
 
                 override fun onStartFailure(errorCode: Int) {
                     Log.w(TAG, "Advertising failed: $errorCode")
+                    failStartAsync(Exception("BLE advertising failed: $errorCode"))
                 }
             }
-            advertiser.startAdvertising(settings, data, advertiseCallback)
+            advertiseCallback = callback
+            advertiser.startAdvertising(settings, data, callback)
+            true
         } catch (e: SecurityException) {
-            onError(e)
+            failStart(e)
+            false
+        } catch (e: Exception) {
+            failStart(e)
+            false
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startClientScan(bluetoothAdapter: BluetoothAdapter, onError: (Exception) -> Unit) {
+    private fun startClientScan(bluetoothAdapter: BluetoothAdapter) {
+        if (!running) return
         try {
-            val scanner = bluetoothAdapter.bluetoothLeScanner
-            if (scanner == null) {
-                onError(Exception("BLE scanner not available"))
-                return
-            }
+            if (connected || connecting) return
+            val scanner = bluetoothAdapter.bluetoothLeScanner ?: return
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build()
             scanner.startScan(null, settings, scanCallback)
         } catch (e: SecurityException) {
-            onError(e)
+            failStartAsync(e)
+        } catch (_: Exception) {
+            // Bluetooth выключен/недоступен: ждём следующего запуска.
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopClientScan(bluetoothAdapter: BluetoothAdapter?) {
+        try {
+            bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (_: Exception) {
+            // Scanner уже остановлен/недоступен.
         }
     }
 
     private val scanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!running) return
             val device = result.device
-            // Фильтруем по UUID сервиса в advertising-данных.
             val record = result.scanRecord ?: return
             val serviceUuids = record.serviceUuids ?: return
             if (serviceUuids.any { it.uuid == RoyBleProfile.SERVICE_UUID }) {
-                // Тот же scanner, что и в startClientScan: новый экземпляр не
-                // остановит сканирование первого.
-                adapter?.bluetoothLeScanner?.stopScan(this)
+                val shouldConnect = synchronized(lock) {
+                    if (connecting || connected) false else {
+                        connecting = true
+                        true
+                    }
+                }
+                if (!shouldConnect) return
+                stopClientScan(adapter)
                 connectToDevice(device)
             }
         }
@@ -193,68 +254,152 @@ class BleTransport(private val context: Context) : Transport {
 
     @SuppressLint("MissingPermission")
     private fun connectToDevice(device: BluetoothDevice) {
-        if (connected || connecting) return
-        connecting = true
-        remoteDevice = device
-        gatt = device.connectGatt(context, false, gattCallback)
+        try {
+            val newGatt = device.connectGatt(context, false, gattCallback)
+            synchronized(lock) {
+                if (!running) {
+                    connecting = false
+                    newGatt?.close()
+                    return
+                }
+                gatt = newGatt
+                if (newGatt == null) connecting = false
+            }
+        } catch (e: SecurityException) {
+            synchronized(lock) { connecting = false }
+            failStartAsync(e)
+        }
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> {
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                synchronized(lock) {
                     connecting = false
                     connected = true
-                    Log.i(TAG, "Connected to ${g.device.address}")
-                    // Запускаем discovery сервисов и согласуем MTU.
-                    g.discoverServices()
-                    g.requestMtu(517)
-                    onStartSuccess?.invoke()
+                    clientReady = false
+                    gatt = g
                 }
-                BluetoothProfile.STATE_DISCONNECTED -> {
+                Log.i(TAG, "Connected to ${g.device.address}")
+                g.discoverServices()
+                g.requestMtu(517)
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED ||
+                status != BluetoothGatt.GATT_SUCCESS
+            ) {
+                synchronized(lock) {
                     connecting = false
                     connected = false
-                    inboundFraming.reset()
-                    outboundFraming.reset()
-                    Log.i(TAG, "Disconnected from ${g.device.address}")
+                    clientReady = false
+                    clientRxCharacteristic = null
+                    if (gatt === g) gatt = null
+                    clientInboundFraming.reset()
+                }
+                try {
+                    g.close()
+                } catch (_: Exception) {
+                }
+                if (running) {
+                    mainHandler.postDelayed({ startClientScan(adapter) }, 1_000L)
                 }
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (!running) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                onStartError?.invoke(Exception("Service discovery failed: $status"))
+                failStartAsync(Exception("Service discovery failed: $status"))
+                g.disconnect()
                 return
             }
-            // Подписываемся на уведомления TX-характеристики удалённого узла.
-            val service = g.getService(RoyBleProfile.SERVICE_UUID) ?: return
-            val tx = service.getCharacteristic(RoyBleProfile.TX_CHARACTERISTIC_UUID) ?: return
+            val service = g.getService(RoyBleProfile.SERVICE_UUID) ?: run {
+                failStartAsync(Exception("Roy BLE service not found"))
+                g.disconnect()
+                return
+            }
+            val rx = service.getCharacteristic(RoyBleProfile.RX_CHARACTERISTIC_UUID)
+            val tx = service.getCharacteristic(RoyBleProfile.TX_CHARACTERISTIC_UUID)
+            if (rx == null || tx == null) {
+                failStartAsync(Exception("Roy BLE characteristics not found"))
+                g.disconnect()
+                return
+            }
+            synchronized(lock) { clientRxCharacteristic = rx }
+            @Suppress("DEPRECATION")
             g.setCharacteristicNotification(tx, true)
-            val cccd = tx.getDescriptor(
-                java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"),
-            )
-            cccd?.let { g.writeDescriptor(it, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) }
+            val cccd = tx.getDescriptor(CCCD_UUID)
+            if (cccd == null) {
+                markClientReady()
+                return
+            }
+            if (!g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
+                failStartAsync(Exception("CCCD write did not start"))
+            }
+        }
+
+        override fun onDescriptorWrite(
+            g: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int,
+        ) {
+            if (descriptor.uuid != CCCD_UUID) return
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                markClientReady()
+            } else {
+                failStartAsync(Exception("CCCD write failed: $status"))
+            }
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            if (status == BluetoothGatt.GATT_SUCCESS) {
+            if (status == BluetoothGatt.GATT_SUCCESS && mtu >= DEFAULT_MTU) {
                 negotiatedMtu = mtu
                 Log.i(TAG, "MTU negotiated: $mtu")
             }
         }
 
+        override fun onCharacteristicWrite(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int,
+        ) {
+            if (characteristic.uuid != RoyBleProfile.RX_CHARACTERISTIC_UUID) return
+            handleFrameResult(
+                status == BluetoothGatt.GATT_SUCCESS,
+                Exception("GATT write failed: $status"),
+            )
+        }
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
+            if (characteristic.uuid == RoyBleProfile.TX_CHARACTERISTIC_UUID) {
+                onClientNotification(value)
+            }
+        }
+
+        @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
         ) {
-            if (characteristic.uuid == RoyBleProfile.TX_CHARACTERISTIC_UUID) {
-                val value = characteristic.value
-                val message = inboundFraming.accept(value)
-                if (message != null) {
-                    onMessageReceived?.invoke(message)
-                }
-            }
+            if (characteristic.uuid != RoyBleProfile.TX_CHARACTERISTIC_UUID) return
+            val value = characteristic.value ?: return
+            onClientNotification(value)
         }
+    }
+
+    private fun markClientReady() {
+        synchronized(lock) {
+            if (!connected || !running) return
+            clientReady = true
+        }
+        signalReady()
+    }
+
+    private fun onClientNotification(value: ByteArray) {
+        val complete = synchronized(lock) { clientInboundFraming.accept(value) }
+        if (complete != null) onMessageReceived?.invoke(complete)
     }
 
     private val serverCallback = object : BluetoothGattServerCallback() {
@@ -267,85 +412,272 @@ class BleTransport(private val context: Context) : Transport {
             offset: Int,
             value: ByteArray?,
         ) {
-            if (characteristic.uuid == RoyBleProfile.RX_CHARACTERISTIC_UUID && value != null) {
-                val message = inboundFraming.accept(value)
-                if (message != null) {
-                    onMessageReceived?.invoke(message)
+            val server = gattServer
+            if (characteristic.uuid != RoyBleProfile.RX_CHARACTERISTIC_UUID ||
+                preparedWrite || offset != 0 || value == null
+            ) {
+                if (responseNeeded) {
+                    server?.sendResponse(
+                        device,
+                        requestId,
+                        BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED,
+                        0,
+                        null,
+                    )
+                }
+                return
+            }
+            val complete = synchronized(lock) {
+                serverFraming.getOrPut(device.address) { BleFraming() }.accept(value)
+            }
+            if (responseNeeded) {
+                server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+            }
+            if (complete != null) onMessageReceived?.invoke(complete)
+        }
+
+        override fun onDescriptorWriteRequest(
+            device: BluetoothDevice,
+            requestId: Int,
+            descriptor: BluetoothGattDescriptor,
+            preparedWrite: Boolean,
+            responseNeeded: Boolean,
+            offset: Int,
+            value: ByteArray?,
+        ) {
+            val server = gattServer
+            if (descriptor.uuid != CCCD_UUID || preparedWrite || offset != 0 || value == null) {
+                if (responseNeeded) {
+                    server?.sendResponse(
+                        device,
+                        requestId,
+                        BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED,
+                        0,
+                        null,
+                    )
+                }
+                return
+            }
+            val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ||
+                value.contentEquals(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
+            synchronized(lock) {
+                if (enabled) {
+                    subscribedCentrals[device.address] = device
+                } else {
+                    subscribedCentrals.remove(device.address)
                 }
             }
             if (responseNeeded) {
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+                server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             }
+            if (enabled) signalReady()
         }
 
-        override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            val active = synchronized(lock) { activeWrite }
+            if (active?.toServerCentral?.address != device.address) return
+            handleFrameResult(
+                status == BluetoothGatt.GATT_SUCCESS,
+                Exception("GATT notification failed: $status"),
+            )
+        }
+
+        override fun onConnectionStateChange(
+            device: BluetoothDevice,
+            status: Int,
+            newState: Int,
+        ) {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> Log.i(TAG, "Server: client connected")
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    synchronized(lock) {
+                        subscribedCentrals.remove(device.address)
+                        serverFraming.remove(device.address)
+                    }
                     Log.i(TAG, "Server: client disconnected")
-                    inboundFraming.reset()
                 }
             }
         }
     }
 
-    @SuppressLint("MissingPermission")
     override fun send(data: ByteArray, onSuccess: () -> Unit, onError: (Exception) -> Unit) {
-        val g = gatt
-        if (!connected || g == null) {
-            onError(Exception("Not connected"))
-            return
-        }
-        // Кадрируем под согласованный MTU и пишем каждый кадр в RX.
-        val frames = outboundFraming.chunk(data, negotiatedMtu)
-        val service = g.getService(RoyBleProfile.SERVICE_UUID)
-        val rx = service?.getCharacteristic(RoyBleProfile.RX_CHARACTERISTIC_UUID)
-        if (rx == null) {
-            onError(Exception("RX characteristic not found"))
-            return
-        }
-        var error: Exception? = null
-        for (frame in frames) {
-            rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            rx.value = frame
-            val status = g.writeCharacteristic(rx)
-            if (!status) {
-                error = Exception("writeCharacteristic failed")
-                break
+        var immediateError: Exception? = null
+        var start: PendingWrite? = null
+        synchronized(lock) {
+            if (!running) {
+                immediateError = Exception("Transport not running")
+            } else {
+                val hasClient = connected && clientReady && gatt != null &&
+                    clientRxCharacteristic != null
+                val serverDevice = if (hasClient) null else {
+                    subscribedCentrals.values.firstOrNull()
+                }
+                val hasServer = serverDevice != null && gattServer != null &&
+                    serverTxCharacteristic != null
+                if (!hasClient && !hasServer) {
+                    immediateError = Exception("Not connected")
+                } else {
+                    val frames = outboundFraming.chunk(data, negotiatedMtu)
+                    if (frames.isEmpty()) {
+                        immediateError = Exception("Empty payload")
+                    } else {
+                        val pending = PendingWrite(frames, serverDevice, onSuccess, onError)
+                        if (activeWrite == null) {
+                            activeWrite = pending
+                            start = pending
+                        } else {
+                            writeQueue.addLast(pending)
+                        }
+                    }
+                }
             }
         }
-        if (error == null) {
-            onSuccess()
-        } else {
-            onError(error!!)
+        immediateError?.let { onError(it) }
+        start?.let { writeNextFrame(it) }
+    }
+
+    /** Отправляет следующий кадр активной передачи; ждёт GATT callback. */
+    private fun writeNextFrame(item: PendingWrite) {
+        val frame: ByteArray
+        val serverDevice: BluetoothDevice?
+        synchronized(lock) {
+            if (!running || activeWrite !== item) return
+            if (item.index >= item.frames.size) {
+                handleFrameResult(true, Exception("unexpected end"))
+                return
+            }
+            frame = item.frames[item.index]
+            serverDevice = item.toServerCentral
         }
+        try {
+            if (serverDevice == null) {
+                val g = gatt
+                val rx = clientRxCharacteristic
+                if (g == null || rx == null || !clientReady) {
+                    handleFrameResult(false, Exception("GATT client not ready"))
+                    return
+                }
+                val accepted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    g.writeCharacteristic(
+                        rx,
+                        frame,
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                    ) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    rx.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    @Suppress("DEPRECATION")
+                    rx.value = frame
+                    @Suppress("DEPRECATION")
+                    g.writeCharacteristic(rx)
+                }
+                if (!accepted) handleFrameResult(false, Exception("GATT write rejected"))
+            } else {
+                val server = gattServer
+                val tx = serverTxCharacteristic
+                if (server == null || tx == null) {
+                    handleFrameResult(false, Exception("GATT server not ready"))
+                    return
+                }
+                val accepted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    server.notifyCharacteristicChanged(
+                        serverDevice,
+                        tx,
+                        false,
+                        frame,
+                    ) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    tx.value = frame
+                    @Suppress("DEPRECATION")
+                    server.notifyCharacteristicChanged(serverDevice, tx, false)
+                }
+                if (!accepted) handleFrameResult(false, Exception("GATT notify rejected"))
+            }
+        } catch (e: Exception) {
+            handleFrameResult(false, e)
+        }
+    }
+
+    /** Вызывается один раз на кадр: успех двигает очередь, ошибка — onError. */
+    private fun handleFrameResult(success: Boolean, error: Exception) {
+        var completed: PendingWrite? = null
+        var failed: PendingWrite? = null
+        var next: PendingWrite? = null
+        synchronized(lock) {
+            val item = activeWrite ?: return
+            if (success) {
+                item.index += 1
+                if (item.index >= item.frames.size) {
+                    completed = item
+                    activeWrite = writeQueue.pollFirst()
+                    next = activeWrite
+                } else {
+                    next = item
+                }
+            } else {
+                failed = item
+                activeWrite = writeQueue.pollFirst()
+                next = activeWrite
+            }
+        }
+        completed?.let { done -> mainHandler.post { done.onSuccess() } }
+        failed?.let { bad -> mainHandler.post { bad.onError(error) } }
+        next?.let { writeNextFrame(it) }
     }
 
     override fun setOnMessageReceived(handler: (ByteArray) -> Unit) {
         onMessageReceived = handler
     }
 
-    override fun isRunning(): Boolean = connected || gattServer != null
+    override fun isRunning(): Boolean = synchronized(lock) {
+        running && (clientReady || selectedServerCentralLocked() != null)
+    }
 
+    private fun selectedServerCentralLocked(): BluetoothDevice? = subscribedCentrals.values.firstOrNull()
+
+    @SuppressLint("MissingPermission")
     override fun stop() {
+        running = false
+        stopClientScan(adapter)
         try {
-            advertiseCallback?.let { callback ->
-                leAdvertiser?.stopAdvertising(callback)
+            advertiseCallback?.let { leAdvertiser?.stopAdvertising(it) }
+        } catch (_: Exception) {
+        }
+        advertiseCallback = null
+        leAdvertiser = null
+        synchronized(lock) {
+            activeWrite?.let { pending ->
+                mainHandler.post { pending.onError(Exception("Transport stopped")) }
             }
-            gattServer?.close()
-            gatt?.close()
-            adapter?.bluetoothLeScanner?.stopScan(scanCallback)
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Stop failed: ${e.message}")
-        } finally {
-            leAdvertiser = null
-            advertiseCallback = null
-            gattServer = null
-            gatt = null
-            connected = false
+            activeWrite = null
+            while (true) {
+                val pending = writeQueue.pollFirst() ?: break
+                mainHandler.post { pending.onError(Exception("Transport stopped")) }
+            }
             connecting = false
-            inboundFraming.reset()
-            outboundFraming.reset()
+            connected = false
+            clientReady = false
+            clientRxCharacteristic = null
+            clientInboundFraming.reset()
+            subscribedCentrals.clear()
+            serverFraming.clear()
+            gatt?.let { old ->
+                try {
+                    old.disconnect()
+                    old.close()
+                } catch (_: Exception) {
+                }
+            }
+            gatt = null
+            gattServer?.let { server ->
+                try {
+                    server.close()
+                } catch (_: Exception) {
+                }
+            }
+            gattServer = null
+            serverTxCharacteristic = null
         }
     }
 }
