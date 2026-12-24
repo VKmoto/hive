@@ -1286,6 +1286,14 @@ class ChatState(
                     )
                     var retryDelaySeconds = 0uL
                     try {
+                        if (target.id == "wss") {
+                            // WSS-сессия приняла кадр: её отдельная история
+                            // неудач больше не блокирует запись.
+                            try {
+                                outbox.clearRouteAttempts(message.id, "wss")
+                            } catch (_: Exception) {
+                            }
+                        }
                         if (awaitingAck) {
                             // Транспорт принял кадр, но это ещё не доставка
                             // получателю. Оставляем сообщение до DeliveryAck;
@@ -1322,7 +1330,11 @@ class ChatState(
                         // с сохранённой экспоненциальной задержкой следующей попытки.
                         val now = System.currentTimeMillis() / 1000
                         val delaySeconds = try {
-                            outbox.recordSendFailure(message.id, now.toULong())
+                            if (target.id == "wss") {
+                                outbox.recordWssFailure(message.id, now.toULong())
+                            } else {
+                                outbox.recordSendFailure(message.id, now.toULong())
+                            }
                         } catch (_: Exception) {
                             0uL
                         }
