@@ -184,108 +184,8 @@ impl IdentityStore {
         Ok(count > 0)
     }
 
-    /// Сохраняет полный публичный набор ключей участника (этап B):
-    /// peer_id → {x25519_pk, mlkem_ek, ed25519_pk, mldsa_vk}. Используется
-    /// для ECDH при шифровании DM и для инкапсуляции ML-KEM.
-    /// Перезаписывает существующий набор (обновление при повторном exchange).
-    pub fn save_peer_public_keys(
-        &self,
-        peer_id: &str,
-        keys: PeerPublicKeys,
-    ) -> Result<(), IdentityStoreError> {
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO peer_keys
-             (peer_id, public_key, mlkem_public, ed25519_public, mldsa_public)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                peer_id,
-                keys.x25519_public,
-                keys.mlkem_public,
-                keys.ed25519_public,
-                keys.mldsa_public
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// Возвращает полный публичный набор ключей участника или `None`, если
-    /// ключи не найдены.
-    pub fn get_peer_public_keys(
-        &self,
-        peer_id: &str,
-    ) -> Result<Option<PeerPublicKeys>, IdentityStoreError> {
-        let conn = self.lock()?;
-        let result: Result<PeerPublicKeys, rusqlite::Error> = conn.query_row(
-            "SELECT peer_id, public_key, mlkem_public, ed25519_public, mldsa_public
-             FROM peer_keys WHERE peer_id = ?1",
-            params![peer_id],
-            |row| {
-                Ok(PeerPublicKeys {
-                    peer_id: row.get(0)?,
-                    x25519_public: row.get(1)?,
-                    mlkem_public: row.get(2)?,
-                    ed25519_public: row.get(3)?,
-                    mldsa_public: row.get(4)?,
-                })
-            },
-        );
-        match result {
-            Ok(keys) => Ok(Some(keys)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
-        }
-    }
-
-    /// Сохраняет только X25519-ключ участника (этап 17): peer_id →
-    /// public_key (X25519, 32 байта). Используется старым клиентом до
-    /// этапа B (ECDH без PQ). PQ-колонки заполняются пустыми.
-    /// Перезаписывает существующий ключ (обновление при повторном exchange).
-    pub fn save_peer_key(
-        &self,
-        peer_id: &str,
-        public_key: &[u8],
-    ) -> Result<(), IdentityStoreError> {
-        self.save_peer_public_keys(
-            peer_id,
-            PeerPublicKeys {
-                peer_id: peer_id.to_owned(),
-                x25519_public: public_key.to_vec(),
-                mlkem_public: vec![],
-                ed25519_public: vec![],
-                mldsa_public: vec![],
-            },
-        )
-    }
-
-    /// Возвращает X25519-ключ участника или `None`, если ключ не найден.
-    pub fn get_peer_key(&self, peer_id: &str) -> Result<Option<Vec<u8>>, IdentityStoreError> {
-        let conn = self.lock()?;
-        let result: Result<Vec<u8>, rusqlite::Error> = conn.query_row(
-            "SELECT public_key FROM peer_keys WHERE peer_id = ?1",
-            params![peer_id],
-            |row| row.get(0),
-        );
-        match result {
-            Ok(key) => Ok(Some(key)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
-        }
-    }
-
-    /// Список всех сохранённых peer_id (для UI: показывать, у кого есть ключ).
-    pub fn list_peers(&self) -> Result<Vec<String>, IdentityStoreError> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT peer_id FROM peer_keys ORDER BY peer_id")?;
-        let peers = stmt
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        Ok(peers)
-    }
-
     /// Сохраняет публичные ключи участника в области группы (peer_id теперь
-    /// group-scoped). Старая таблица `peer_keys` не используется новыми
-    /// вызовами.
+    /// group-scoped).
     pub fn save_group_peer_public_keys(
         &self,
         group_id: &str,
@@ -534,36 +434,8 @@ impl IdentityStore {
                 )?;
             }
         }
-        // Таблица публичных ключей других участников (этап 17, MLS; этап B):
-        // peer_id → полный набор публичных ключей. PQ-колонки пустые, если
-        // ключи получены в обмене v1.
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS peer_keys (
-                peer_id TEXT PRIMARY KEY,
-                public_key BLOB NOT NULL,
-                mlkem_public BLOB NOT NULL,
-                ed25519_public BLOB NOT NULL,
-                mldsa_public BLOB NOT NULL
-             )",
-            [],
-        )?;
-        for column in ["mlkem_public", "ed25519_public", "mldsa_public"] {
-            let exists: bool = conn
-                .prepare(&format!(
-                    "SELECT COUNT(*) FROM pragma_table_info('peer_keys') WHERE name = '{column}'"
-                ))?
-                .query_row([], |row| row.get::<_, i64>(0))
-                .map(|n| n > 0)?;
-            if !exists {
-                conn.execute(
-                    &format!("ALTER TABLE peer_keys ADD COLUMN {column} BLOB NOT NULL DEFAULT x''"),
-                    [],
-                )?;
-            }
-        }
         // Группо-зависимые публичные ключи участников и глобальный (по
-        // X25519 pk) справочник устройств для DM. Старая таблица peer_keys
-        // выше сохранена только для переходной совместимости.
+        // X25519 pk) справочник устройств для DM.
         conn.execute(
             "CREATE TABLE IF NOT EXISTS group_peer_keys (
                 group_id TEXT NOT NULL,
@@ -647,51 +519,6 @@ mod tests {
         };
         store.save_identities(other.clone()).expect("save2");
         assert_eq!(store.load_identities().expect("load"), Some(other));
-    }
-
-    #[test]
-    fn peer_keys_roundtrip() {
-        let store = IdentityStore::open(":memory:").expect("open");
-        let key = vec![1u8; 32];
-        store.save_peer_key("alice", &key).expect("save");
-        let loaded = store.get_peer_key("alice").expect("get");
-        assert_eq!(loaded, Some(key));
-        assert!(store.get_peer_key("bob").expect("get missing").is_none());
-    }
-
-    #[test]
-    fn peer_public_keys_roundtrip() {
-        let store = IdentityStore::open(":memory:").expect("open");
-        store
-            .save_peer_public_keys("alice", peer_keys())
-            .expect("save");
-        let loaded = store
-            .get_peer_public_keys("alice")
-            .expect("get")
-            .expect("present");
-        assert_eq!(loaded, peer_keys());
-        assert!(store
-            .get_peer_public_keys("bob")
-            .expect("get missing")
-            .is_none());
-        // save_peer_key затирает PQ-колонки пустыми (старый клиент).
-        store.save_peer_key("alice", &[7u8; 32]).expect("overwrite");
-        let overwritten = store
-            .get_peer_public_keys("alice")
-            .expect("get")
-            .expect("present");
-        assert_eq!(overwritten.x25519_public, vec![7u8; 32]);
-        assert!(overwritten.mlkem_public.is_empty());
-    }
-
-    #[test]
-    fn list_peers_returns_sorted() {
-        let store = IdentityStore::open(":memory:").expect("open");
-        let key = vec![1u8; 32];
-        store.save_peer_key("bob", &key).expect("save bob");
-        store.save_peer_key("alice", &key).expect("save alice");
-        let peers = store.list_peers().expect("list");
-        assert_eq!(peers, vec!["alice".to_string(), "bob".to_string()]);
     }
 
     #[test]
