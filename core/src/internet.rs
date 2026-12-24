@@ -239,7 +239,8 @@ fn relay_auth_material(relay_host: &str, nonce: &[u8]) -> Result<Vec<u8>, Intern
         ));
     }
     let host_bytes = endpoint.host.as_bytes();
-    let mut material = Vec::with_capacity(RELAY_AUTH_DOMAIN.len() + 2 + host_bytes.len() + nonce.len());
+    let mut material =
+        Vec::with_capacity(RELAY_AUTH_DOMAIN.len() + 2 + host_bytes.len() + nonce.len());
     material.extend_from_slice(RELAY_AUTH_DOMAIN);
     material.extend_from_slice(&(host_bytes.len() as u16).to_le_bytes());
     material.extend_from_slice(host_bytes);
