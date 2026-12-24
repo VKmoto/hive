@@ -521,32 +521,40 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   дефект. На снимке экрана кнопка «Создать группу» переносится по буквам —
   требуется адаптивная вёрстка заголовка чатов.
 
-### 5.7 Инвентаризация VPS перед развёртыванием релея (read-only)
+### 5.7 Развёртывание релея на VPS
 
-- `relay.aikeybot.ru` и apex `aikeybot.ru` резолвятся в один IP. SSH-алиас
-  `newvps` работает; вход только для чтения, сервер не изменялся.
-- На хосте системный `nginx` не установлен/не запущен. Порты 80/443 занимает
-  Docker-контейнер `npm` (Nginx Proxy Manager) с чужими проектами
-  (`shop-app`, `shop-worker`, marketplace, invora, aikeybot и др.).
-- Поэтому развёртывание Roy обязано быть изолированным: отдельный loopback
-  процесс `roy-relay`, отдельная запись reverse proxy только для
-  `relay.aikeybot.ru`. Перед изменением NPM нужно сделать резервную копию его
-  данных/конфигурации и проверить существующие proxy hosts. Сброс пароля NPM,
-  правка `nginx.conf` или замена контейнера без резервной копии запрещены.
-- Административный пароль NPM у пользователя утерян; это отдельный
-  операционный риск, не блокирующий написание клиента/relay. До согласования
-  способа добавления proxy host остаётся `ROY_RELAY_URLS=[]`.
-- Подготовлен Docker-образ: `deploy/relay/Dockerfile` (multi-stage,
-  non-root UID, read-only rootfs, cap_drop ALL), `deploy/relay/docker-compose.yml`
-  (только private external network `proxy`, без публикации порта на хост;
-  `--behind-reverse-proxy` разрешает bind `0.0.0.0` только внутри контейнера).
-- На VPS создана защищённая резервная копия `/home/deploy/backups/roy-relay-20261224T204434Z`
-  (NPM data + compose), исходники и compose размещены в `/home/deploy/apps/roy`.
-  `docker compose build` запущен, но компиляция Rust вызвала load average ~51
-  на общем VPS и SSH-таймауты. По просьбе пользователя работа с VPS
-  остановлена; **результат сборки не подтверждён, контейнер не запускался,
-  NPM/proxy host не изменялись**. Повторный деплой — только с ограничением
-  parallelism (например `CARGO_BUILD_JOBS=2`) и после проверки состояния VPS.
+- `relay.aikeybot.ru` и apex `aikeybot.ru` резолвятся в `152.228.115.141`;
+  SSH-алиас `newvps` работает. На хосте порты 80/443 занимает Docker-контейнер
+  `npm` (Nginx Proxy Manager) с чужими проектами. Системный Nginx не
+  затрагивался; все изменения изолированы в Roy и NPM API.
+- Перед изменениями сделана защищённая копия
+  `/home/deploy/backups/roy-relay-20261224T204434Z` (NPM data + compose);
+  отдельная копия SQLite снята непосредственно перед сменой admin password.
+  Доступ к NPM восстановлен сменой bcrypt hash администратора; новый пароль
+  передан пользователю отдельно и в документации/репозитории не хранится.
+- Попытка компилировать Rust прямо на общем VPS вызвала load average ~51 и
+  SSH-таймауты; сборка остановлена, чужие контейнеры не менялись. Позже
+  Docker-образ собирается в CI job `Relay Docker image` (`CARGO_BUILD_JOBS=2`,
+  multi-stage non-root, read-only rootfs, cap_drop ALL) и выкладывается
+  artifact `roy-relay-image`; на VPS он загружается через `docker load`.
+- `/home/deploy/apps/roy/docker-compose.yml` запускает `roy-relay:latest`
+  только в внешней сети `proxy`, без публикации порта на хост; внутренний
+  `0.0.0.0:8787` разрешён явным `--behind-reverse-proxy`, TLS завершает NPM.
+  Контейнер `roy-relay` работает; публичный plain HTTP больше не даёт 502:
+  обычный `GET https://relay.aikeybot.ru/` возвращает нейтральную HTML-200,
+  без названия Roy; активное сканирование WebSocket без auth получает только
+  challenge. `curl` подтвердил TLS verify=0 и WebSocket 101 Switching
+  Protocols через NPM.
+- В NPM добавлен только отдельный proxy host id2
+  `relay.aikeybot.ru -> roy-relay:8787`, websocket_upgrade=true, ssl_forced,
+  http2_support; собственный сертификат Let’s Encrypt id4
+  (`relay.aikeybot.ru`) выпущен 2026-12-24, истекает 2027-03-24. Существующий
+  proxy host `aikeybot.ru` (id1, cert id2) и сертификат www (id3) не
+  изменялись.
+- В Android `ROY_RELAY_URLS` теперь содержит
+  `wss://relay.aikeybot.ru/roy`. Проверены публичный TLS и WebSocket upgrade;
+  полноценный E2E с Android challenge-response/publish через интернет ещё не
+  выполнялся (устройство отключено от отладки). Не заявлять E2E проверенным.
 
 ## 6. Открытые вопросы
 
