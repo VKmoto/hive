@@ -75,6 +75,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
     /** onSuccess из start() уже вызван (не более одного раза за сессию). */
     private var startSuccessFired = false
 
+    /** setDeviceName("Roy") применён: подключаемся только к Roy-узлам. */
+    private var acceptOnlyRoyPeers = false
+
     /** Идёт попытка P2P connect. */
     private var connecting = false
 
@@ -98,6 +101,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
         /** Порт серверного приёма входящих. */
         private const val SERVER_PORT = 8888
+
+        /** Имя P2P-узла Roy для отбора совместимых соседей. */
+        private const val ROY_P2P_NAME = "Roy"
 
         /** Максимальный размер payload одного кадра: видео spec §4.3 —
          *  до 50 МБ, берём запас до 64 МБ. */
@@ -142,8 +148,31 @@ class WifiDirectTransport(private val context: Context) : Transport {
         // 2. Receiver: отслеживаем состояние P2P (пиры, соединение, группа).
         registerReceiverIfNeeded()
 
-        // 3. Discovery: ищем Roy-узлы.
-        startDiscovery()
+        // 3. Помечаем узел как Roy и запускаем discovery совместимых пиров.
+        advertiseNameThenDiscover()
+    }
+
+    /** setDeviceName задаёт видимое P2P-имя; после него discovery отличает
+     *  Roy-узлы от посторонних Wi-Fi Direct устройств. */
+    private fun advertiseNameThenDiscover() {
+        try {
+            wifiP2pManager.setDeviceName(channel, ROY_P2P_NAME, object : ActionListener {
+                override fun onSuccess() {
+                    acceptOnlyRoyPeers = true
+                    startDiscovery()
+                }
+
+                override fun onFailure(reasonCode: Int) {
+                    Log.w(TAG, "setDeviceName failed: $reasonCode; peer filter off")
+                    acceptOnlyRoyPeers = false
+                    startDiscovery()
+                }
+            })
+        } catch (e: SecurityException) {
+            Log.w(TAG, "setDeviceName denied: ${e.message}; peer filter off")
+            acceptOnlyRoyPeers = false
+            startDiscovery()
+        }
     }
 
     private fun startServer(): Boolean {
@@ -292,7 +321,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
     private val peerListListener: PeerListListener = PeerListListener { deviceList ->
         if (!running) return@PeerListListener
-        val devices = deviceList.deviceList
+        val devices = deviceList.deviceList.filter {
+            !acceptOnlyRoyPeers || it.deviceName == ROY_P2P_NAME
+        }
         // Подключаемся к первому пиру, который ещё не подключён/не приглашён.
         val candidate = devices.firstOrNull {
             it.status != WifiP2pDevice.CONNECTED &&
