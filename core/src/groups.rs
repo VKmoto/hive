@@ -265,8 +265,8 @@ fn invite_message(group_id: &str, expires_at: u64, mac: &mut HmacSha256) {
 
 /// HMAC-SHA256 invite_token в нижнем регистре hex (64 символа).
 fn hmac_invite_token(group_id: &str, expires_at: u64, password: &str) -> String {
-    let mut mac = HmacSha256::new_from_slice(password.as_bytes())
-        .expect("HMAC принимает любую длину ключа");
+    let mut mac =
+        HmacSha256::new_from_slice(password.as_bytes()).expect("HMAC принимает любую длину ключа");
     invite_message(group_id, expires_at, &mut mac);
     mac.finalize()
         .into_bytes()

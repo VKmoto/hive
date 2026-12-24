@@ -48,8 +48,8 @@ pub use dedup::{Dedup, DedupError};
 pub use delivery::{AckKind, DeliveryRegistry, DeliveryRegistryError, RegistryStatus};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
 pub use groups::{
-    create_invite, generate_invite_qr, verify_invite, Epoch, Group, GroupInvite, INVITE_TTL_SECONDS,
-    JoinResult, KeyRotation, QrError, QrMatrix,
+    create_invite, generate_invite_qr, verify_invite, Epoch, Group, GroupInvite, JoinResult,
+    KeyRotation, QrError, QrMatrix, INVITE_TTL_SECONDS,
 };
 pub use identity::{
     build_public_key_exchange_payload_v2, derive_dm_key_ecdh_pair, derive_dm_key_hybrid_pair,

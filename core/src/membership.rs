@@ -687,9 +687,8 @@ mod tests {
         lamport: u64,
     ) -> DagEvent {
         let invite = create_invite(group, 0, password, now_unix);
-        let payload =
-            membership_genesis_payload_for(peer, invite.expires_at, &invite.invite_token)
-                .expect("payload");
+        let payload = membership_genesis_payload_for(peer, invite.expires_at, &invite.invite_token)
+            .expect("payload");
         let event = build_dag_event(DagEventInput {
             group_id: group.to_owned(),
             kind: DagEventKind::Join,
@@ -946,7 +945,11 @@ mod tests {
             };
             (case.mutate)(&mut payload);
             // Чужой автор: событие подписывает alice, но proof — от bob'а.
-            let author = if case.name == "other author" { "alice" } else { "bob" };
+            let author = if case.name == "other author" {
+                "alice"
+            } else {
+                "bob"
+            };
             let event = build_dag_event(DagEventInput {
                 group_id: "g1".to_owned(),
                 kind: DagEventKind::Join,
