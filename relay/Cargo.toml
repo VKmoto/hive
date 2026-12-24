@@ -6,7 +6,7 @@ license = "Apache-2.0"
 description = "Roy authenticated WSS relay service (TLS terminates on reverse proxy)"
 
 [dependencies]
-roy-core = { path = "../core" }
+roy-core = { version = "0.1.0", path = "../core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 tokio-tungstenite = "0.28"
 futures-util = "0.3"
