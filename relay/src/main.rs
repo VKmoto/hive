@@ -1133,8 +1133,8 @@ mod tests {
             .as_secs();
         let nonce = [3_u8; 16];
         let log = "12:00:00 I/RoyApp: UI initialized";
-        let proof =
-            roy_core::sign_diagnostics_upload(&keypair, &device_id, now, &nonce, log).expect("sign");
+        let proof = roy_core::sign_diagnostics_upload(&keypair, &device_id, now, &nonce, log)
+            .expect("sign");
         let body = serde_json::json!({
             "version": 1,
             "device_id": device_id,
