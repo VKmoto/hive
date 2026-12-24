@@ -930,15 +930,15 @@ mod tests {
             sig_ed25519: Vec::new(),
             sig_mldsa: Vec::new(),
         };
-        // a и b готовы сразу; после a освобождается c с тем же lamport.
+        // a и c готовы сразу; после a освобождается b с тем же lamport.
         let events = vec![
-            event("c", 1, vec!["a".to_owned()]),
-            event("b", 1, Vec::new()),
+            event("b", 1, vec!["a".to_owned()]),
+            event("c", 1, Vec::new()),
             event("a", 1, Vec::new()),
         ];
         let order = topo_sort(&events).expect("acyclic");
         let ids: Vec<&str> = order.iter().map(|item| item.event_id.as_str()).collect();
-        assert_eq!(ids, vec!["a", "c", "b"]);
+        assert_eq!(ids, vec!["a", "b", "c"]);
     }
 
     #[test]

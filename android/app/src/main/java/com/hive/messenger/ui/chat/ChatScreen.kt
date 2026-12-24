@@ -248,27 +248,26 @@ class ChatState(
         groupKeyCache = null
     }
 
-    /** Шифрует сообщение ключом группы, если ключ доступен; иначе возвращает
-     *  сообщение как есть (без шифрования — обратная совместимость). */
-    private fun encryptForSend(message: Message): Message {
-        val key = groupKey ?: return message
+    /** Шифрует сообщение ключом группы. Fail-closed: без ключа или при
+     *  ошибке шифрования сообщение не отправляется и не попадает в очередь. */
+    private fun encryptForSend(message: Message): Message? {
+        val key = groupKey ?: return null
         return try {
             // &[u8] в uniffi 0.33 маппится в ByteBuffer; оборачиваем ByteArray.
             encryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
-            message
+            null
         }
     }
 
-    /** Дешифрует входящее сообщение ключом группы (spec §7), если ключ
-     *  доступен; иначе возвращает сообщение как есть (открытый режим —
-     *  группы без учётных данных в vault, например чат по умолчанию). */
-    private fun tryDecrypt(message: Message): Message {
-        val key = groupKey ?: return message
+    /** Дешифрует входящее сообщение ключом группы (spec §7). Fail-closed:
+     *  без ключа или при ошибке аутентификации возвращает null. */
+    private fun tryDecrypt(message: Message): Message? {
+        val key = groupKey ?: return null
         return try {
             decryptMessage(message, java.nio.ByteBuffer.wrap(key))
         } catch (_: Exception) {
-            message
+            null
         }
     }
 
@@ -578,7 +577,7 @@ class ChatState(
         val text = draft.trim()
         if (text.isEmpty()) return
         val payload = text.toByteArray()
-        enqueue(
+        val queued = enqueue(
             Message(
                 id = nextMessageId(),
                 sender = selfPeerId,
@@ -590,7 +589,9 @@ class ChatState(
                 forwardedFrom = null,
             )
         )
-        draft = ""
+        if (queued) {
+            draft = ""
+        }
     }
 
     /** Кладёт готовое сообщение в очередь store-and-forward (spec §5.1),
@@ -604,7 +605,7 @@ class ChatState(
         // Шифрование ключом группы (spec §7): payload заменяется зашифрованным
         // пакетом, метаданные (id, sender, recipient) остаются открытыми для
         // mesh-маршрутизации и дедупликации.
-        val encrypted = encryptForSend(message)
+        val encrypted = encryptForSend(message) ?: return false
         // Очередь store-and-forward (spec §5.1): push с явными событиями
         // drop_oldest; молчаливое удаление запрещено. PersistentOutbox.push
         // может бросить исключение (uniffi Result → throws).
@@ -939,11 +940,7 @@ class ChatState(
         // Дешифрование ключом группы (spec §7): payload восстанавливается.
         // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
         // зашифрованный payload без ключа нечитаем.
-        val message = try {
-            tryDecrypt(raw)
-        } catch (_: Exception) {
-            return
-        }
+        val message = tryDecrypt(raw) ?: return
         // Служебное подтверждение доставки/прочтения (spec §5.5): переводим
         // исходное сообщение в DELIVERED/READ. Не сохраняем в ленту, не шлём
         // ответный ACK.
@@ -1202,11 +1199,7 @@ class ChatState(
             sizeBytes = payload.size.toULong(),
             forwardedFrom = null,
         )
-        val encrypted = try {
-            encryptForSend(message)
-        } catch (_: Exception) {
-            return
-        }
+        val encrypted = encryptForSend(message) ?: return
         try {
             outbox.push(encrypted)
         } catch (_: Exception) {
@@ -1358,8 +1351,9 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
+        val encrypted = encryptForSend(ack) ?: return
         try {
-            outbox.push(encryptForSend(ack))
+            outbox.push(encrypted)
         } catch (_: Exception) {
             // Ошибка очереди: подтверждение не отправлено; исходное сообщение
             // останется с ✓ у отправителя (допустимая деградация).
@@ -1452,8 +1446,9 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
+        val encrypted = encryptForSend(reaction) ?: return
         try {
-            outbox.push(encryptForSend(reaction))
+            outbox.push(encrypted)
         } catch (_: Exception) {
             // Ошибка очереди: реакция не отправлена; допустимая деградация.
             return
@@ -1493,7 +1488,7 @@ class ChatState(
         val epochSecret = try {
             generateGroupEpochSecret()
         } catch (_: Exception) {
-            null
+            return null
         }
         // payload = JSON {"epoch": N} (build_group_key_rotate_payload).
         val payload = try {
@@ -1512,11 +1507,7 @@ class ChatState(
             forwardedFrom = null,
         )
         // (1) Шифруем СТАРЫМ ключом (кэш ещё не сброшен — текущая эпоха).
-        val encrypted = try {
-            encryptForSend(rotate)
-        } catch (_: Exception) {
-            return null
-        }
+        val encrypted = encryptForSend(rotate) ?: return null
         // (2) Обновляем эпоху в vault (set_epoch сбрасывает pq_secret) и
         // сохраняем новый секрет эпохи; сбрасываем кэш — новые сообщения
         // шифруются уже новым ключом.
@@ -1525,15 +1516,13 @@ class ChatState(
         } catch (_: Exception) {
             return null
         }
-        if (epochSecret != null) {
-            try {
-                groupVault?.setPqSecret(
-                    chatId,
-                    java.nio.ByteBuffer.wrap(epochSecret),
-                )
-            } catch (_: Exception) {
-                return null
-            }
+        try {
+            groupVault?.setPqSecret(
+                chatId,
+                java.nio.ByteBuffer.wrap(epochSecret),
+            )
+        } catch (_: Exception) {
+            return null
         }
         invalidateGroupKey()
         // (3) Служебное: не в ленту, прямо в очередь.
@@ -1546,47 +1535,24 @@ class ChatState(
         // (4) PQ-ротация: доставляем секрет эпохи участникам зашифрованным
         // под их ML-KEM ключ (звезда). Без секрета участники не смогут
         // вывести новый PQ-ключ группы.
-        if (epochSecret != null) {
-            sendEpochSecretsToMembers(epochSecret, newEpoch)
-        }
+        sendEpochSecretsToMembers()
         return newEpoch
     }
 
     /** Доставляет секрет эпохи группы участникам зашифрованным под их
-     *  ML-KEM публичные ключи (звезда, этап B): каждый участник получает
-     *  [wrapGroupSecretForMember]-упакованный секрет своим DM. Секрет эпохи
-     *  нужен для вывода PQ-ключа группы ([deriveGroupKeyPq]). */
-    private fun sendEpochSecretsToMembers(epochSecret: ByteArray, epoch: UInt) {
+     *  ML-KEM публичные ключи (звезда, этап B). Каждый участник получает
+     *  отдельное сообщение [MessageType.EPOCH_SECRET], которое клиент
+     *  обрабатывает в [handleEpochSecret], а не обычный DM. */
+    private fun sendEpochSecretsToMembers() {
         val peers = try {
             identityStore?.listPeers()
         } catch (_: Exception) {
             emptyList()
-        } ?: return
+        }
         for (peer in peers) {
-            val peerKeys = try {
-                identityStore?.getPeerPublicKeys(peer)
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            if (peerKeys.mlkemPublic.isEmpty()) continue
-            val memberSecret = try {
-                mlKemEncapsulate(java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic))
-            } catch (_: Exception) {
-                continue
+            if (peer != selfPeerId) {
+                sendEpochSecretToPeer(peer)
             }
-            val wrapped = try {
-                wrapGroupSecretForMember(
-                    java.nio.ByteBuffer.wrap(epochSecret),
-                    java.nio.ByteBuffer.wrap(memberSecret.sharedSecret),
-                    chatId,
-                    epoch,
-                )
-            } catch (_: Exception) {
-                continue
-            }
-            // Секрет эпохи доставляется DM-сообщением: получатель дешифрует
-            // его своим приватным ML-KEM ключом и сохраняет pq_secret в vault.
-            sendDm(peer, wrapped)
         }
     }
 

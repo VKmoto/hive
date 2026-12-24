@@ -275,6 +275,9 @@ pub fn parse_epoch_secret(
     sender_ed25519_public: &[u8],
     sender_mldsa_public: &[u8],
 ) -> Option<EpochSecretData> {
+    if message.message_type != MessageType::EpochSecret {
+        return None;
+    }
     let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
     let group_id = json.get("group_id")?.as_str()?.to_string();
     let epoch = u32::try_from(json.get("epoch")?.as_u64()?).ok()?;
@@ -282,6 +285,9 @@ pub fn parse_epoch_secret(
         .decode(json.get("kem_ciphertext")?.as_str()?)
         .ok()?;
     let wrapped = STANDARD.decode(json.get("wrapped")?.as_str()?).ok()?;
+    if kem_ciphertext.len() != crate::post_quantum::ML_KEM_CIPHERTEXT_LEN {
+        return None;
+    }
     let sig_classical = STANDARD.decode(json.get("sig_ed25519")?.as_str()?).ok()?;
     let sig_pq = STANDARD.decode(json.get("sig_mldsa")?.as_str()?).ok()?;
     // Проверка подписей по материалу: обе должны пройти (гибрид стойкости).
