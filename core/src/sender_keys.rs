@@ -877,7 +877,10 @@ mod tests {
                 context: ctx,
                 ..decrypt_input(&f, &packet)
             };
-            assert!(decrypt_sender_message(input).is_err(), "tampered {field} must fail");
+            assert!(
+                decrypt_sender_message(input).is_err(),
+                "tampered {field} must fail"
+            );
         }
         // Подмена epoch.
         let mut ctx = f.context.clone();
@@ -905,7 +908,10 @@ mod tests {
         let mut input = decrypt_input(&f, &packet);
         input.ed25519_public = other.public_signing_key;
         let result = decrypt_sender_message(input);
-        assert_eq!(result, Err(SenderKeysError::Crypto("sender signature invalid".into())));
+        assert_eq!(
+            result,
+            Err(SenderKeysError::Crypto("sender signature invalid".into()))
+        );
     }
 
     #[test]
@@ -916,7 +922,10 @@ mod tests {
         let mut input = decrypt_input(&f, &packet);
         input.mldsa_public = other.public_signing_key_pq;
         let result = decrypt_sender_message(input);
-        assert_eq!(result, Err(SenderKeysError::Crypto("sender signature invalid".into())));
+        assert_eq!(
+            result,
+            Err(SenderKeysError::Crypto("sender signature invalid".into()))
+        );
     }
 
     #[test]
@@ -928,7 +937,10 @@ mod tests {
         let last = packet.len() - 1;
         packet[last] ^= 0x01;
         let result = decrypt_sender_message(decrypt_input(&f, &packet));
-        assert_eq!(result, Err(SenderKeysError::Crypto("sender signature invalid".into())));
+        assert_eq!(
+            result,
+            Err(SenderKeysError::Crypto("sender signature invalid".into()))
+        );
     }
 
     #[test]
