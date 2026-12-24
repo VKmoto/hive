@@ -329,7 +329,9 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WRITE_TYPE_DEFAULT и ждёт CCCD; GATT-сервер отвечает на write/descriptor
   запросы, принимает подписки централов и умеет отправлять уведомления
   (TX), а не только принимать RX. У каждого peer свой `BleFraming`, буфер
-  очищается при disconnect. `isRunning` истинно только при живом канале;
+  очищается при disconnect. Для уведомлений GATT-сервера используется
+  безопасный MTU 23 (MTU согласован только с client-соединением).
+  `isRunning` истинно только при живом канале;
   сканирование возобновляется после обрыва; `start/stop` идемпотентны.
 - **Wi‑Fi Direct (Qwen4, проверено lead):** зарегистрирован и снимается
   BroadcastReceiver (API33 flags), discovery→connect→connection info→TCP
@@ -348,7 +350,10 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   активному client/central), нет BLE scan-timeout/адаптивного presence;
   Wi‑Fi Direct подключается к первому P2P-пиру без Roy service discovery
   (может выбрать постороннее устройство); Android API-поведение разных
-  прошивок не проверено. CI на `56be9cd` зелёный (компиляция/signed APK).
+  прошивок не проверено. Доступная чистая логика `BleFraming` покрыта
+  JUnit-тестами (разбиение по MTU, сборка, многокадровые сообщения, битый
+  кадр/reset); CI запускает `testDebugUnitTest`. CI на `f5c34e6` зелёный
+  (Rust, supply chain, Android unit tests, debug и signed release).
 
 ## 6. Открытые вопросы
 
