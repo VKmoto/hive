@@ -55,8 +55,8 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use getrandom::fill;
-use pbkdf2::{pbkdf2_hmac_array, sha2::Sha256};
-use sha2::Digest;
+use pbkdf2::pbkdf2_hmac_array;
+use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::crypto::CryptoError;
