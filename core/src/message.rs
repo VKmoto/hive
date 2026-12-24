@@ -835,7 +835,7 @@ mod tests {
             signing_key: kp.secret_signing_key.clone(),
             signing_key_pq: kp.secret_signing_key_pq.clone(),
         };
-        let msg = build_epoch_secret_message(input).expect("build");
+        let msg = build_epoch_secret_message(input.clone()).expect("build");
         let mut wrong_type = msg.clone();
         wrong_type.message_type = MessageType::Text;
         assert!(parse_epoch_secret(
