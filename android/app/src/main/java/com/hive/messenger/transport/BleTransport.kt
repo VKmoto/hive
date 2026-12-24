@@ -299,7 +299,7 @@ class BleTransport(private val context: Context) : Transport {
                 } catch (_: Exception) {
                 }
                 if (running) {
-                    mainHandler.postDelayed({ startClientScan(adapter) }, 1_000L)
+                    mainHandler.postDelayed({ adapter?.let { startClientScan(it) } }, 1_000L)
                 }
             }
         }

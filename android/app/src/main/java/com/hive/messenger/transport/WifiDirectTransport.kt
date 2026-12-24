@@ -290,7 +290,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
     // Discovery → подключение
     // ------------------------------------------------------------------
 
-    private val peerListListener = PeerListListener { deviceList ->
+    private val peerListListener: PeerListListener = PeerListListener { deviceList ->
         if (!running) return@PeerListListener
         val devices = deviceList.deviceList
         // Подключаемся к первому пиру, который ещё не подключён/не приглашён.
