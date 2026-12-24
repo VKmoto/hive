@@ -129,7 +129,7 @@ impl PersistentOutbox {
     /// Порядок тот же, что у [`PersistentOutbox::next_to_send`].
     pub fn pop_next(&self) -> Result<Option<Message>, QueueStoreError> {
         let conn = self.lock()?;
-        let Some(message) = self.query_first(&conn)? else {
+        let Some(message) = self.query_first(&conn, now_secs())? else {
             return Ok(None);
         };
         conn.execute("DELETE FROM outbox WHERE id = ?1", params![message.id])?;
