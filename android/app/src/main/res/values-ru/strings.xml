@@ -34,6 +34,8 @@
     <string name="create_group_confirm">Создать</string>
  <string name="scan_to_join">Отсканируйте, чтобы войти</string>
  <string name="scan_to_join_expires">Действует 10 минут</string>
+ <string name="invite_qr_title">Пригласить в группу</string>
+ <string name="membership_invite_button">Пригласить</string>
     <string name="create_group_fields_required">Укажите название и пароль</string>
     <string name="create_group_failed">Не удалось создать группу</string>
     <string name="join_group_button">Войти по QR</string>

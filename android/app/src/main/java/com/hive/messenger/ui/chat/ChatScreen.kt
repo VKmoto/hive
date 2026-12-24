@@ -126,6 +126,10 @@ import com.hive.messenger.core.SenderKeyDistributionInput
 import com.hive.messenger.core.SenderMessageContext
 import com.hive.messenger.core.EncryptSenderMessageInput
 import com.hive.messenger.core.DecryptSenderMessageInput
+import com.hive.messenger.core.QrMatrix
+import com.hive.messenger.core.createInvite
+import com.hive.messenger.core.generateInviteQr
+import com.hive.messenger.ui.create.QrCodeView
 import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.buildDagSyncMessage
 import com.hive.messenger.core.buildSenderKeyDistributionMessage
@@ -244,6 +248,9 @@ class ChatState(
     val members = mutableStateOf<List<String>>(emptyList())
     // Ожидающие membership-предложения и явные голоса по ним (этап 17).
     val membershipProposals = mutableStateOf<List<MembershipProposalView>>(emptyList())
+    /** Свежий 10-минутный QR действующего участника (invite доказывается HMAC). */
+    var inviteQr by mutableStateOf<QrMatrix?>(null)
+        private set
     var draft by mutableStateOf("")
         private set
 
@@ -2103,6 +2110,32 @@ class ChatState(
         return rotateEpoch(emptyList())
     }
 
+    /** Активный участник выпускает новый QR на 10 минут; старые истекают по TTL. */
+    fun createFreshInvite(): Boolean {
+        val creds = try {
+            groupVault?.get(chatId)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        if (selfPeerId.isEmpty() || selfPeerId !in members.value) return false
+        return try {
+            val invite = createInvite(
+                chatId,
+                creds.epoch.toUInt(),
+                creds.password,
+                (System.currentTimeMillis() / 1000).toULong(),
+            )
+            inviteQr = generateInviteQr(invite)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun dismissInvite() {
+        inviteQr = null
+    }
+
     /** Обрабатывает входящее DM ([MessageType.DIRECT]): дешифрует ключом
      *  пары (spec §7), сохраняет в [DirectMessageStore] и уведомляет UI
      *  через [dmListener]. Ответный ACK отправляет [DmState] после
@@ -2343,6 +2376,29 @@ fun ChatScreen(state: ChatState) {
                 },
                 onBack = {
                     state.stopVideoCapture()
+                },
+            )
+        }
+
+        state.inviteQr?.let { matrix ->
+            AlertDialog(
+                onDismissRequest = state::dismissInvite,
+                title = { Text(stringResource(R.string.invite_qr_title)) },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        QrCodeView(matrix = matrix, size = 220.dp)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(stringResource(R.string.scan_to_join))
+                        Text(
+                            text = stringResource(R.string.scan_to_join_expires),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = state::dismissInvite) {
+                        Text(stringResource(R.string.read_peers_close))
+                    }
                 },
             )
         }
@@ -2667,6 +2723,11 @@ private fun MembershipPanel(state: ChatState) {
                 it.kind == DagEventKind.LEAVE && it.targetPeerId == self
             }
             LazyRow(verticalAlignment = Alignment.CenterVertically) {
+                item {
+                    TextButton(onClick = { state.createFreshInvite() }) {
+                        Text(stringResource(R.string.membership_invite_button))
+                    }
+                }
                 item {
                     TextButton(
                         enabled = !leavePending,

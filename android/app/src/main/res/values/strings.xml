@@ -34,6 +34,8 @@
     <string name="create_group_confirm">Create</string>
  <string name="scan_to_join">Scan to join</string>
  <string name="scan_to_join_expires">Valid for 10 minutes</string>
+ <string name="invite_qr_title">Invite to group</string>
+ <string name="membership_invite_button">Invite</string>
     <string name="create_group_fields_required">Name and password are required</string>
     <string name="create_group_failed">Failed to create group</string>
     <string name="join_group_button">Join by QR</string>
