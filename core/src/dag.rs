@@ -865,9 +865,8 @@ mod tests {
     fn topological_order_respects_parents() {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
-        let parent =
-            build_dag_event(input(&kp, "g1", DagEventKind::Join, 10, vec![]))
-                .expect("build parent");
+        let parent = build_dag_event(input(&kp, "g1", DagEventKind::Join, 10, vec![]))
+            .expect("build parent");
         let child = build_dag_event(input(
             &kp,
             "g1",

@@ -371,9 +371,7 @@ impl MembershipLog {
         // алфавиту event_id: join и последующий leave не коммутируют.
         let ordered = self.dag.topological_order(group_id)?;
         let Some(events) = ordered else {
-            return Err(MembershipError::Database(
-                "DAG contains a cycle".to_owned(),
-            ));
+            return Err(MembershipError::Database("DAG contains a cycle".to_owned()));
         };
         let mut members: HashSet<PeerId> = HashSet::new();
         for event in events {

@@ -817,9 +817,7 @@ mod tests {
 
     // --- SenderKeyDistribution (этап 17) ---
 
-    fn sender_key_dist_input(
-        kp: &crate::identity::IdentityKeyPair,
-    ) -> SenderKeyDistributionInput {
+    fn sender_key_dist_input(kp: &crate::identity::IdentityKeyPair) -> SenderKeyDistributionInput {
         SenderKeyDistributionInput {
             id: "sk-1".into(),
             sender: "alice".into(),
@@ -854,8 +852,7 @@ mod tests {
     #[test]
     fn sender_key_distribution_binds_sender_recipient_and_wire_type() {
         let kp = crate::identity::generate_identity_keypair().expect("keypair");
-        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp))
-            .expect("build");
+        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp)).expect("build");
         let mut wrong_sender = msg.clone();
         wrong_sender.sender = "mallory".into();
         assert!(parse_sender_key_distribution(
@@ -889,8 +886,7 @@ mod tests {
         input.kem_ciphertext = vec![0xBBu8; 1087];
         assert!(build_sender_key_distribution_message(input).is_err());
 
-        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp))
-            .expect("build");
+        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp)).expect("build");
         let mut json: serde_json::Value = serde_json::from_slice(&msg.payload).expect("json");
         json["epoch"] = serde_json::json!(u64::from(u32::MAX) + 1);
         let mut too_large = msg;
@@ -907,8 +903,7 @@ mod tests {
     fn sender_key_distribution_wrong_key_or_tampered_payload_is_none() {
         let kp = crate::identity::generate_identity_keypair().expect("keypair");
         let other = crate::identity::generate_identity_keypair().expect("other");
-        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp))
-            .expect("build");
+        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp)).expect("build");
         assert!(parse_sender_key_distribution(
             &msg,
             &other.public_signing_key,
@@ -916,8 +911,7 @@ mod tests {
         )
         .is_none());
         let mut tampered = msg;
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&tampered.payload).expect("json");
+        let mut json: serde_json::Value = serde_json::from_slice(&tampered.payload).expect("json");
         json["epoch"] = serde_json::json!(8);
         tampered.payload = serde_json::to_vec(&json).expect("encode json");
         assert!(parse_sender_key_distribution(
