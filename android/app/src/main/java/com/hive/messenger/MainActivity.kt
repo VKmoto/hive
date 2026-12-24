@@ -252,23 +252,31 @@ fun RoyApp() {
         }
     }
 
-    // Разрешение на Wi-Fi Direct (NEARBY_WIFI_DEVICES, Android 13+).
-    // Запрашивается при старте; Wi-Fi Direct недоступен без него.
+    // Wi-Fi Direct: Android 13+ требует NEARBY_WIFI_DEVICES, Android 10–12
+    // (и ниже, где доступен P2P) — ACCESS_FINE_LOCATION.
     var wifiPermissionGranted by remember { mutableStateOf(false) }
+    val wifiPermissions = remember {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
     val wifiPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        wifiPermissionGranted = granted
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        wifiPermissionGranted = result.values.all { it }
     }
 
     LaunchedEffect(Unit) {
-        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-            context, android.Manifest.permission.NEARBY_WIFI_DEVICES
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val granted = wifiPermissions.all { permission ->
+            androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
         if (granted) {
             wifiPermissionGranted = true
         } else {
-            wifiPermissionLauncher.launch(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+            wifiPermissionLauncher.launch(wifiPermissions)
         }
     }
 
