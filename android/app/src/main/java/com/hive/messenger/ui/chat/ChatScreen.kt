@@ -420,6 +420,37 @@ class ChatState(
         return members.value.filter { it != selfPeerId }.toSet()
     }
 
+    /** После выхода/удаления участника снимает его из ожиданий ACK для
+     *  незавершённых групповых сообщений этого чата. Если ждать больше
+     *  некого — удаляет сообщение из outbox; иначе продолжает ждать только
+     *  оставшихся получателей. DM-требования не затрагивает. */
+    private fun pruneDeliveryRequirements(activeMembers: Set<String>) {
+        val registry = deliveryRegistry ?: return
+        val stored = try {
+            storage.list(chatId, 1000u)
+        } catch (_: Exception) {
+            return
+        }
+        val allowed = activeMembers.toList()
+        for (message in stored) {
+            if (message.direction != Direction.OUT) continue
+            if (message.messageType == MessageType.DIRECT) continue
+            if (!requiresDeliveryAck(message)) continue
+            val cleared = try {
+                registry.pruneRequiredPeers(message.id, allowed)
+            } catch (_: Exception) {
+                false
+            }
+            if (cleared) {
+                try {
+                    outbox.removeSent(message.id)
+                } catch (_: Exception) {
+                    // Останется до следующего ACK/перезапуска.
+                }
+            }
+        }
+    }
+
     /** Шифрует сообщение личным sender key и подписывает авторство Ed25519 +
      *  ML-DSA. Без ключа/ошибки AEAD или подписи — null (fail-closed). */
     private fun encryptForSend(message: Message): Message? {
@@ -1692,6 +1723,9 @@ class ChatState(
                 val wasMember = selfPeerId in (before?.members ?: emptyList())
                 val beforeApplied = before?.appliedEvents?.toSet() ?: emptySet()
                 val newApplied = applied - beforeApplied
+                if (newApplied.isNotEmpty()) {
+                    pruneDeliveryRequirements(active)
+                }
                 val alreadyRotated = events.any { event ->
                     event.kind == DagEventKind.ROTATE &&
                         event.parents.any { parent -> parent in newApplied }

@@ -214,6 +214,52 @@ impl DeliveryRegistry {
         )?;
         Ok(())
     }
+
+    /// Сужает снимок требуемых получателей до `allowed_peers` (например,
+    /// после выхода/удаления участника). Возвращает true, если требование
+    /// существовало и стало пустым — сообщение больше не нужно ждать.
+    /// Отсутствующее требование возвращает false; посторонние сообщения
+    /// (например, DM) не затрагиваются, пока клиент не вызовет метод для них.
+    pub fn prune_required_peers(
+        &self,
+        message_id: &str,
+        allowed_peers: Vec<String>,
+    ) -> Result<bool, DeliveryRegistryError> {
+        let conn = self.lock()?;
+        let encoded: Option<String> = conn
+            .query_row(
+                "SELECT required_peers FROM delivery_requirements WHERE message_id = ?1",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(encoded) = encoded else {
+            return Ok(false);
+        };
+        let required: Vec<String> = serde_json::from_str(&encoded)
+            .map_err(|e| DeliveryRegistryError::Database(e.to_string()))?;
+        let allowed: HashSet<String> = allowed_peers.into_iter().collect();
+        let remaining: Vec<String> = required
+            .into_iter()
+            .filter(|peer| allowed.contains(peer))
+            .collect();
+        if remaining.is_empty() {
+            conn.execute(
+                "DELETE FROM delivery_requirements WHERE message_id = ?1",
+                params![message_id],
+            )?;
+            return Ok(true);
+        }
+        let next = serde_json::to_string(&remaining)
+            .map_err(|e| DeliveryRegistryError::Database(e.to_string()))?;
+        if next != encoded {
+            conn.execute(
+                "UPDATE delivery_requirements SET required_peers = ?1 WHERE message_id = ?2",
+                params![next, message_id],
+            )?;
+        }
+        Ok(false)
+    }
 }
 
 /// Производный статус доставки сообщения по реестру подтверждений (раздел 5.5).
@@ -353,5 +399,30 @@ mod tests {
         assert!(reg.all_required_delivered("m1").expect("all confirmed"));
         reg.clear_required_peers("m1").expect("clear");
         assert!(!reg.all_required_delivered("m1").expect("cleared"));
+    }
+
+    #[test]
+    fn prune_required_peers_forgets_departed_but_waits_for_remaining() {
+        let reg = registry();
+        reg.set_required_peers("m1", vec!["bob".into(), "carol".into()])
+            .expect("requirements");
+        // bob вышел: остаётся ждать carol.
+        assert!(!reg
+            .prune_required_peers("m1", vec!["alice".into(), "carol".into()])
+            .expect("prune bob"));
+        assert!(reg.has_required_peers("m1").expect("still required"));
+        // carol прочитала — оставшееся требование закрывается.
+        reg.record_ack("m1", "carol", AckKind::Read).expect("ack carol");
+        assert!(reg.all_required_delivered("m1").expect("delivered"));
+        // Для следующего сообщения все получатели ушли — снимаем требование.
+        reg.set_required_peers("m2", vec!["bob".into(), "carol".into()])
+            .expect("requirements m2");
+        assert!(reg
+            .prune_required_peers("m2", vec!["alice".into()])
+            .expect("prune all"));
+        assert!(!reg.has_required_peers("m2").expect("removed"));
+        assert!(!reg
+            .prune_required_peers("missing", vec!["alice".into()])
+            .expect("missing no-op"));
     }
 }
