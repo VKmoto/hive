@@ -99,7 +99,7 @@ class BleTransport(private val context: Context) : Transport {
     }
 
     private val scanRestartRunnable = Runnable {
-        if (running && !connected && !connecting) startClientScan(adapter)
+        if (running && !connected && !connecting) adapter?.let { startClientScan(it) }
     }
 
     private val scanTimeoutRunnable: Runnable = object : Runnable {
