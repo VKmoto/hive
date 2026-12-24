@@ -60,10 +60,10 @@ pub use identity::{
 };
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use internet::{
-    pad_internet_frame, parse_wss_endpoint, relay_device_id, relay_topic_id, sign_relay_auth,
-    unpad_internet_frame, verify_relay_auth, wss_keepalive_interval_ms, wss_retry_delay_ms,
-    wss_send_jitter_ms, InternetError, RelayAuthProof, WssEndpoint, INTERNET_FRAME_BUCKETS,
-    INTERNET_MAX_FRAME_BYTES,
+    pad_internet_frame, parse_wss_endpoint, parse_wss_relay_list, relay_device_id,
+    relay_topic_id, sign_relay_auth, unpad_internet_frame, verify_relay_auth,
+    wss_keepalive_interval_ms, wss_retry_delay_ms, wss_send_jitter_ms, InternetError,
+    RelayAuthProof, WssEndpoint, INTERNET_FRAME_BUCKETS, INTERNET_MAX_FRAME_BYTES,
 };
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use membership::{

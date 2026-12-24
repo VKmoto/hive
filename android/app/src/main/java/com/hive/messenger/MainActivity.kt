@@ -84,7 +84,7 @@ import com.hive.messenger.diagnostics.DiagLog
 import com.hive.messenger.core.relayTopicId
 
 // URL задаётся после развёртывания изолированного relay-сервиса.
-private val ROY_RELAY_URL: String? = null
+private val ROY_RELAY_URLS: List<String> = emptyList()
 
 /**
  * Точка входа клиента «Рой».
@@ -347,9 +347,8 @@ fun RoyApp() {
     // в [IdentityStore] и KEM-секретов пар в [dmStore] (dm_shared_secrets).
     val keystoreKey = remember { getOrCreateKeystoreSecretKey() }
     val wssTransport = remember {
-        val url = ROY_RELAY_URL
         val keys = identityKeyPair
-        if (url.isNullOrBlank() || keys == null) null else WssTransport(url, keys)
+        if (ROY_RELAY_URLS.isEmpty() || keys == null) null else WssTransport(ROY_RELAY_URLS, keys)
     }
 
     val chatState = rememberChatState(

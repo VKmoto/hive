@@ -141,6 +141,31 @@ fn valid_public_dns_host(host: &str) -> bool {
         .is_some_and(|label| label.bytes().any(|byte| byte.is_ascii_alphabetic()))
 }
 
+/// Проверенный динамический список WSS-релеев: 1–16 уникальных endpoint.
+/// Дубликаты по нормализованному host/port/path удаляются; невалидный любой
+/// элемент отклоняет весь список (fail-closed), чтобы не откатиться на mesh
+/// или insecure URL незаметно.
+#[uniffi::export]
+pub fn parse_wss_relay_list(urls: &[String]) -> Result<Vec<WssEndpoint>, InternetError> {
+    if urls.is_empty() || urls.len() > 16 {
+        return Err(InternetError::InvalidEndpoint(
+            "relay list must contain 1..=16 WSS endpoints".into(),
+        ));
+    }
+    let mut endpoints: Vec<WssEndpoint> = Vec::new();
+    for url in urls {
+        let endpoint = parse_wss_endpoint(url)?;
+        if !endpoints.iter().any(|existing| {
+            existing.host == endpoint.host
+                && existing.port == endpoint.port
+                && existing.path == endpoint.path
+        }) {
+            endpoints.push(endpoint);
+        }
+    }
+    Ok(endpoints)
+}
+
 /// Разрешённые размеры padded-кадра (байты). Размеры служебных кадров и
 /// небольших сообщений выравниваются до одной из корзин, чтобы DPI не видел
 /// точную длину сообщения.
@@ -386,6 +411,27 @@ mod tests {
         ] {
             assert!(parse_wss_endpoint(url).is_err(), "must reject {url:?}");
         }
+    }
+
+    #[test]
+    fn relay_list_validates_all_and_deduplicates() {
+        let list = parse_wss_relay_list(&[
+            "wss://relay.example.org/roy".into(),
+            "wss://RELAY.example.org:443/roy".into(),
+            "wss://relay2.example.org:9443/roy/v1".into(),
+        ])
+        .expect("list");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].host, "relay.example.org");
+        assert_eq!(list[1].port, 9443);
+        assert!(parse_wss_relay_list(&[]).is_err());
+        assert!(
+            parse_wss_relay_list(&[
+                "wss://relay.example.org/roy".into(),
+                "ws://evil.example.org/roy".into(),
+            ])
+            .is_err()
+        );
     }
 
     #[test]

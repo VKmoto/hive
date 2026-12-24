@@ -6,13 +6,14 @@ import com.hive.messenger.directByteBuffer
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.padInternetFrame
-import com.hive.messenger.core.parseWssEndpoint
+import com.hive.messenger.core.parseWssRelayList
 import com.hive.messenger.core.relayDeviceId
 import com.hive.messenger.core.relayTopicId
 import com.hive.messenger.core.signRelayAuth
 import com.hive.messenger.core.unpadInternetFrame
 import com.hive.messenger.core.wssKeepaliveIntervalMs
 import com.hive.messenger.core.wssSendJitterMs
+import com.hive.messenger.core.wssRetryDelayMs
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -35,9 +36,11 @@ import java.util.concurrent.TimeUnit
  * упакована в padded-кадры.
  */
 class WssTransport(
-    private val relayUrl: String,
+    relayUrls: List<String>,
     private val keyPair: IdentityKeyPair,
 ) : Transport {
+    constructor(relayUrl: String, keyPair: IdentityKeyPair) : this(listOf(relayUrl), keyPair)
+
     override val id: String = "wss"
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -45,11 +48,15 @@ class WssTransport(
     private val sendScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "RoyWssSend").apply { isDaemon = true }
     }
-    private val parsed = try {
-        parseWssEndpoint(relayUrl)
+    private val endpoints = try {
+        parseWssRelayList(relayUrls)
     } catch (_: Exception) {
-        null
+        emptyList()
     }
+    private val reconnectLock = Any()
+    private var currentEndpointIndex = 0
+    private var reconnectAttempts = 0
+    private var reconnectScheduled = false
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -92,16 +99,29 @@ class WssTransport(
 
     override fun start(onSuccess: () -> Unit, onError: (Exception) -> Unit) {
         if (started) return
-        if (parsed == null) {
-            onError(Exception("Relay URL must be a valid public wss:// endpoint"))
+        if (endpoints.isEmpty()) {
+            onError(Exception("Relay list must contain valid public wss:// endpoints"))
             return
         }
         onStartSuccess = onSuccess
         onStartError = onError
         started = true
-        val request = Request.Builder().url(relayUrl).build()
-        socket = client.newWebSocket(request, listener)
-        DiagLog.i(TAG, "connecting host=${parsed.host} port=${parsed.port}")
+        currentEndpointIndex = 0
+        reconnectAttempts = 0
+        openCurrentEndpoint()
+    }
+
+    private fun openCurrentEndpoint() {
+        val endpoint = endpoints.getOrNull(currentEndpointIndex) ?: return
+        val portNumber = endpoint.port.toInt()
+        val port = if (portNumber == 443) "" else ":$portNumber"
+        val url = "wss://${endpoint.host}$port${endpoint.path}"
+        try {
+            socket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+            DiagLog.i(TAG, "connecting host=${endpoint.host} port=${endpoint.port}")
+        } catch (e: Exception) {
+            handleConnectionFailure(null, Exception("WSS URL build failed"))
+        }
     }
 
     override fun isRunning(): Boolean = started && authenticated && socket != null
@@ -110,6 +130,7 @@ class WssTransport(
         started = false
         authenticated = false
         pendingPingNonce = null
+        synchronized(reconnectLock) { reconnectScheduled = false }
         synchronized(subscribedTopics) { subscribedTopics.clear() }
         val current = socket
         socket = null
@@ -122,16 +143,47 @@ class WssTransport(
         DiagLog.i(TAG, "stopped")
     }
 
-    private fun failStart(reason: Exception) {
-        started = false
-        authenticated = false
-        DiagLog.w(TAG, "connection failed: ${reason.javaClass.simpleName}")
-        mainHandler.post { if (!started) onStartError?.invoke(reason) }
+    /** Закрывает текущую попытку, переключает endpoint и планирует reconnect
+     *  по WSS-расписанию. Старые callback'и игнорируются по identity сокета. */
+    private fun handleConnectionFailure(webSocket: WebSocket?, reason: Exception) {
+        if (webSocket != null && socket !== webSocket) return
+        synchronized(reconnectLock) {
+            if (!started) return
+            authenticated = false
+            pendingPingNonce = null
+            socket = null
+            reconnectAttempts += 1
+            if (endpoints.size > 1) {
+                currentEndpointIndex = (currentEndpointIndex + 1) % endpoints.size
+            }
+            val sample = random.nextInt().toUShort()
+            val delay = wssRetryDelayMs(reconnectAttempts.toUInt(), sample, true)?.toLong()
+                ?: 15_000L
+            DiagLog.w(
+                TAG,
+                "connection failed (${reason.javaClass.simpleName}); retry ${delay}ms endpoint=$currentEndpointIndex",
+            )
+            mainHandler.post { onStartError?.invoke(reason) }
+            if (reconnectScheduled) return
+            reconnectScheduled = true
+            try {
+                sendScheduler.schedule({
+                    synchronized(reconnectLock) {
+                        reconnectScheduled = false
+                        if (!started || socket != null) return@synchronized
+                        openCurrentEndpoint()
+                    }
+                }, delay, TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {
+                reconnectScheduled = false
+            }
+        }
     }
 
     private fun onAuthenticated() {
         authenticated = true
         pendingPingNonce = null
+        reconnectAttempts = 0
         DiagLog.i(TAG, "authenticated")
         reconcileSubscriptions()
         scheduleHeartbeat()
@@ -163,11 +215,9 @@ class WssTransport(
             sendScheduler.schedule({
                 if (authenticated && socket === current && pendingPingNonce == nonceB64) {
                     pendingPingNonce = null
-                    authenticated = false
-                    socket = null
                     DiagLog.w(TAG, "heartbeat timeout: session assumed throttled")
                     current.cancel()
-                    failStart(Exception("WSS heartbeat timeout"))
+                    handleConnectionFailure(current, Exception("WSS heartbeat timeout"))
                 }
             }, HEARTBEAT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         }, interval, TimeUnit.MILLISECONDS)
@@ -243,10 +293,12 @@ class WssTransport(
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (webSocket !== socket) return
             DiagLog.i(TAG, "TLS/WebSocket established")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket !== socket) return
             val obj = try {
                 JSONObject(text)
             } catch (_: Exception) {
@@ -264,6 +316,7 @@ class WssTransport(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            if (webSocket !== socket) return
             val plain = try {
                 unpadInternetFrame(directByteBuffer(bytes.toByteArray()))
             } catch (_: Exception) {
@@ -303,6 +356,7 @@ class WssTransport(
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket !== socket) return
             authenticated = false
             pendingPingNonce = null
             webSocket.close(1000, null)
@@ -310,27 +364,30 @@ class WssTransport(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket !== socket) return
             authenticated = false
             pendingPingNonce = null
             DiagLog.i(TAG, "closed code=$code")
+            handleConnectionFailure(webSocket, Exception("WSS closed code=$code"))
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            val error = Exception("WSS failure: ${t.javaClass.simpleName}")
-            if (authenticated) {
-                authenticated = false
-                pendingPingNonce = null
-                DiagLog.w(TAG, "session failed: ${t.javaClass.simpleName}")
-            } else {
-                failStart(error)
-            }
+            if (webSocket !== socket) return
+            handleConnectionFailure(
+                webSocket,
+                Exception("WSS failure: ${t.javaClass.simpleName}"),
+            )
         }
     }
 
     private fun handleChallenge(webSocket: WebSocket, obj: JSONObject) {
         try {
             val nonce = Base64.decode(obj.getString("nonce"), Base64.DEFAULT)
-            val proof = signRelayAuth(keyPair, parsed!!.host, directByteBuffer(nonce))
+            val proof = signRelayAuth(
+                keyPair,
+                endpoints[currentEndpointIndex].host,
+                directByteBuffer(nonce),
+            )
             val auth = JSONObject()
                 .put("type", "auth")
                 .put("device_id", relayDeviceId(directByteBuffer(keyPair.publicKey)))
@@ -342,13 +399,13 @@ class WssTransport(
                     .put("mldsa_signature", Base64.encodeToString(proof.mldsaSignature, Base64.NO_WRAP)))
                 .toString()
             if (!webSocket.send(auth)) {
-                failStart(Exception("WSS auth send failed"))
+                handleConnectionFailure(webSocket, Exception("WSS auth send failed"))
             } else {
                 DiagLog.i(TAG, "auth sent")
             }
         } catch (e: Exception) {
             DiagLog.e(TAG, "challenge processing failed ${e.javaClass.simpleName}")
-            failStart(Exception("WSS challenge processing failed"))
+            handleConnectionFailure(webSocket, Exception("WSS challenge processing failed"))
             webSocket.close(1008, "auth failed")
         }
     }
