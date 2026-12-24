@@ -138,6 +138,8 @@ impl Storage {
             DeliveryStatus::Delivered => 1_u8,
             DeliveryStatus::Read => 2_u8,
             DeliveryStatus::Failed => 3_u8,
+            DeliveryStatus::Queued => 4_u8,
+            DeliveryStatus::Sending => 5_u8,
         };
         conn.execute(
             "INSERT OR REPLACE INTO messages (
@@ -222,7 +224,9 @@ impl Storage {
                     0 => DeliveryStatus::Sent,
                     1 => DeliveryStatus::Delivered,
                     2 => DeliveryStatus::Read,
-                    _ => DeliveryStatus::Failed,
+                    3 => DeliveryStatus::Failed,
+                    4 => DeliveryStatus::Queued,
+                    _ => DeliveryStatus::Sending,
                 },
             })
         })?;
@@ -269,6 +273,8 @@ impl Storage {
             DeliveryStatus::Delivered => 1_u8,
             DeliveryStatus::Read => 2_u8,
             DeliveryStatus::Failed => 3_u8,
+            DeliveryStatus::Queued => 4_u8,
+            DeliveryStatus::Sending => 5_u8,
         };
         let changed = conn.execute(
             "UPDATE messages SET delivery_status = ?1 WHERE id = ?2",
@@ -406,6 +412,29 @@ mod tests {
             .insert(&msg, Direction::Out, "chat-1", 1000, DeliveryStatus::Sent)
             .expect("overwrite outgoing");
         assert!(!storage.has_incoming("m1", "chat-1").expect("outgoing"));
+    }
+
+    #[test]
+    fn local_delivery_stages_roundtrip_without_becoming_delivered() {
+        let storage = storage();
+        for (index, status) in [
+            DeliveryStatus::Queued,
+            DeliveryStatus::Sending,
+            DeliveryStatus::Failed,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("m{index}");
+            let msg = message(&id, "me", "bob");
+            storage
+                .insert(&msg, Direction::Out, "chat-1", 1000, status)
+                .expect("insert local state");
+        }
+        let list = storage.list("chat-1", 10).expect("list");
+        assert_eq!(list[0].delivery_status, DeliveryStatus::Queued);
+        assert_eq!(list[1].delivery_status, DeliveryStatus::Sending);
+        assert_eq!(list[2].delivery_status, DeliveryStatus::Failed);
     }
 
     #[test]

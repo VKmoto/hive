@@ -891,7 +891,7 @@ class ChatState(
         val initialStatus = if (queueFailed || ownDropped) {
             DeliveryStatus.FAILED
         } else {
-            DeliveryStatus.SENT
+            DeliveryStatus.QUEUED
         }
         // Сообщение сразу в ленте (исходящее) — статус доставки появится
         // позже (этап 2: delivered_to). В ленту сохраняем ОРИГИНАЛ (открытый
@@ -1200,6 +1200,9 @@ class ChatState(
             } catch (_: Exception) {
                 false
             }
+            if (requiresDeliveryAckType(message.messageType)) {
+                updateLocalDeliveryStatus(message.id, DeliveryStatus.SENDING)
+            }
             callbackOwnsFlag = true
             try {
                 target.send(
@@ -1216,6 +1219,9 @@ class ChatState(
                                 message.id,
                                 now.toULong(),
                             )
+                            if (retryDelaySeconds > 0uL) {
+                                updateLocalDeliveryStatus(message.id, DeliveryStatus.SENT)
+                            }
                         } else {
                             outbox.removeSent(message.id)
                         }
@@ -1248,6 +1254,7 @@ class ChatState(
                         transportRetryScheduled.set(false)
                         transportSendInFlight.set(false)
                         if (delaySeconds > 0uL) {
+                            updateLocalDeliveryStatus(message.id, DeliveryStatus.QUEUED)
                             scheduleTransportRetry(delaySeconds.toLong())
                         }
                     },
@@ -1483,6 +1490,32 @@ class ChatState(
             dmStore?.setDeliveryStatus(messageId, newStatus)
         } catch (_: Exception) {
             // DM не найден в хранилище — тихий пропуск.
+        }
+    }
+
+    /** Локальная стадия отправки (Queued/Sending/Sent), не подтверждение
+     *  доставки. Не понижает уже полученные Delivered/Read. */
+    private fun updateLocalDeliveryStatus(messageId: String, status: DeliveryStatus) {
+        val registryStatus = getDeliveryStatus(messageId)
+        if (registryStatus == DeliveryStatus.DELIVERED || registryStatus == DeliveryStatus.READ) {
+            return
+        }
+        try {
+            storage.setDeliveryStatus(messageId, status)
+        } catch (_: Exception) {
+            // Возможно, это DM — обновим его хранилище ниже.
+        }
+        messages.value = messages.value.map { stored ->
+            if (stored.id == messageId && stored.direction == Direction.OUT) {
+                stored.copy(deliveryStatus = status)
+            } else {
+                stored
+            }
+        }
+        try {
+            dmStore?.setDeliveryStatus(messageId, status)
+        } catch (_: Exception) {
+            // DM не найден — тихий пропуск.
         }
     }
 
@@ -3242,12 +3275,18 @@ private fun decodePhotoThumbnail(payload: ByteArray): android.graphics.Bitmap? {
 @Composable
 private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
     val text = when (status) {
+        com.hive.messenger.core.DeliveryStatus.QUEUED -> "…"
+        com.hive.messenger.core.DeliveryStatus.SENDING -> "↗"
         com.hive.messenger.core.DeliveryStatus.SENT -> "✓"
         com.hive.messenger.core.DeliveryStatus.DELIVERED -> "✓✓"
         com.hive.messenger.core.DeliveryStatus.READ -> "✓✓"
         com.hive.messenger.core.DeliveryStatus.FAILED -> "!"
     }
     val color = when (status) {
+        com.hive.messenger.core.DeliveryStatus.QUEUED ->
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        com.hive.messenger.core.DeliveryStatus.SENDING ->
+            MaterialTheme.colorScheme.onSurfaceVariant
         com.hive.messenger.core.DeliveryStatus.SENT ->
             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
         com.hive.messenger.core.DeliveryStatus.DELIVERED ->

@@ -97,7 +97,7 @@ class DmState(
         val id = "dm-$nowSec-${messages.value.size}"
         val payload = text.toByteArray()
         try {
-            // Сохраняем локально с статусом SENT (отправлено, ждём ACK).
+            // Сохраняем локально как QUEUED (ещё не передано транспорту).
             // Шифрование at rest — устройство-специфичный ключ (device_secret).
             val deviceSecret = identityKeyPair?.secretKey ?: return
             store.insert(
@@ -106,7 +106,7 @@ class DmState(
                 peer,
                 payload,
                 nowSec.toULong(),
-                DeliveryStatus.SENT,
+                DeliveryStatus.QUEUED,
                 java.nio.ByteBuffer.wrap(deviceSecret),
             )
         } catch (_: Exception) {
@@ -118,7 +118,7 @@ class DmState(
             recipient = peer,
             payload = payload,
             createdAt = nowSec.toULong(),
-            deliveryStatus = DeliveryStatus.SENT,
+            deliveryStatus = DeliveryStatus.QUEUED,
         )
         draft = ""
         // Постановка в очередь и отправка — через ChatState.sendDm (шифрует
@@ -292,6 +292,8 @@ private fun DmBubble(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = when (message.deliveryStatus) {
+                            DeliveryStatus.QUEUED -> "…"
+                            DeliveryStatus.SENDING -> "↗"
                             DeliveryStatus.READ -> "✓✓"
                             DeliveryStatus.DELIVERED -> "✓✓"
                             DeliveryStatus.FAILED -> "!"

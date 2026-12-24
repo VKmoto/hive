@@ -123,6 +123,10 @@ pub struct ForwardedFrom {
 /// (уже доставлены до хранения).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum DeliveryStatus {
+    /// В локальной очереди, ещё не передавалось транспорту.
+    Queued,
+    /// Транспорт сейчас передаёт это сообщение.
+    Sending,
     /// Отправлено: сообщение принято локальной очередью store-and-forward.
     Sent,
     /// Доставлено: получено устройством-получателем (подтверждение `delivered_to`).

@@ -366,6 +366,8 @@ fn delivery_status_code(status: DeliveryStatus) -> i64 {
         DeliveryStatus::Delivered => 1,
         DeliveryStatus::Read => 2,
         DeliveryStatus::Failed => 3,
+        DeliveryStatus::Queued => 4,
+        DeliveryStatus::Sending => 5,
     }
 }
 
@@ -375,7 +377,9 @@ fn delivery_status_from_code(code: i64) -> DeliveryStatus {
         0 => DeliveryStatus::Sent,
         1 => DeliveryStatus::Delivered,
         2 => DeliveryStatus::Read,
-        _ => DeliveryStatus::Failed,
+        3 => DeliveryStatus::Failed,
+        4 => DeliveryStatus::Queued,
+        _ => DeliveryStatus::Sending,
     }
 }
 
