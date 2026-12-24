@@ -406,7 +406,7 @@ class ChatState(
             message.messageType == MessageType.VOICE ||
             message.messageType == MessageType.PHOTO ||
             message.messageType == MessageType.FILE ||
-            message.messageType == MessageType.VIDEO ||
+            message.messageType == MessageType.SHORT_VIDEO ||
             message.messageType == MessageType.DIRECT
 
     /** Шифрует сообщение личным sender key и подписывает авторство Ed25519 +
