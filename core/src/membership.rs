@@ -286,7 +286,7 @@ impl MembershipLog {
             // Голос первого участника (self-Join) закладывает состав с нуля:
             // без этого кворум при пустом составе был бы недостижим. Подпись
             // события уже проверена до вставки в DagStore.
-            if members.is_empty()
+            if applied.is_empty()
                 && event.kind == DagEventKind::Join
                 && event.author == payload.peer_id
             {
