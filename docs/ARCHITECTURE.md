@@ -505,8 +505,12 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `7018c8c` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
-  supply chain, Android unit tests, debug и signed release.
+- CI на `28babb9` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+  supply chain core и relay, Android unit tests, debug и signed release.
+  Для relay добавлен отдельный job `Supply chain relay (audit + deny)`:
+  cargo audit и cargo deny с тем же строгим deny.toml. Локальная зависимость
+  `roy-core` закреплена версией `0.1.0` (path+version), поэтому правило
+  wildcard не отключалось; audit и bans/licenses/sources прошли.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
 

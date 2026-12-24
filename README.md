@@ -33,7 +33,7 @@ Push в `main` или pull request запускает workflow **CI**:
 - `relay-image` — сборка Docker-образа `roy-relay`, smoke-проверка и artifact `roy-relay-image`;
 - `android` — Rust toolchain с Android targets → `gradle assembleDebug` → `testDebugUnitTest` → проверка `libroy_core.so` в APK; artifact `roy-debug-apk`;
 - `android-release` — подписанный release-APK (только не-PR); artifact `roy-release-apk`;
-- `supply-chain` — cargo audit/deny.
+- `supply-chain` и `supply-chain-relay` — cargo audit/deny для core и relay.
 
 Локально не требуется ни Rust, ни Gradle, ни Android SDK.
 
