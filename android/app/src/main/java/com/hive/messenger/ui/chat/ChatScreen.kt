@@ -103,7 +103,9 @@ import com.hive.messenger.core.deriveDmKeyEcdhPair
 import com.hive.messenger.core.deriveDmKeyHybridPair
 import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
-import com.hive.messenger.core.derivePeerId
+import com.hive.messenger.core.deriveGroupPeerId
+import com.hive.messenger.dmAddress
+import com.hive.messenger.parseDmAddress
 import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.deliveryAckIsRead
 import com.hive.messenger.core.parseEpochSecret
@@ -188,8 +190,6 @@ class ChatState(
     private val micPermissionGranted: () -> Boolean = { true },
     private val groupVault: GroupVault? = null,
     private val dmStore: DirectMessageStore? = null,
-    private val dmGroupId: String = "group-1",
-    private val dmEpoch: UInt = 0u,
     private val cameraPermissionGranted: () -> Boolean = { true },
     private val identityStore: IdentityStore? = null,
     private val identityKeyPair: IdentityKeyPair? = null,
@@ -199,17 +199,17 @@ class ChatState(
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
-    /** Идентификатор текущего устройства в mesh: выводится из device-ключей
-     *  (spec §26.2 — «peer_id участника, выведенному из его device-ключей»).
-     *  Стабилен (одно устройство → один peer_id), не раскрывает приватный
-     *  ключ. Если ключей нет (identityKeyPair = null) — placeholder "me"
-     *  (обратная совместимость: чат без identity, например до генерации
-     *  ключей). */
+    /** Group-scoped peer_id этого устройства: зависит от device public key и
+     *  chatId (spec §26.2). Без ключей identity пустой — отправка fail-closed. */
     val selfPeerId: String = try {
-        identityKeyPair?.let { derivePeerId(java.nio.ByteBuffer.wrap(it.publicKey)) } ?: "me"
+        identityKeyPair?.let {
+            deriveGroupPeerId(chatId, java.nio.ByteBuffer.wrap(it.publicKey))
+        } ?: ""
     } catch (_: Exception) {
-        "me"
+        ""
     }
+    /** DM-адрес устройства — X25519 public key в hex, независим от группы. */
+    val selfDmAddress: String = identityKeyPair?.let { dmAddress(it.publicKey) } ?: ""
 
     /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
      *  ленту. Устанавливается MainActivity; null, если DM-UI не активен. */
@@ -333,6 +333,17 @@ class ChatState(
         }
     }
 
+    /** Публичные ключи партнёра по DM-адресу (hex X25519 pk). Адрес обязан
+     *  совпадать с ключом из хранилища — иначе fail-closed. */
+    private fun dmPeerKeys(address: String): PeerPublicKeys? {
+        val publicKey = parseDmAddress(address) ?: return null
+        val keys = identityStore?.getDmPeerPublicKeys(
+            java.nio.ByteBuffer.wrap(publicKey)
+        ) ?: return null
+        if (dmAddress(keys.x25519Public) != address) return null
+        return keys
+    }
+
     /** Выводит ключ пары из классического (X25519) и PQ (ML-KEM) секретов.
      *  Возвращает null, если входные секреты невалидны. */
     private fun derivePairKey(
@@ -385,7 +396,7 @@ class ChatState(
         peer: String,
     ): Pair<ByteArray?, ByteArray>? {
         val myPublic = identityKeyPair?.publicKey ?: return null
-        val cached = cachedDmSharedSecret(selfPeerId, peer)
+        val cached = cachedDmSharedSecret(selfDmAddress, peer)
         if (cached != null) {
             val key = derivePairKey(mySecret, peerKeys, cached, peer) ?: return null
             return Pair(null, key)
@@ -417,7 +428,7 @@ class ChatState(
         } catch (_: Exception) {
             return null
         }
-        saveDmSharedSecret(selfPeerId, peer, enc.sharedSecret)
+        saveDmSharedSecret(selfDmAddress, peer, enc.sharedSecret)
         val key = derivePairKey(mySecret, peerKeys, enc.sharedSecret, peer) ?: return null
         return Pair(enc.ciphertext, key)
     }
@@ -440,7 +451,7 @@ class ChatState(
     private fun pairKey(me: String, peer: String): ByteArray? {
         val mySecret = identityKeyPair?.secretKey ?: return null
         val peerKeys = try {
-            identityStore?.getPeerPublicKeys(peer)
+            dmPeerKeys(peer)
         } catch (_: Exception) {
             null
         } ?: return null
@@ -458,7 +469,7 @@ class ChatState(
         val peer = message.recipient
         val mySecret = identityKeyPair?.secretKey ?: return null
         val peerKeys = try {
-            identityStore?.getPeerPublicKeys(peer)
+            dmPeerKeys(peer)
         } catch (_: Exception) {
             null
         } ?: return null
@@ -501,7 +512,7 @@ class ChatState(
         if (frame.isEmpty()) return null
         val mySecret = identityKeyPair?.secretKey ?: return null
         val peerKeys = try {
-            identityStore?.getPeerPublicKeys(peer)
+            dmPeerKeys(peer)
         } catch (_: Exception) {
             null
         } ?: return null
@@ -520,10 +531,10 @@ class ChatState(
             } catch (_: Exception) {
                 return null
             }
-            saveDmSharedSecret(selfPeerId, peer, secret)
+            saveDmSharedSecret(selfDmAddress, peer, secret)
             key = derivePairKey(mySecret, peerKeys, secret, peer) ?: return null
         } else {
-            val secret = cachedDmSharedSecret(selfPeerId, peer) ?: return null
+            val secret = cachedDmSharedSecret(selfDmAddress, peer) ?: return null
             key = derivePairKey(mySecret, peerKeys, secret, peer) ?: return null
         }
         val bodyStart = if (hasKem) 1 + 1088 else 1
@@ -732,7 +743,7 @@ class ChatState(
     fun sendDm(peer: String, payload: ByteArray): Boolean {
         if (payload.isEmpty()) return false
         val message = try {
-            buildDirectMessage(nextMessageId(), selfPeerId, peer, payload)
+            buildDirectMessage(nextMessageId(), selfDmAddress, peer, payload)
         } catch (_: Exception) {
             return false
         }
@@ -941,6 +952,7 @@ class ChatState(
         // ключом пары (не ключом группы) — поэтому проверка DM идёт ДО
         // group-key расшифровки.
         if (raw.messageType == MessageType.DIRECT) {
+            if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
             handleIncomingDm(raw)
             return
         }
@@ -1109,7 +1121,7 @@ class ChatState(
         // Нет ключей отправителя —fail-closed: секрет не проверяем, не
         // принимаем (подмена pq_secret невозможна).
         val senderKeys = try {
-            identityStore?.getPeerPublicKeys(message.sender)
+            identityStore?.getGroupPeerPublicKeys(chatId, message.sender)
         } catch (_: Exception) {
             null
         } ?: return
@@ -1170,24 +1182,36 @@ class ChatState(
             null
         } ?: return
         val keys = parsed.publicKeys
+        if (keys.x25519Public.size != 32) return
+        // Привязка ключа к group-scoped peer_id: нельзя сохранить ключи
+        // одного устройства под чужим автором сообщения.
+        val expectedPeerId = try {
+            deriveGroupPeerId(chatId, java.nio.ByteBuffer.wrap(keys.x25519Public))
+        } catch (_: Exception) {
+            return
+        }
+        if (expectedPeerId != message.sender) return
+        val dmAddr = dmAddress(keys.x25519Public)
+        val fullKeys = PeerPublicKeys(
+            peerId = message.sender,
+            x25519Public = keys.x25519Public,
+            mlkemPublic = keys.mlkemPublic,
+            ed25519Public = keys.ed25519Public,
+            mldsaPublic = keys.mldsaPublic,
+        )
+        val dmKeys = PeerPublicKeys(
+            peerId = dmAddr,
+            x25519Public = keys.x25519Public,
+            mlkemPublic = keys.mlkemPublic,
+            ed25519Public = keys.ed25519Public,
+            mldsaPublic = keys.mldsaPublic,
+        )
         try {
-            if (keys.mlkemPublic.isEmpty()) {
-                // Старый формат v1: только X25519 (без PQ-материала).
-                store.savePeerKey(message.sender, java.nio.ByteBuffer.wrap(keys.x25519Public))
-            } else {
-                store.savePeerPublicKeys(
-                    message.sender,
-                    PeerPublicKeys(
-                        peerId = message.sender,
-                        x25519Public = keys.x25519Public,
-                        mlkemPublic = keys.mlkemPublic,
-                        ed25519Public = keys.ed25519Public,
-                        mldsaPublic = keys.mldsaPublic,
-                    ),
-                )
+            store.saveGroupPeerPublicKeys(chatId, message.sender, fullKeys)
+            store.saveDmPeerPublicKeys(dmKeys)
+            if (keys.mlkemPublic.isNotEmpty()) {
                 // Welcome-звезда (этап B / §24): у нового участника появился
-                // ML-KEM ключ — отправляем ему секрет эпохи «звездой», чтобы
-                // он мог вывести PQ-ключ группы сразу (а не ждать ротации).
+                // ML-KEM ключ — отправляем ему секрет эпохи «звездой».
                 sendEpochSecretToPeer(message.sender)
             }
         } catch (_: Exception) {
@@ -1251,7 +1275,7 @@ class ChatState(
         for (event in parsed.events) {
             if (event.groupId != parsed.groupId) continue
             val authorKeys = try {
-                identityStore?.getPeerPublicKeys(event.author)
+                identityStore?.getGroupPeerPublicKeys(chatId, event.author)
             } catch (_: Exception) {
                 null
             } ?: continue
@@ -1830,7 +1854,7 @@ class ChatState(
      *  обрабатывает в [handleEpochSecret], а не обычный DM. */
     private fun sendEpochSecretsToMembers() {
         val peers = try {
-            identityStore?.listPeers()
+            identityStore?.listGroupPeers(chatId)
         } catch (_: Exception) {
             emptyList()
         } ?: emptyList()
@@ -1861,7 +1885,7 @@ class ChatState(
         val epochSecret = creds.pqSecret
         if (epochSecret == null || epochSecret.isEmpty()) return
         val peerKeys = try {
-            identityStore?.getPeerPublicKeys(peer)
+            identityStore?.getGroupPeerPublicKeys(chatId, peer)
         } catch (_: Exception) {
             null
         } ?: return
@@ -1921,6 +1945,7 @@ class ChatState(
      *  Маршрутизация по recipient == selfPeerId: peer_id выводится из
      *  device-ключей (spec §26.2, см. selfPeerId). */
     private fun handleIncomingDm(raw: Message) {
+        if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
         val dm = try {
             tryDecryptDm(raw) ?: return
         } catch (_: Exception) {

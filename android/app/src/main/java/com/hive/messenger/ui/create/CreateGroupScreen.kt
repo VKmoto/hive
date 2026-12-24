@@ -43,6 +43,7 @@ import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.createInvite
+import com.hive.messenger.core.deriveGroupPeerId
 import com.hive.messenger.core.generateGroupEpochSecret
 import com.hive.messenger.core.generateInviteQr
 import com.hive.messenger.core.membershipPayloadFor
@@ -69,7 +70,6 @@ class CreateGroupState(
     private val vault: GroupVault? = null,
     private val identityKeyPair: IdentityKeyPair? = null,
     private val dagStore: DagStore? = null,
-    private val selfPeerId: String = "",
 ) {
     var groupName by mutableStateOf("")
     var password by mutableStateOf("")
@@ -87,13 +87,17 @@ class CreateGroupState(
         }
         val keyPair = identityKeyPair
         val dag = dagStore
-        if (vault == null || keyPair == null || dag == null || selfPeerId.isBlank()) {
+        if (vault == null || keyPair == null || dag == null) {
             error = CreateGroupError.Failed
             return
         }
         try {
             val group = Group(name, pwd)
             val groupId = group.groupId()
+            val selfPeerId = deriveGroupPeerId(
+                groupId,
+                java.nio.ByteBuffer.wrap(keyPair.publicKey),
+            )
             val invite = createInvite(group.groupId(), group.epoch())
             qrMatrix = generateInviteQr(invite)
             error = null
@@ -137,10 +141,9 @@ fun rememberCreateGroupState(
     vault: GroupVault? = null,
     identityKeyPair: IdentityKeyPair? = null,
     dagStore: DagStore? = null,
-    selfPeerId: String = "",
 ): CreateGroupState {
-    return remember(vault, identityKeyPair, dagStore, selfPeerId) {
-        CreateGroupState(vault, identityKeyPair, dagStore, selfPeerId)
+    return remember(vault, identityKeyPair, dagStore) {
+        CreateGroupState(vault, identityKeyPair, dagStore)
     }
 }
 

@@ -283,6 +283,133 @@ impl IdentityStore {
         Ok(peers)
     }
 
+    /// Сохраняет публичные ключи участника в области группы (peer_id теперь
+    /// group-scoped). Старая таблица `peer_keys` не используется новыми
+    /// вызовами.
+    pub fn save_group_peer_public_keys(
+        &self,
+        group_id: &str,
+        peer_id: &str,
+        keys: PeerPublicKeys,
+    ) -> Result<(), IdentityStoreError> {
+        if group_id.is_empty() || peer_id.is_empty() || keys.x25519_public.len() != 32 {
+            return Err(IdentityStoreError::Database(
+                "invalid group peer keys".to_owned(),
+            ));
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO group_peer_keys
+             (group_id, peer_id, public_key, mlkem_public, ed25519_public, mldsa_public)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                group_id,
+                peer_id,
+                keys.x25519_public,
+                keys.mlkem_public,
+                keys.ed25519_public,
+                keys.mldsa_public
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Возвращает ключи участника `peer_id` в группе `group_id`.
+    pub fn get_group_peer_public_keys(
+        &self,
+        group_id: &str,
+        peer_id: &str,
+    ) -> Result<Option<PeerPublicKeys>, IdentityStoreError> {
+        let conn = self.lock()?;
+        let result: Result<PeerPublicKeys, rusqlite::Error> = conn.query_row(
+            "SELECT public_key, mlkem_public, ed25519_public, mldsa_public
+             FROM group_peer_keys WHERE group_id = ?1 AND peer_id = ?2",
+            params![group_id, peer_id],
+            |row| {
+                Ok(PeerPublicKeys {
+                    peer_id: peer_id.to_owned(),
+                    x25519_public: row.get(0)?,
+                    mlkem_public: row.get(1)?,
+                    ed25519_public: row.get(2)?,
+                    mldsa_public: row.get(3)?,
+                })
+            },
+        );
+        match result {
+            Ok(keys) => Ok(Some(keys)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
+        }
+    }
+
+    /// Возвращает group-scoped peer_id участников этой группы.
+    pub fn list_group_peers(&self, group_id: &str) -> Result<Vec<String>, IdentityStoreError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT peer_id FROM group_peer_keys WHERE group_id = ?1 ORDER BY peer_id",
+        )?;
+        let rows = stmt.query_map(params![group_id], |row| row.get::<_, String>(0))?;
+        let mut peers = Vec::new();
+        for row in rows {
+            peers.push(row?);
+        }
+        Ok(peers)
+    }
+
+    /// Сохраняет публичные ключи устройства для DM-адресации по X25519 pk.
+    pub fn save_dm_peer_public_keys(&self, keys: PeerPublicKeys) -> Result<(), IdentityStoreError> {
+        if keys.x25519_public.len() != 32 {
+            return Err(IdentityStoreError::Database(
+                "invalid DM public key length".to_owned(),
+            ));
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO dm_peer_keys
+             (x25519_public, mlkem_public, ed25519_public, mldsa_public)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                keys.x25519_public,
+                keys.mlkem_public,
+                keys.ed25519_public,
+                keys.mldsa_public
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Находит публичные ключи устройства по X25519 pk для DM.
+    pub fn get_dm_peer_public_keys(
+        &self,
+        x25519_public: &[u8],
+    ) -> Result<Option<PeerPublicKeys>, IdentityStoreError> {
+        if x25519_public.len() != 32 {
+            return Ok(None);
+        }
+        let conn = self.lock()?;
+        let result: Result<PeerPublicKeys, rusqlite::Error> = conn.query_row(
+            "SELECT x25519_public, mlkem_public, ed25519_public, mldsa_public
+             FROM dm_peer_keys WHERE x25519_public = ?1",
+            params![x25519_public],
+            |row| {
+                let public_key: Vec<u8> = row.get(0)?;
+                let peer_id = public_key.iter().map(|b| format!("{b:02x}")).collect();
+                Ok(PeerPublicKeys {
+                    peer_id,
+                    x25519_public: public_key,
+                    mlkem_public: row.get(1)?,
+                    ed25519_public: row.get(2)?,
+                    mldsa_public: row.get(3)?,
+                })
+            },
+        );
+        match result {
+            Ok(keys) => Ok(Some(keys)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IdentityStoreError::Database(e.to_string())),
+        }
+    }
+
     /// Сохраняет KEM-секрет пары (этап B): participant_a/participant_b →
     /// зашифрованный blob (ML-KEM общий секрет, nonce || ciphertext ||
     /// tag, шифруется Android Keystore на стороне клиента).
@@ -435,6 +562,30 @@ impl IdentityStore {
                 )?;
             }
         }
+        // Группо-зависимые публичные ключи участников и глобальный (по
+        // X25519 pk) справочник устройств для DM. Старая таблица peer_keys
+        // выше сохранена только для переходной совместимости.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS group_peer_keys (
+                group_id TEXT NOT NULL,
+                peer_id TEXT NOT NULL,
+                public_key BLOB NOT NULL,
+                mlkem_public BLOB NOT NULL,
+                ed25519_public BLOB NOT NULL,
+                mldsa_public BLOB NOT NULL,
+                PRIMARY KEY (group_id, peer_id)
+             )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS dm_peer_keys (
+                x25519_public BLOB PRIMARY KEY,
+                mlkem_public BLOB NOT NULL,
+                ed25519_public BLOB NOT NULL,
+                mldsa_public BLOB NOT NULL
+             )",
+            [],
+        )?;
         // KEM-секреты пар DM (этап B): упорядоченная пара участников →
         // зашифрованный ML-KEM общий секрет (Keystore на стороне клиента).
         conn.execute(
@@ -591,5 +742,62 @@ mod tests {
             .get_dm_shared_secret("alice", "bob")
             .expect("get")
             .is_none());
+    }
+
+    #[test]
+    fn group_peer_keys_are_isolated_per_group() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        store
+            .save_group_peer_public_keys("g1", "peer-1", peer_keys())
+            .expect("save g1");
+        let mut other = peer_keys();
+        other.x25519_public = vec![9u8; 32];
+        store
+            .save_group_peer_public_keys("g2", "peer-1", other.clone())
+            .expect("save g2");
+        assert_eq!(
+            store.get_group_peer_public_keys("g1", "peer-1").expect("g1"),
+            Some(peer_keys())
+        );
+        assert_eq!(
+            store.get_group_peer_public_keys("g2", "peer-1").expect("g2"),
+            Some(other)
+        );
+        assert!(store
+            .get_group_peer_public_keys("g1", "unknown")
+            .expect("missing")
+            .is_none());
+        assert_eq!(store.list_group_peers("g1").expect("list"), vec!["peer-1"]);
+        assert!(store.list_group_peers("g3").expect("empty").is_empty());
+        assert!(store
+            .save_group_peer_public_keys("", "peer", peer_keys())
+            .is_err());
+        let mut short = peer_keys();
+        short.x25519_public = vec![1u8; 16];
+        assert!(store
+            .save_group_peer_public_keys("g1", "peer", short)
+            .is_err());
+    }
+
+    #[test]
+    fn dm_peer_keys_are_found_by_x25519_public_key() {
+        let store = IdentityStore::open(":memory:").expect("open");
+        let keys = peer_keys();
+        store.save_dm_peer_public_keys(keys.clone()).expect("save");
+        let loaded = store
+            .get_dm_peer_public_keys(&[1u8; 32])
+            .expect("get")
+            .expect("present");
+        assert_eq!(loaded.x25519_public, keys.x25519_public);
+        assert_eq!(loaded.mlkem_public, keys.mlkem_public);
+        assert_eq!(loaded.peer_id, "01".repeat(32));
+        assert!(store
+            .get_dm_peer_public_keys(&[7u8; 32])
+            .expect("missing")
+            .is_none());
+        assert!(store.get_dm_peer_public_keys(&[1u8; 16]).expect("short").is_none());
+        let mut short = keys;
+        short.x25519_public = vec![1u8; 16];
+        assert!(store.save_dm_peer_public_keys(short).is_err());
     }
 }

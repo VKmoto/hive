@@ -71,7 +71,6 @@ import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.MembershipLog
-import com.hive.messenger.core.derivePeerId
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
 import com.hive.messenger.core.generateMlDsaKeypair
@@ -181,15 +180,10 @@ fun RoyApp() {
         }
     }
 
-    // Peer_id устройства: выводится из device-ключей (spec §26.2). Стабилен
-    // (одно устройство → один peer_id), используется как sender/author в
-    // сообщениях и DAG-событиях. Placeholder "me" — если ключей нет.
-    val selfPeerId = remember(identityKeyPair) {
-        try {
-            identityKeyPair?.let { derivePeerId(java.nio.ByteBuffer.wrap(it.publicKey)) } ?: "me"
-        } catch (_: Exception) {
-            "me"
-        }
+    // DM-адрес — X25519 public key устройства в hex, не зависит от группы.
+    // Group-scoped peer_id вычисляется внутри ChatState по chatId.
+    val selfDmAddress = remember(identityKeyPair) {
+        identityKeyPair?.let { dmAddress(it.publicKey) } ?: ""
     }
 
     // Хранилище личных сообщений (DM, spec §7): отдельная сущность,
@@ -278,7 +272,7 @@ fun RoyApp() {
     var showJoinGroup by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
-    val chatsState = rememberChatsState(storage, dmStore, selfPeerId)
+    val chatsState = rememberChatsState(storage, dmStore, selfDmAddress)
 
     // Разрешение на микрофон (голосовые заметки, spec §4.1). Запрашивается
     // при старте; голосовая запись недоступна без него. Объявлено до
@@ -344,15 +338,13 @@ fun RoyApp() {
         groupVault,
         identityKeyPair = identityKeyPair,
         dagStore = dagStore,
-        selfPeerId = selfPeerId,
     )
     val joinGroupState = rememberJoinGroupState(
         groupVault,
-        selfPeerId,
         identityKeyPair = identityKeyPair,
         dagStore = dagStore,
     )
-    val dmState = rememberDmState(dmStore, selfPeerId, identityKeyPair)
+    val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair)
     val settingsState = rememberSettingsState(outbox)
 
     // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState

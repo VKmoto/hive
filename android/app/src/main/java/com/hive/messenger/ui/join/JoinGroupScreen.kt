@@ -52,6 +52,7 @@ import com.hive.messenger.core.DagEventKind
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildDagEvent
+import com.hive.messenger.core.deriveGroupPeerId
 import com.hive.messenger.core.membershipPayloadFor
 import java.util.concurrent.Executors
 
@@ -75,7 +76,6 @@ enum class JoinErrorKind {
  */
 class JoinGroupState(
     private val vault: GroupVault? = null,
-    private val selfPeerId: String = "",
     private val identityKeyPair: IdentityKeyPair? = null,
     private val dagStore: DagStore? = null,
 ) {
@@ -94,7 +94,16 @@ class JoinGroupState(
         }
         val keyPair = identityKeyPair
         val dag = dagStore
-        if (vault == null || keyPair == null || dag == null || selfPeerId.isBlank()) {
+        if (vault == null || keyPair == null || dag == null) {
+            error = JoinErrorKind.Failed
+            return error
+        }
+        val selfPeerId = try {
+            deriveGroupPeerId(
+                inv.groupId,
+                java.nio.ByteBuffer.wrap(keyPair.publicKey),
+            )
+        } catch (_: Exception) {
             error = JoinErrorKind.Failed
             return error
         }
@@ -150,12 +159,11 @@ class JoinGroupState(
 @Composable
 fun rememberJoinGroupState(
     vault: GroupVault? = null,
-    selfPeerId: String = "",
     identityKeyPair: IdentityKeyPair? = null,
     dagStore: DagStore? = null,
 ): JoinGroupState {
-    return remember(vault, selfPeerId, identityKeyPair, dagStore) {
-        JoinGroupState(vault, selfPeerId, identityKeyPair, dagStore)
+    return remember(vault, identityKeyPair, dagStore) {
+        JoinGroupState(vault, identityKeyPair, dagStore)
     }
 }
 
