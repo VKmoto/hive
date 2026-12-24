@@ -193,9 +193,6 @@ pub fn public_keys_from_identity(keypair: &IdentityKeyPair) -> PublicKeys {
 /// Префикс домена для вывода peer_id (domain separation: peer_id не
 /// пересекается с другими хеш-материалами проекта).
 const PEER_ID_PREFIX: &[u8] = b"roy-peer-id-v2";
-/// Устаревший глобальный домен: оставлен только для совместимости
-/// промежуточной миграции клиента; новые group-пути его не используют.
-const LEGACY_PEER_ID_PREFIX: &[u8] = b"roy-peer-id-v1";
 
 /// Выводит стабильный `peer_id` устройства **внутри группы** из его
 /// device-ключей и идентификатора группы (spec §26.2: peer_id scoped к
@@ -231,25 +228,6 @@ pub fn derive_group_peer_id(group_id: &str, x25519_public: &[u8]) -> Result<Stri
     material.extend_from_slice(PEER_ID_PREFIX);
     material.extend_from_slice(&group_len);
     material.extend_from_slice(group_id.as_bytes());
-    material.extend_from_slice(x25519_public);
-    let digest = Sha256::digest(&material);
-    Ok(digest.iter().fold(String::new(), |mut acc, b| {
-        use std::fmt::Write;
-        let _ = write!(acc, "{b:02x}");
-        acc
-    }))
-}
-
-/// Устаревший глобальный peer_id для ещё не мигрировавших DM/UI-путей.
-/// Цель — полностью удалить после перевода всех вызовов на
-/// [`derive_group_peer_id`] и X25519-адресацию DM.
-#[uniffi::export]
-pub fn derive_peer_id(x25519_public: &[u8]) -> Result<String, CryptoError> {
-    if x25519_public.len() != KEY_LEN {
-        return Err(CryptoError::KeyDerivation);
-    }
-    let mut material = Vec::with_capacity(LEGACY_PEER_ID_PREFIX.len() + KEY_LEN);
-    material.extend_from_slice(LEGACY_PEER_ID_PREFIX);
     material.extend_from_slice(x25519_public);
     let digest = Sha256::digest(&material);
     Ok(digest.iter().fold(String::new(), |mut acc, b| {
@@ -403,63 +381,6 @@ pub fn derive_dm_key_hybrid_pair(
     // PBKDF2 с итерациями=1: вход — cryptographically случайные секреты
     // (ECDH + ML-KEM), итерации только смешивают salt.
     Ok(pbkdf2_hmac_array::<Sha256, 32>(&material, &salt, DM_KEY_PBKDF2_ROUNDS).to_vec())
-}
-
-/// Устаревший DM-ключ с солью группы/эпохи. Оставлен только для
-/// совместимости текущего клиента до перехода на
-/// [`derive_dm_key_ecdh_pair`]; новые вызовы использовать этот вариант не
-/// должны.
-#[uniffi::export]
-pub fn derive_dm_key_ecdh(
-    shared_secret: &[u8],
-    group_id: &str,
-    epoch: u32,
-    peer_a: &str,
-    peer_b: &str,
-) -> Result<Vec<u8>, CryptoError> {
-    if shared_secret.len() != KEY_LEN {
-        return Err(CryptoError::KeyDerivation);
-    }
-    let (first, second) = if peer_a <= peer_b {
-        (peer_a, peer_b)
-    } else {
-        (peer_b, peer_a)
-    };
-    let salt = format!("roy-dm-ecdh-v1:{group_id}:{epoch}:{first}\u{1}{second}");
-    Ok(
-        pbkdf2_hmac_array::<Sha256, 32>(shared_secret, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS)
-            .to_vec(),
-    )
-}
-
-/// Устаревший гибридный DM-ключ с солью группы/эпохи. Оставлен только для
-/// совместимости текущего клиента до перехода на
-/// [`derive_dm_key_hybrid_pair`].
-#[uniffi::export]
-pub fn derive_dm_key_hybrid(
-    classical_secret: &[u8],
-    pq_secret: &[u8],
-    group_id: &str,
-    epoch: u32,
-    peer_a: &str,
-    peer_b: &str,
-) -> Result<Vec<u8>, CryptoError> {
-    if classical_secret.len() != KEY_LEN {
-        return Err(CryptoError::KeyDerivation);
-    }
-    if pq_secret.len() != KEY_LEN {
-        return Err(CryptoError::KeyDerivation);
-    }
-    let (first, second) = if peer_a <= peer_b {
-        (peer_a, peer_b)
-    } else {
-        (peer_b, peer_a)
-    };
-    let salt = format!("roy-dm-hybrid-v1:{group_id}:{epoch}:{first}\u{1}{second}");
-    let mut material = Vec::with_capacity(2 * KEY_LEN);
-    material.extend_from_slice(classical_secret);
-    material.extend_from_slice(pq_secret);
-    Ok(pbkdf2_hmac_array::<Sha256, 32>(&material, salt.as_bytes(), DM_KEY_PBKDF2_ROUNDS).to_vec())
 }
 
 /// Строит payload служебного сообщения `public_key_exchange` формата **v2**

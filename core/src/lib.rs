@@ -52,10 +52,10 @@ pub use groups::{
     QrMatrix,
 };
 pub use identity::{
-    build_public_key_exchange_payload_v2, derive_dm_key_ecdh, derive_dm_key_ecdh_pair,
-    derive_dm_key_hybrid, derive_dm_key_hybrid_pair, derive_group_peer_id, derive_peer_id,
-    derive_shared_secret, generate_identity_keypair, parse_public_key_exchange,
-    public_keys_from_identity, IdentityKeyPair, ParsedPublicKeyExchange, PublicKeys,
+    build_public_key_exchange_payload_v2, derive_dm_key_ecdh_pair, derive_dm_key_hybrid_pair,
+    derive_group_peer_id, derive_shared_secret, generate_identity_keypair,
+    parse_public_key_exchange, public_keys_from_identity, IdentityKeyPair,
+    ParsedPublicKeyExchange, PublicKeys,
 };
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};

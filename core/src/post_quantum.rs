@@ -30,7 +30,7 @@
 //! ## Гибридный общий секрет DM
 //!
 //! Общий секрет DM строится из **классического** и **постквантового**
-//! ECDH/KEM-секретов (см. [`crate::identity::derive_dm_key_hybrid`]):
+//! ECDH/KEM-секретов (см. [`crate::identity::derive_dm_key_hybrid_pair`]):
 //!
 //! ```text
 //! classical = X25519(my_x25519_secret, peer_x25519_public)   // 32 байта
