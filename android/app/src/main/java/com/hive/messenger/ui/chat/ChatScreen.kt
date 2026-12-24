@@ -877,20 +877,26 @@ class ChatState(
         // Очередь store-and-forward (spec §5.1): push с явными событиями
         // drop_oldest; молчаливое удаление запрещено. PersistentOutbox.push
         // может бросить исключение (uniffi Result → throws).
-        try {
-            val dropped = outbox.push(encrypted)
-            if (dropped.isNotEmpty()) {
-                dropNotice = dropped.first()
-            }
+        var queueFailed = false
+        val dropped = try {
+            outbox.push(encrypted)
         } catch (_: Exception) {
-            // Ошибка записи очереди — сообщение не потеряно (осталось в
-            // ленте как исходящее), но не будет отправлено. Этап 1: допустимо.
-            return false
+            queueFailed = true
+            emptyList()
+        }
+        val ownDropped = dropped.any { it.messageId == message.id }
+        if (dropped.isNotEmpty()) {
+            dropNotice = dropped.first()
+        }
+        val initialStatus = if (queueFailed || ownDropped) {
+            DeliveryStatus.FAILED
+        } else {
+            DeliveryStatus.SENT
         }
         // Сообщение сразу в ленте (исходящее) — статус доставки появится
         // позже (этап 2: delivered_to). В ленту сохраняем ОРИГИНАЛ (открытый
         // payload), а не зашифрованный — UI показывает текст пользователю.
-        storage.insert(message, Direction.OUT, chatId, nowSec.toULong(), DeliveryStatus.SENT)
+        storage.insert(message, Direction.OUT, chatId, nowSec.toULong(), initialStatus)
         messages.value = messages.value + StoredMessage(
             id = message.id,
             sender = message.sender,
@@ -903,8 +909,9 @@ class ChatState(
             direction = Direction.OUT,
             chatId = chatId,
             createdAt = nowSec.toULong(),
-            deliveryStatus = DeliveryStatus.SENT,
+            deliveryStatus = initialStatus,
         )
+        if (queueFailed || ownDropped) return false
         drain()
         return true
     }
@@ -994,12 +1001,22 @@ class ChatState(
         } catch (_: Exception) {
             return false
         }
-        try {
-            val dropped = outbox.push(encrypted)
-            if (dropped.isNotEmpty()) {
-                dropNotice = dropped.first()
-            }
+        var queueFailed = false
+        val dropped = try {
+            outbox.push(encrypted)
         } catch (_: Exception) {
+            queueFailed = true
+            emptyList()
+        }
+        if (dropped.isNotEmpty()) {
+            dropNotice = dropped.first()
+        }
+        if (queueFailed || dropped.any { it.messageId == message.id }) {
+            try {
+                dmStore?.setDeliveryStatus(message.id, DeliveryStatus.FAILED)
+            } catch (_: Exception) {
+                // Локальная запись DM уже могла отсутствовать.
+            }
             return false
         }
         drain()
@@ -1100,6 +1117,7 @@ class ChatState(
                     } catch (_: Exception) {
                         // Требование без записи безвредно и будет перезаписано.
                     }
+                    markUndelivered(event.messageId)
                 }
                 dropNotice = expired.first()
             }
@@ -1465,6 +1483,28 @@ class ChatState(
             dmStore?.setDeliveryStatus(messageId, newStatus)
         } catch (_: Exception) {
             // DM не найден в хранилище — тихий пропуск.
+        }
+    }
+
+    /** Терминальная локальная ошибка (TTL/очередь): сообщение больше не
+     *  будет отправляться; UI показывает явный статус вместо ✓. */
+    private fun markUndelivered(messageId: String) {
+        try {
+            storage.setDeliveryStatus(messageId, DeliveryStatus.FAILED)
+        } catch (_: Exception) {
+            // Возможно, это DM.
+        }
+        messages.value = messages.value.map { stored ->
+            if (stored.id == messageId) {
+                stored.copy(deliveryStatus = DeliveryStatus.FAILED)
+            } else {
+                stored
+            }
+        }
+        try {
+            dmStore?.setDeliveryStatus(messageId, DeliveryStatus.FAILED)
+        } catch (_: Exception) {
+            // DM не найден — тихий пропуск.
         }
     }
 
@@ -3205,6 +3245,7 @@ private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
         com.hive.messenger.core.DeliveryStatus.SENT -> "✓"
         com.hive.messenger.core.DeliveryStatus.DELIVERED -> "✓✓"
         com.hive.messenger.core.DeliveryStatus.READ -> "✓✓"
+        com.hive.messenger.core.DeliveryStatus.FAILED -> "!"
     }
     val color = when (status) {
         com.hive.messenger.core.DeliveryStatus.SENT ->
@@ -3213,6 +3254,8 @@ private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
             MaterialTheme.colorScheme.onSurfaceVariant
         com.hive.messenger.core.DeliveryStatus.READ ->
             MaterialTheme.colorScheme.primary
+        com.hive.messenger.core.DeliveryStatus.FAILED ->
+            MaterialTheme.colorScheme.error
     }
     Text(
         text = text,

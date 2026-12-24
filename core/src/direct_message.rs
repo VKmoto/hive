@@ -365,6 +365,7 @@ fn delivery_status_code(status: DeliveryStatus) -> i64 {
         DeliveryStatus::Sent => 0,
         DeliveryStatus::Delivered => 1,
         DeliveryStatus::Read => 2,
+        DeliveryStatus::Failed => 3,
     }
 }
 
@@ -373,7 +374,8 @@ fn delivery_status_from_code(code: i64) -> DeliveryStatus {
     match code {
         0 => DeliveryStatus::Sent,
         1 => DeliveryStatus::Delivered,
-        _ => DeliveryStatus::Read,
+        2 => DeliveryStatus::Read,
+        _ => DeliveryStatus::Failed,
     }
 }
 

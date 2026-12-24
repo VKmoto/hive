@@ -291,9 +291,18 @@ private fun DmBubble(
                 if (isOutgoing) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (message.deliveryStatus == DeliveryStatus.DELIVERED) "✓✓" else "✓",
+                        text = when (message.deliveryStatus) {
+                            DeliveryStatus.READ -> "✓✓"
+                            DeliveryStatus.DELIVERED -> "✓✓"
+                            DeliveryStatus.FAILED -> "!"
+                            DeliveryStatus.SENT -> "✓"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.7f),
+                        color = if (message.deliveryStatus == DeliveryStatus.FAILED) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            contentColor.copy(alpha = 0.7f)
+                        },
                     )
                 }
             }

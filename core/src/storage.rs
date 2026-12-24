@@ -137,6 +137,7 @@ impl Storage {
             DeliveryStatus::Sent => 0_u8,
             DeliveryStatus::Delivered => 1_u8,
             DeliveryStatus::Read => 2_u8,
+            DeliveryStatus::Failed => 3_u8,
         };
         conn.execute(
             "INSERT OR REPLACE INTO messages (
@@ -220,7 +221,8 @@ impl Storage {
                 delivery_status: match status_u8 {
                     0 => DeliveryStatus::Sent,
                     1 => DeliveryStatus::Delivered,
-                    _ => DeliveryStatus::Read,
+                    2 => DeliveryStatus::Read,
+                    _ => DeliveryStatus::Failed,
                 },
             })
         })?;
@@ -266,6 +268,7 @@ impl Storage {
             DeliveryStatus::Sent => 0_u8,
             DeliveryStatus::Delivered => 1_u8,
             DeliveryStatus::Read => 2_u8,
+            DeliveryStatus::Failed => 3_u8,
         };
         let changed = conn.execute(
             "UPDATE messages SET delivery_status = ?1 WHERE id = ?2",
