@@ -471,10 +471,7 @@ mod tests {
     #[test]
     fn relay_device_id_is_x25519_hex() {
         let public = [0xAB_u8; 32];
-        assert_eq!(
-            relay_device_id(&public).expect("id"),
-            "ab".repeat(32)
-        );
+        assert_eq!(relay_device_id(&public).expect("id"), "ab".repeat(32));
         assert!(relay_device_id(&[0_u8; 31]).is_err());
     }
 }

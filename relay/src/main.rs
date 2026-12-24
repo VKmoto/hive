@@ -223,7 +223,9 @@ fn handle_command(
         "publish" => {
             let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
             validate_topic(&topic)?;
-            let payload = command.payload.ok_or_else(|| "payload missing".to_string())?;
+            let payload = command
+                .payload
+                .ok_or_else(|| "payload missing".to_string())?;
             let raw = b64decode(&payload)?;
             if raw.is_empty() || raw.len() > 196_608 {
                 return Err("relay payload size out of bounds".to_string());
@@ -234,12 +236,13 @@ fn handle_command(
                 payload: &payload,
             })
             .map_err(|_| "forward serialization failed".to_string())?;
-            let frame = pad_internet_frame(&forwarded)
-                .map_err(|_| "forward padding failed".to_string())?;
-            let delivered = hub
-                .lock()
-                .map_err(|_| "hub poisoned".to_string())?
-                .publish(connection_id, &topic, frame);
+            let frame =
+                pad_internet_frame(&forwarded).map_err(|_| "forward padding failed".to_string())?;
+            let delivered = hub.lock().map_err(|_| "hub poisoned".to_string())?.publish(
+                connection_id,
+                &topic,
+                frame,
+            );
             Ok(Some(ack("published", Some(&topic), Some(delivered))?))
         }
         _ => Err("unknown command".to_string()),
@@ -268,11 +271,7 @@ async fn handle_connection(
         nonce: &nonce_b64,
     })
     .unwrap_or_default();
-    if write
-        .send(Message::Text(challenge.into()))
-        .await
-        .is_err()
-    {
+    if write.send(Message::Text(challenge.into())).await.is_err() {
         return;
     }
 
@@ -365,7 +364,9 @@ fn loopback_listen_address(value: &str) -> Result<SocketAddr, String> {
         .parse()
         .map_err(|_| "listen must be an IP:port socket address".to_string())?;
     if !parsed.ip().is_loopback() {
-        return Err("plain WebSocket relay may listen only on loopback; TLS terminates on Nginx".into());
+        return Err(
+            "plain WebSocket relay may listen only on loopback; TLS terminates on Nginx".into(),
+        );
     }
     Ok(parsed)
 }
