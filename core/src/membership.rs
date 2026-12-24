@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
-use crate::dag::{DagError, DagEvent, DagEventKind, DagStore};
+use crate::dag::{DagError, DagEventKind, DagStore};
 use crate::types::PeerId;
 
 /// Payload membership-события: peer_id участника, которого добавляет/убирает
@@ -369,13 +369,16 @@ impl MembershipLog {
 
 /// Является ли kind membership-событием (join/leave/remove).
 fn is_membership_kind(kind: DagEventKind) -> bool {
-    matches!(kind, DagEventKind::Join | DagEventKind::Leave | DagEventKind::Remove)
+    matches!(
+        kind,
+        DagEventKind::Join | DagEventKind::Leave | DagEventKind::Remove
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dag::{build_dag_event, DagEventInput};
+    use crate::dag::{build_dag_event, DagEvent, DagEventInput};
 
     fn signing_key(seed: u8) -> Vec<u8> {
         [seed; 32].to_vec()
