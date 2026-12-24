@@ -120,7 +120,6 @@ import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
 import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
-import com.hive.messenger.core.DagEventKind
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.buildDagSyncMessage
 import com.hive.messenger.core.parseDagSync
@@ -1254,29 +1253,12 @@ class ChatState(
             } catch (_: Exception) {
                 // Ошибка вставки (дубликат, БД) — пропускаем.
             }
-            // Голосуем за membership-события (этап 17): валидное событие
-            // с kind ∈ {Join, Leave, Remove} — голос «за» применение.
-            // Кворум majority применяется в applyPendingMembers.
-            if (isMembershipKind(event.kind)) {
-                try {
-                    membershipLog?.voteApprove(event.eventId, selfPeerId)
-                } catch (_: Exception) {
-                    // Ошибка БД голосов — пропускаем (голос не зарегистрирован).
-                }
-            }
         }
         // Применяем membership-события с кворумом и обновляем состав (этап 17).
         applyPendingMembers()
         // Обмен манифестами при контакте: отправляем свой манифест в ответ,
         // чтобы отправитель синхронизировался с нами (анти-entropy).
         sendDagManifest()
-    }
-
-    /** Является ли kind membership-событием (Join/Leave/Remove) — этап 17.
-     *  uniffi EnumTemplate: flat enum → Kotlin enum class; варианты в
-     *  SHOUTY_SNAKE_CASE. */
-    private fun isMembershipKind(kind: DagEventKind): Boolean {
-        return kind == DagEventKind.JOIN || kind == DagEventKind.LEAVE || kind == DagEventKind.REMOVE
     }
 
     /** Применяет membership-события с кворумом majority и обновляет состав

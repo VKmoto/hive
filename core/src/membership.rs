@@ -11,11 +11,13 @@
 //! ## Кворум majority (spec §23.10, пункт 2)
 //!
 //! Membership-событие **применяется** к составу группы только при кворуме
-//! большинства: больше половины **текущих** участников группы проголосовали
-//! «за» (`membership_votes` — таблица ack-ов event_id × peer_id). Голоса
-//! собираются через mesh (каждый участник, получив событие с валидной
-//! подписью, голосует). Это защищает от раздельного применения конкурентных
-//! событий (split-brain) и от навязывания состава Minor-группой.
+//! большинства действующих участников, кроме объекта голосования. Голоса
+//! хранятся в `membership_votes` (event_id × peer_id); голоса посторонних
+//! и объекта не учитываются. Автоматическое одобрение каждого полученного
+//! события недопустимо: клиент должен собрать явные голоса участников.
+//!
+//! Первый участник закладывает состав self-Join-событием (payload.peer_id
+//! совпадает с подписантом). Дальнейшие изменения состава требуют кворума.
 //!
 //! ## Детерминизм применения
 //!
@@ -242,9 +244,30 @@ impl MembershipLog {
             let Ok(payload) = decode_membership_payload(&event.payload) else {
                 continue;
             };
-            // Кворум majority: approve > members.len() / 2.
-            let approve = self.approve_count(&event.event_id)?;
-            let quota = members.len() as u64 / 2 + 1;
+            // Голос первого участника (self-Join) закладывает состав с нуля:
+            // без этого кворум при пустом составе был бы недостижим. Подпись
+            // события уже проверена до вставки в DagStore.
+            if members.is_empty()
+                && event.kind == DagEventKind::Join
+                && event.author == payload.peer_id
+            {
+                members.insert(payload.peer_id);
+                applied.insert(event.event_id.clone());
+                self.mark_applied(group_id, &event.event_id)?;
+                continue;
+            }
+            // Кворум majority: голоса только действующих участников, кроме
+            // объекта голосования. Голоса посторонних не учитываются.
+            let eligible = members
+                .iter()
+                .filter(|member| **member != payload.peer_id)
+                .count() as u64;
+            let approvers = self.approver_ids(&event.event_id)?;
+            let approve = members
+                .iter()
+                .filter(|member| **member != payload.peer_id && approvers.contains(*member))
+                .count() as u64;
+            let quota = eligible / 2 + 1;
             if approve < quota {
                 continue; // ещё нет кворума — событие остаётся pending.
             }
@@ -329,33 +352,45 @@ impl MembershipLog {
 
     /// Загружает состояние состава из БД (применённые события + members).
     fn load_state(&self, group_id: &str) -> Result<MembershipState, MembershipError> {
-        let conn = self.lock()?;
-        // Members: пересчёт из applied-событий (детерминированно).
+        let mut applied: Vec<String> = {
+            let conn = self.lock()?;
+            let mut stmt = conn.prepare(
+                "SELECT event_id FROM membership_applied
+                 WHERE group_id = ?1 ORDER BY event_id ASC",
+            )?;
+            let rows = stmt.query_map(params![group_id], |row| row.get::<_, String>(0))?;
+            let mut ids = Vec::new();
+            for row in rows {
+                ids.push(row?);
+            }
+            ids
+        };
+        applied.sort();
+        let applied_set: HashSet<&str> = applied.iter().map(String::as_str).collect();
+        // Members пересчитываются в порядке причинности DAG, а не по
+        // алфавиту event_id: join и последующий leave не коммутируют.
+        let ordered = self.dag.topological_order(group_id)?;
+        let Some(events) = ordered else {
+            return Err(MembershipError::Database(
+                "DAG contains a cycle".to_owned(),
+            ));
+        };
         let mut members: HashSet<PeerId> = HashSet::new();
-        let mut applied: Vec<String> = Vec::new();
-        let mut stmt = conn.prepare(
-            "SELECT event_id FROM membership_applied
-             WHERE group_id = ?1 ORDER BY event_id ASC",
-        )?;
-        let rows = stmt.query_map(params![group_id], |row| row.get::<_, String>(0))?;
-        for row in rows {
-            let event_id = row?;
-            applied.push(event_id.clone());
-            // Достаём событие из DAG, чтобы вычислить эффект.
-            if let Ok(Some(event)) = self.dag.get(&event_id) {
-                if is_membership_kind(event.kind) {
-                    if let Ok(payload) = decode_membership_payload(&event.payload) {
-                        match event.kind {
-                            DagEventKind::Join => {
-                                members.insert(payload.peer_id);
-                            }
-                            DagEventKind::Leave | DagEventKind::Remove => {
-                                members.remove(&payload.peer_id);
-                            }
-                            _ => {}
-                        }
-                    }
+        for event in events {
+            if !applied_set.contains(event.event_id.as_str()) || !is_membership_kind(event.kind) {
+                continue;
+            }
+            let Ok(payload) = decode_membership_payload(&event.payload) else {
+                continue;
+            };
+            match event.kind {
+                DagEventKind::Join => {
+                    members.insert(payload.peer_id);
                 }
+                DagEventKind::Leave | DagEventKind::Remove => {
+                    members.remove(&payload.peer_id);
+                }
+                _ => {}
             }
         }
         let mut member_vec: Vec<PeerId> = members.into_iter().collect();
@@ -364,6 +399,21 @@ impl MembershipLog {
             members: member_vec,
             applied_events: applied,
         })
+    }
+
+    /// Множество участников, проголосовавших «за» событие.
+    fn approver_ids(&self, event_id: &str) -> Result<HashSet<PeerId>, MembershipError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT peer_id FROM membership_votes
+             WHERE event_id = ?1 AND approve = 1",
+        )?;
+        let rows = stmt.query_map(params![event_id], |row| row.get::<_, String>(0))?;
+        let mut approvers = HashSet::new();
+        for row in rows {
+            approvers.insert(row?);
+        }
+        Ok(approvers)
     }
 }
 
@@ -417,6 +467,14 @@ mod tests {
         MembershipLog::open(":memory:", ":memory:").expect("open log")
     }
 
+    fn bootstrap_alice(log: &Arc<MembershipLog>, group: &str) -> DagEvent {
+        let dag = log.dag_store();
+        let genesis = make_event(&dag, group, DagEventKind::Join, "alice", "alice", 1, 1);
+        let state = log.apply_pending(group).expect("bootstrap");
+        assert_eq!(state.members, vec!["alice".to_owned()]);
+        genesis
+    }
+
     #[test]
     fn membership_payload_roundtrip() {
         let payload = MembershipPayload {
@@ -431,9 +489,11 @@ mod tests {
     fn join_applied_with_majority() {
         let log = open_log();
         let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 1, 1);
-        // Кворум: 2 из 3 участников голосуют «за».
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
+        // Голос alice (действующий участник) — кворум; голос carol
+        // (посторонняя) не учитывается.
         log.vote_approve(&join.event_id, "alice").expect("vote");
         log.vote_approve(&join.event_id, "carol").expect("vote");
 
@@ -446,33 +506,30 @@ mod tests {
     fn join_not_applied_without_quorum() {
         let log = open_log();
         let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 1, 1);
-        // При пустом составе quota = 0/2+1 = 1; нужен хотя бы 1 approve.
-        // Дадим reject — кворум не наберётся.
-        log.vote_reject(&join.event_id, "carol").expect("reject");
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
+        log.vote_reject(&join.event_id, "alice").expect("reject");
 
         let state = log.apply_pending("g1").expect("apply");
-        // При пустом составе quota = 1; approve=0 < 1 → НЕ применится.
         assert!(!state.members.contains(&"bob".to_owned()));
-        assert!(state.applied_events.is_empty());
+        assert_eq!(state.members, vec!["alice".to_owned()]);
     }
 
     #[test]
     fn leave_removes_member_with_majority() {
         let log = open_log();
         let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
 
         // Сначала join (применяем).
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 1, 1);
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
         log.vote_approve(&join.event_id, "alice").expect("vote");
-        log.vote_approve(&join.event_id, "carol").expect("vote");
         log.apply_pending("g1").expect("apply");
 
         // Потом leave.
-        let leave = make_event(&dag, "g1", DagEventKind::Leave, "bob", "bob", 2, 2);
+        let leave = make_event(&dag, "g1", DagEventKind::Leave, "bob", "bob", 3, 2);
         log.vote_approve(&leave.event_id, "alice").expect("vote");
-        log.vote_approve(&leave.event_id, "carol").expect("vote");
         let state = log.apply_pending("g1").expect("apply");
 
         assert!(!state.members.contains(&"bob".to_owned()));
@@ -482,10 +539,10 @@ mod tests {
     fn applied_event_is_idempotent() {
         let log = open_log();
         let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
 
-        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 1, 1);
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
         log.vote_approve(&join.event_id, "alice").expect("vote");
-        log.vote_approve(&join.event_id, "carol").expect("vote");
 
         let first = log.apply_pending("g1").expect("apply");
         let second = log.apply_pending("g1").expect("apply");
@@ -504,5 +561,70 @@ mod tests {
         log.vote_approve(&rotate.event_id, "alice").expect("vote");
         let state = log.apply_pending("g1").expect("apply");
         assert!(!state.applied_events.contains(&rotate.event_id));
+    }
+
+    #[test]
+    fn non_member_and_subject_votes_are_ignored() {
+        let log = open_log();
+        let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
+        // bob — объект голосования и ещё не участник; mallory — посторонняя.
+        log.vote_approve(&join.event_id, "bob").expect("vote");
+        log.vote_approve(&join.event_id, "mallory").expect("vote");
+        let state = log.apply_pending("g1").expect("apply");
+        assert!(!state.members.contains(&"bob".to_owned()));
+
+        log.vote_approve(&join.event_id, "alice").expect("vote");
+        let state = log.apply_pending("g1").expect("apply");
+        assert!(state.members.contains(&"bob".to_owned()));
+
+        // Объект удаления не может сам себе засчитать решающий голос.
+        let leave = make_event(&dag, "g1", DagEventKind::Leave, "bob", "bob", 3, 2);
+        log.vote_approve(&leave.event_id, "bob").expect("vote");
+        let state = log.apply_pending("g1").expect("apply");
+        assert!(state.members.contains(&"bob".to_owned()));
+        log.vote_approve(&leave.event_id, "alice").expect("vote");
+        let state = log.apply_pending("g1").expect("apply");
+        assert!(!state.members.contains(&"bob".to_owned()));
+    }
+
+    #[test]
+    fn state_after_reload_uses_causal_order() {
+        let log = open_log();
+        let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
+        log.vote_approve(&join.event_id, "alice").expect("vote");
+        log.apply_pending("g1").expect("apply");
+        // Подбираем leave с event_id лексикографически раньше join: без
+        // причинного порядка state() применил бы leave раньше join.
+        let payload = membership_payload_for("bob").expect("payload");
+        let mut leave = None;
+        for lamport in 3..1000 {
+            let candidate = build_dag_event(DagEventInput {
+                group_id: "g1".to_owned(),
+                kind: DagEventKind::Leave,
+                author: "bob".to_owned(),
+                lamport,
+                parents: vec![join.event_id.clone()],
+                payload: payload.clone(),
+                signing_key: signing_key(2),
+                signing_key_pq: pq_seed(2),
+            })
+            .expect("candidate");
+            if candidate.event_id < join.event_id {
+                leave = Some(candidate);
+                break;
+            }
+        }
+        let leave = leave.expect("leave id before join id");
+        dag.insert(&leave).expect("insert leave");
+        log.vote_approve(&leave.event_id, "alice").expect("vote");
+        let after_apply = log.apply_pending("g1").expect("apply leave");
+        assert!(!after_apply.members.contains(&"bob".to_owned()));
+        let after_reload = log.state("g1").expect("reload");
+        assert_eq!(after_reload.members, after_apply.members);
+        assert!(!after_reload.members.contains(&"bob".to_owned()));
     }
 }
