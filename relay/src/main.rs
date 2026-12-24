@@ -432,6 +432,63 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::TcpStream;
+    use tokio_tungstenite::connect_async;
+    use tokio_tungstenite::WebSocketStream;
+
+    type TestSocket = WebSocketStream<TcpStream>;
+
+    async fn next_text(socket: &mut TestSocket) -> String {
+        loop {
+            match socket.next().await.expect("frame").expect("ws") {
+                Message::Text(text) => return text.as_str().to_string(),
+                Message::Ping(_) | Message::Pong(_) => continue,
+                other => panic!("unexpected frame: {other:?}"),
+            }
+        }
+    }
+
+    async fn next_binary(socket: &mut TestSocket) -> Vec<u8> {
+        loop {
+            match socket.next().await.expect("frame").expect("ws") {
+                Message::Binary(bytes) => return bytes.to_vec(),
+                Message::Ping(_) | Message::Pong(_) => continue,
+                other => panic!("unexpected frame: {other:?}"),
+            }
+        }
+    }
+
+    async fn connect_authenticated(url: &str, host: &str) -> TestSocket {
+        let (mut socket, _) = connect_async(url).await.expect("connect ws");
+        let challenge: serde_json::Value =
+            serde_json::from_str(&next_text(&mut socket).await).expect("challenge json");
+        assert_eq!(challenge["type"], "challenge");
+        let nonce = STANDARD
+            .decode(challenge["nonce"].as_str().expect("nonce"))
+            .expect("nonce base64");
+        let keypair = roy_core::generate_identity_keypair().expect("identity");
+        let proof = roy_core::sign_relay_auth(&keypair, host, &nonce).expect("sign");
+        let auth = serde_json::json!({
+            "type": "auth",
+            "device_id": roy_core::relay_device_id(&keypair.public_key).expect("id"),
+            "x25519_public": STANDARD.encode(&keypair.public_key),
+            "ed25519_public": STANDARD.encode(&keypair.public_signing_key),
+            "mldsa_public": STANDARD.encode(&keypair.public_signing_key_pq),
+            "proof": {
+                "ed25519_signature": STANDARD.encode(&proof.ed25519_signature),
+                "mldsa_signature": STANDARD.encode(&proof.mldsa_signature),
+            }
+        });
+        socket
+            .send(Message::Text(auth.to_string().into()))
+            .await
+            .expect("send auth");
+        let response: serde_json::Value =
+            serde_json::from_str(&next_text(&mut socket).await).expect("auth response");
+        assert_eq!(response["type"], "auth_ok");
+        socket
+    }
 
     #[test]
     fn topic_requires_128_bit_opaque_id() {
@@ -470,5 +527,68 @@ mod tests {
         assert!(loopback_listen_address("127.0.0.1:8787").is_ok());
         assert!(loopback_listen_address("0.0.0.0:8787").is_err());
         assert!(loopback_listen_address("[::]:8787").is_err());
+    }
+
+    #[tokio::test]
+    async fn authenticated_ws_publish_is_delivered_to_topic_subscriber() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let host = Arc::new("relay.test".to_string());
+        let hub = Arc::new(Mutex::new(Hub::default()));
+        let next_id = Arc::new(AtomicU64::new(1));
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (stream, peer) = listener.accept().await.expect("accept");
+                let host = Arc::clone(&host);
+                let hub = Arc::clone(&hub);
+                let next_id = Arc::clone(&next_id);
+                tokio::spawn(handle_connection(stream, peer, host, hub, next_id));
+            }
+        });
+        let url = format!("ws://{addr}/roy");
+        let mut publisher = connect_authenticated(&url, "relay.test").await;
+        let mut subscriber = connect_authenticated(&url, "relay.test").await;
+        let topic = roy_core::relay_topic_id("group-integration").expect("topic");
+
+        let subscribe = serde_json::json!({
+            "type": "subscribe",
+            "topic": topic,
+        })
+        .to_string()
+        .into_bytes();
+        subscriber
+            .send(Message::Binary(
+                pad_internet_frame(&subscribe).expect("pad sub").into(),
+            ))
+            .await
+            .expect("send sub");
+        let ack = unpad_internet_frame(&next_binary(&mut subscriber).await).expect("unpad ack");
+        let ack: serde_json::Value = serde_json::from_slice(&ack).expect("ack json");
+        assert_eq!(ack["type"], "subscribed");
+
+        let opaque_roy_message = vec![0x52, 0x4f, 0x59, 1, 2, 3, 4];
+        let payload = STANDARD.encode(&opaque_roy_message);
+        let publish = serde_json::json!({
+            "type": "publish",
+            "topic": topic,
+            "payload": payload,
+        })
+        .to_string()
+        .into_bytes();
+        publisher
+            .send(Message::Binary(
+                pad_internet_frame(&publish).expect("pad pub").into(),
+            ))
+            .await
+            .expect("send pub");
+
+        let forwarded =
+            unpad_internet_frame(&next_binary(&mut subscriber).await).expect("unpad forward");
+        let forwarded: serde_json::Value =
+            serde_json::from_slice(&forwarded).expect("forward json");
+        assert_eq!(forwarded["type"], "message");
+        assert_eq!(forwarded["topic"], topic);
+        assert_eq!(forwarded["payload"], payload);
+        server.abort();
     }
 }
