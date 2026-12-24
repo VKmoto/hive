@@ -595,6 +595,7 @@ fn dag_sync_sign_material(message: &Message, payload: &serde_json::Value) -> Opt
 /// метаданных и JSON-полей синхронизации. Подпись позволяет транзитному узлу
 /// аутентифицировать manifest/request до multi-hop relay.
 #[uniffi::export]
+#[allow(clippy::too_many_arguments)]
 pub fn build_signed_dag_sync_message(
     id: String,
     sender: PeerId,
