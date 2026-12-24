@@ -321,7 +321,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   все попытки; истечение — явное событие/undelivered. Статус «ждёт маршрут»
   не показывается как ошибка.
 
-### 5.4 BLE + Wi‑Fi Direct вертикальный срез (этап 4, в работе)
+### 5.4 BLE + Wi‑Fi Direct вертикальный срез (этап 4, код/CI завершены; device-проверка отложена)
 
 - **BLE:** `BleTransport` ведёт последовательную очередь GATT write и ждёт
   `onCharacteristicWrite`/`onNotificationSent`; кадр режется по negotiated
@@ -394,6 +394,30 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   проверка чужого ключа и отклонение подделки); CI запускает
   `testDebugUnitTest`. Последний проверенный CI на `2ae8ffd` зелёный
   (Rust, supply chain, Android unit tests, debug и signed release).
+
+### 5.5 Защищённый интернет-транспорт WSS (этап 5, в работе)
+
+- Начат чистый транспортный слой `core/src/internet.rs` без сетевого I/O и
+  без подмены TLS. `parse_wss_endpoint` fail-closed принимает только
+  `wss://` с публичным multi-label DNS-именем; `ws://`, userinfo, query/
+  fragment, localhost, IP-literal и битые порты отклоняются.
+- `pad_internet_frame`/`unpad_internet_frame` выравнивают payload в корзины
+  1К/4К/16К/64К/256К: `[length:u32 LE][payload][random padding]`. Это
+  скрывает размер от внешнего DPI, но не является защитой метаданных от
+  релея (она относится к этапу sealed sender/mailbox).
+- `wss_retry_delay_ms` задаёт прямой WSS-backoff 15→30→60→120→300→900→
+  1800→3600 с и ±20% jitter; без известной сессии возвращает None —
+  сообщение должно парковаться без расхода попытки.
+- **Пока не реализовано:** реальный WSS-клиент/TLS, сервер-релей, Route::Wss
+  и `TransportAvailability.internet`, персистентные попытки отдельно по
+  маршрутам, presence получателя, детекция тихого троттлинга, динамический
+  список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил, что
+  `gateway` сейчас жёстко false, а `Relay` — недостижимая ветка для видео;
+  `persistent_queue` хранит только глобальный attempt_count сообщения.
+- CI на `989ec91` зелёный: Rust fmt/clippy/tests (включая новые тесты
+  `internet.rs`), supply chain, Android unit tests, debug и signed release.
+  Живой интернет-канал требует реального релея с валидным публичным
+  сертификатом; самоподписанный сертификат или insecure fallback запрещены.
 
 ## 6. Открытые вопросы
 
