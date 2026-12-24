@@ -123,6 +123,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RoyApp() {
     val context = LocalContext.current
+    // Однократная миграция несовместимых DAG/membership/sender-key DM-адресов
+    // до открытия SQLite-хранилищ.
+    remember { migrateLocalStateIfNeeded(context) }
     val smokeTestResult = remember { runSmokeTest() }
 
     // Хранилище сообщений: путь в приватной директории приложения.
