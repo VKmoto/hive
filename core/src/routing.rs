@@ -20,6 +20,8 @@ pub struct TransportAvailability {
     /// There is an active gateway — the participant has internet access
     /// (spec section 5.2).
     pub gateway: bool,
+    /// Есть аутентифицированная живая WSS-сессия интернет-релея (этап 5).
+    pub internet_wss: bool,
 }
 
 /// Reason why a video cannot be sent (spec section 4.3).
@@ -39,6 +41,8 @@ pub enum Route {
     WifiDirect,
     /// Internet relay via a gateway (spec section 5.2).
     Relay,
+    /// Прямой аутентифицированный WSS-канал через интернет-релей (этап 5).
+    Wss,
     /// Video cannot be sent: no Wi-Fi Direct and no gateway —
     /// offer cancellation instead of queueing indefinitely. The UI shows
     /// a dialog: "Video cannot be sent. Cancel sending?" (spec section 4.3).
@@ -63,6 +67,9 @@ pub fn route(message: &Message, availability: &TransportAvailability) -> Route {
                 Route::Ble
             } else if availability.wifi_direct {
                 Route::WifiDirect
+            } else if availability.internet_wss {
+                // Mesh-транспорта нет, но есть живая WSS-сессия.
+                Route::Wss
             } else {
                 // No transport: return Ble as preferred (caller checks
                 // availability and keeps message in queue if unavailable).
@@ -142,6 +149,40 @@ mod tests {
         // No BLE, no Wi-Fi Direct: route() returns Ble as preferred
         // (caller checks availability and keeps message in queue).
         assert_eq!(route(&msg(MessageType::Text), &availability), Route::Ble);
+    }
+
+    #[test]
+    fn high_priority_uses_wss_only_when_mesh_unavailable() {
+        let only_wss = TransportAvailability {
+            internet_wss: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&msg(MessageType::Text), &only_wss),
+            Route::Wss
+        );
+        assert_eq!(route(&msg(MessageType::Voice), &only_wss), Route::Wss);
+        let mesh_and_wss = TransportAvailability {
+            ble: true,
+            internet_wss: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&msg(MessageType::Text), &mesh_and_wss),
+            Route::Ble
+        );
+    }
+
+    #[test]
+    fn video_is_not_routed_to_plain_wss_frames() {
+        let only_wss = TransportAvailability {
+            internet_wss: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            route(&msg(MessageType::ShortVideo), &only_wss),
+            Route::VideoBlocked(VideoBlockedReason::NoTransport)
+        );
     }
 
     #[test]

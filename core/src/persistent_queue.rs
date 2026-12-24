@@ -15,6 +15,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use getrandom::fill;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::message::Message;
@@ -45,6 +46,8 @@ pub enum QueueStoreError {
     Database(String),
     /// Ошибка сериализации/десериализации JSON.
     Serialize(String),
+    /// Не удалось получить случайные байты для jitter.
+    Random(String),
 }
 
 impl std::fmt::Display for QueueStoreError {
@@ -52,6 +55,7 @@ impl std::fmt::Display for QueueStoreError {
         match self {
             QueueStoreError::Database(msg) => write!(f, "queue store error: {msg}"),
             QueueStoreError::Serialize(msg) => write!(f, "queue serialize error: {msg}"),
+            QueueStoreError::Random(msg) => write!(f, "queue random source error: {msg}"),
         }
     }
 }
@@ -163,8 +167,94 @@ impl PersistentOutbox {
     /// очереди для повторной попытки. Возвращает true, если запись была.
     pub fn remove_sent(&self, message_id: &str) -> Result<bool, QueueStoreError> {
         let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM route_attempts WHERE message_id = ?1",
+            params![message_id],
+        )?;
         let removed = conn.execute("DELETE FROM outbox WHERE id = ?1", params![message_id])?;
         Ok(removed > 0)
+    }
+
+    /// Записывает неудачную попытку прямого WSS по расписанию §5.5 (15…3600 с
+    /// с jitter) отдельно от глобального attempt_count mesh-транспортов.
+    /// Возвращает задержку в секундах; 0 означает, что сообщения уже нет.
+    pub fn record_wss_failure(
+        &self,
+        message_id: &str,
+        now_unix: u64,
+    ) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let exists: bool = conn
+            .prepare("SELECT EXISTS(SELECT 1 FROM outbox WHERE id = ?1)")?
+            .query_row(params![message_id], |row| row.get::<_, i64>(0))
+            .map(|n| n > 0)?;
+        if !exists {
+            return Ok(0);
+        }
+        let previous: Option<i64> = conn
+            .query_row(
+                "SELECT attempt_count FROM route_attempts
+                 WHERE message_id = ?1 AND route = 'wss'",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let attempt = previous.unwrap_or(0).saturating_add(1).max(1);
+        let attempt_u32 = u32::try_from(attempt).unwrap_or(u32::MAX);
+        let mut jitter_bytes = [0_u8; 2];
+        fill(&mut jitter_bytes)
+            .map_err(|_| QueueStoreError::Random("unable to generate WSS jitter".into()))?;
+        let delay_ms = crate::internet::wss_retry_delay_ms(
+            attempt_u32,
+            u16::from_le_bytes(jitter_bytes),
+            true,
+        )
+        .unwrap_or(15_000);
+        let delay_seconds = delay_ms.saturating_add(999) / 1_000;
+        let next_attempt_at = now_unix.saturating_add(delay_seconds);
+        conn.execute(
+            "INSERT INTO route_attempts
+                (message_id, route, attempt_count, next_attempt_at)
+             VALUES (?1, 'wss', ?2, ?3)
+             ON CONFLICT(message_id, route) DO UPDATE SET
+                attempt_count = excluded.attempt_count,
+                next_attempt_at = excluded.next_attempt_at",
+            params![message_id, attempt as i64, next_attempt_at as i64],
+        )?;
+        Ok(delay_seconds)
+    }
+
+    /// Число зафиксированных неудач указанного маршрута для сообщения.
+    pub fn route_attempt_count(
+        &self,
+        message_id: &str,
+        route: &str,
+    ) -> Result<u32, QueueStoreError> {
+        let conn = self.lock()?;
+        let count: Option<i64> = conn
+            .query_row(
+                "SELECT attempt_count FROM route_attempts
+                 WHERE message_id = ?1 AND route = ?2",
+                params![message_id, route],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(u32::try_from(count.unwrap_or(0).max(0)).unwrap_or(0))
+    }
+
+    /// Сбрасывает расписание только указанного маршрута (например, после
+    /// успешной передачи/HandedToMailbox) и возвращает число удалённых строк.
+    pub fn clear_route_attempts(
+        &self,
+        message_id: &str,
+        route: &str,
+    ) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let removed = conn.execute(
+            "DELETE FROM route_attempts WHERE message_id = ?1 AND route = ?2",
+            params![message_id, route],
+        )?;
+        Ok(removed as u64)
     }
 
     /// Фиксирует неудачную попытку передачи и сохраняет экспоненциальную
@@ -323,6 +413,9 @@ impl PersistentOutbox {
     /// Создаёт схему очереди (таблица + индексы).
     fn init_schema(&self) -> Result<(), QueueStoreError> {
         let conn = self.lock()?;
+        // Нужно для ON DELETE CASCADE журнала маршрутов при удалении записи
+        // outbox (remove_sent/pop/drop_oldest/expired).
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS outbox (
                 id TEXT PRIMARY KEY,
@@ -360,6 +453,22 @@ impl PersistentOutbox {
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_outbox_priority_queued
              ON outbox (priority, queued_at)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS route_attempts (
+                message_id TEXT NOT NULL,
+                route TEXT NOT NULL,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (message_id, route),
+                FOREIGN KEY (message_id) REFERENCES outbox(id) ON DELETE CASCADE
+             )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_route_attempts_due
+             ON route_attempts (route, next_attempt_at)",
             [],
         )?;
         Ok(())
@@ -783,5 +892,50 @@ mod tests {
         assert_eq!(outbox.len().expect("len"), 2);
         // Текущие лимиты — новые.
         assert_eq!(outbox.limits().expect("limits").max_messages, 2);
+    }
+
+    #[test]
+    fn wss_route_attempts_have_own_backoff_and_clear() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        let first = outbox.record_wss_failure("m1", 10_000).expect("first");
+        assert!((12..=18).contains(&first), "first delay {first}");
+        assert_eq!(outbox.route_attempt_count("m1", "wss").expect("count"), 1);
+        let second = outbox.record_wss_failure("m1", 10_000 + first).expect("second");
+        assert!((24..=36).contains(&second), "second delay {second}");
+        assert_eq!(outbox.route_attempt_count("m1", "wss").expect("count"), 2);
+        // Глобальный mesh-таймер не расходовался WSS-ошибкой.
+        let conn = outbox.lock().expect("lock");
+        let global_attempts: i64 = conn
+            .query_row(
+                "SELECT attempt_count FROM outbox WHERE id = 'm1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("global attempts");
+        assert_eq!(global_attempts, 0);
+        drop(conn);
+        assert_eq!(
+            outbox.record_wss_failure("missing", 10_000).expect("missing"),
+            0
+        );
+        assert_eq!(
+            outbox
+                .clear_route_attempts("m1", "wss")
+                .expect("clear"),
+            1
+        );
+        assert_eq!(outbox.route_attempt_count("m1", "wss").expect("count"), 0);
+        assert!(outbox.remove_sent("m1").expect("remove"));
+    }
+
+    #[test]
+    fn removing_outbox_message_cascades_route_attempts() {
+        let outbox = persistent();
+        outbox.push(&text("m2", "bob", 3)).expect("push");
+        outbox.record_wss_failure("m2", 10_000).expect("record");
+        assert_eq!(outbox.route_attempt_count("m2", "wss").expect("count"), 1);
+        assert!(outbox.remove_sent("m2").expect("remove"));
+        assert_eq!(outbox.route_attempt_count("m2", "wss").expect("count"), 0);
     }
 }
