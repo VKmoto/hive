@@ -3,14 +3,8 @@
 //!
 //! ## Политика применения (решение пользователя)
 //!
-//! - **Join и добровольный leave применяются автоматически**, без
-//!   голосования. Join защищён invite-proof: HMAC-SHA256 invite_token
-//!   группы (см. [`crate::groups::create_invite`] / [`crate::groups::verify_invite`])
-//!   + пароль группы + срок действия приглашения (10 минут,
-//!   [`crate::groups::INVITE_TTL_SECONDS`]). Leave — только автор-себя.
-//! - **Genesis** (первый участник, закладывает состав) — тоже защищён
-//!   invite-proof (`payload.genesis` + тот же HMAC): посторонний не может
-//!   подсунуть joiner'у фейковый genesis.
+//! - **Join и добровольный leave применяются автоматически**, без голосования. Join защищён HMAC-SHA256 invite-proof группы (см. [`crate::groups::create_invite`]), паролем группы и TTL приглашения 10 минут (см. [`crate::groups::verify_invite`]). Leave разрешён только автору-себе.
+//! - **Genesis** защищён тем же HMAC-proof (`payload.genesis`): посторонний не может подсунуть joiner'у фейковый genesis.
 //! - **Remove требует кворума majority** действующих участников, кроме
 //!   объекта, и авторства действующего участника. Голоса — явные
 //!   подписанные события [`DagEventKind::Vote`]: автор события —
