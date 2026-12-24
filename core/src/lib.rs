@@ -27,6 +27,7 @@ pub mod persistent_queue;
 pub mod post_quantum;
 pub mod queue;
 pub mod routing;
+pub mod sender_keys;
 pub mod storage;
 pub mod types;
 pub mod vault;
@@ -75,6 +76,10 @@ pub use post_quantum::{
 };
 pub use queue::{default_queue_limits, DropEvent, DropReason, Outbox, QueueLimits};
 pub use routing::{route, Route, TransportAvailability, VideoBlockedReason};
+pub use sender_keys::{
+    decrypt_with_sender_key, encrypt_with_sender_key, generate_sender_key,
+    unwrap_sender_key_for_member, wrap_sender_key_for_member, SenderKeysError,
+};
 pub use storage::{ChatSummary, Direction, Storage, StorageError, StoredMessage};
 pub use types::{DeliveryStatus, ForwardedFrom, GroupId, MessageId, MessageType, PeerId, Priority};
 pub use vault::{GroupCredentials, GroupVault, GroupVaultError};
