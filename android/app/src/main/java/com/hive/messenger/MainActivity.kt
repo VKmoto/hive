@@ -70,6 +70,7 @@ import com.hive.messenger.core.IdentityStore
 import com.hive.messenger.core.IdentityBlobs
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.DagStore
+import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
@@ -205,6 +206,13 @@ fun RoyApp() {
         DagStore.open(dbPath)
     }
 
+    // Sender Keys участников (этап 17): ключи шифруются Android Keystore
+    // перед записью в SQLite; ядро хранит непрозрачные blob'ы.
+    val senderKeysStore = remember {
+        val dbPath = context.getDatabasePath("roy_sender_keys.db").absolutePath
+        SenderKeysStore.open(dbPath)
+    }
+
     // Membership-лог (этап 17, spec §23.10): состав группы из join/leave/remove
     // событий DAG с кворумом majority. Голоса — отдельная БД (roy_members.db),
     // ключуется по (group_id, event_id); DAG общий.
@@ -330,6 +338,7 @@ fun RoyApp() {
         identityKeyPair = identityKeyPair,
         deliveryRegistry = deliveryRegistry,
         dagStore = dagStore,
+        senderKeysStore = senderKeysStore,
         membershipLog = membershipLog,
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },

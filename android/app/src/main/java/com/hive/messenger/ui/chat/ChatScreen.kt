@@ -129,13 +129,22 @@ import com.hive.messenger.core.DagEventInput
 import com.hive.messenger.core.DagEventKind
 import com.hive.messenger.core.DagManifest
 import com.hive.messenger.core.MembershipLog
+import com.hive.messenger.core.SenderKeysStore
+import com.hive.messenger.core.SenderKeyDistributionInput
 import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.buildDagSyncMessage
+import com.hive.messenger.core.buildSenderKeyDistributionMessage
 import com.hive.messenger.core.decodeMembershipPayload
 import com.hive.messenger.core.decodeMembershipVotePayload
 import com.hive.messenger.core.membershipPayloadFor
 import com.hive.messenger.core.membershipVotePayloadFor
 import com.hive.messenger.core.missingEvents
+import com.hive.messenger.core.generateSenderKey
+import com.hive.messenger.core.parseSenderKeyDistribution
+import com.hive.messenger.core.wrapSenderKeyForMember
+import com.hive.messenger.core.unwrapSenderKeyForMember
+import com.hive.messenger.core.encryptWithSenderKey
+import com.hive.messenger.core.decryptWithSenderKey
 import com.hive.messenger.core.parseDagSync
 import com.hive.messenger.core.verifyDagEvent
 import com.hive.messenger.core.encodeMessage
@@ -196,6 +205,7 @@ class ChatState(
     private val deliveryRegistry: DeliveryRegistry? = null,
     private val dagStore: DagStore? = null,
     private val membershipLog: MembershipLog? = null,
+    private val senderKeysStore: SenderKeysStore? = null,
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ) {
@@ -276,27 +286,190 @@ class ChatState(
         groupKeyCache = null
     }
 
-    /** Шифрует сообщение ключом группы. Fail-closed: без ключа или при
-     *  ошибке шифрования сообщение не отправляется и не попадает в очередь. */
-    private fun encryptForSend(message: Message): Message? {
-        val key = groupKey ?: return null
+    private fun currentEpoch(): UInt? = try {
+        groupVault?.get(chatId)?.epoch?.toUInt()
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Читает sender key из SQLite и расшифровывает Keystore-обёртку. */
+    private fun readSenderKey(sender: String, epoch: UInt): ByteArray? {
+        val blob = try {
+            senderKeysStore?.getSenderKey(chatId, sender, epoch)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val key = try {
+            keystoreDecrypt(blob)
+        } catch (_: Exception) {
+            return null
+        }
+        return key.takeIf { it.size == 32 }
+    }
+
+    private fun writeSenderKey(sender: String, epoch: UInt, key: ByteArray): Boolean {
+        if (sender.isEmpty() || key.size != 32) return false
+        val blob = try {
+            keystoreEncrypt(key)
+        } catch (_: Exception) {
+            return false
+        }
         return try {
-            // &[u8] в uniffi 0.33 маппится в ByteBuffer; оборачиваем ByteArray.
-            encryptMessage(message, java.nio.ByteBuffer.wrap(key))
+            senderKeysStore?.saveSenderKey(
+                chatId,
+                sender,
+                epoch,
+                java.nio.ByteBuffer.wrap(blob),
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Кому из действующих участников мы уже отдали собственный sender key
+     *  текущей эпохи (в памяти; после рестарта раздадим заново). */
+    private var senderKeySharedWith: Set<String> = emptySet()
+    private var senderKeySharedEpoch: UInt? = null
+
+    /** Упаковывает собственный sender key под ML-KEM ключ получателя и
+     *  кладёт подписанный SenderKeyDistribution в outbox (без drain). */
+    private fun enqueueOwnSenderKeyForPeer(
+        key: ByteArray,
+        epoch: UInt,
+        peer: String,
+    ): Boolean {
+        val keyPair = identityKeyPair ?: return false
+        if (peer == selfPeerId || peer !in members.value) return false
+        val peerKeys = try {
+            identityStore?.getGroupPeerPublicKeys(chatId, peer)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        if (peerKeys.mlkemPublic.isEmpty()) return false
+        return try {
+            val encapsulated = mlKemEncapsulate(
+                java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic)
+            )
+            val wrapped = wrapSenderKeyForMember(
+                java.nio.ByteBuffer.wrap(key),
+                java.nio.ByteBuffer.wrap(encapsulated.sharedSecret),
+                chatId,
+                epoch,
+                selfPeerId,
+            )
+            val message = buildSenderKeyDistributionMessage(
+                SenderKeyDistributionInput(
+                    id = nextMessageId(),
+                    sender = selfPeerId,
+                    recipient = peer,
+                    groupId = chatId,
+                    epoch = epoch,
+                    senderPeerId = selfPeerId,
+                    kemCiphertext = encapsulated.ciphertext,
+                    wrappedSenderKey = wrapped,
+                    signingKey = keyPair.secretSigningKey,
+                    signingKeyPq = keyPair.secretSigningKeyPq,
+                )
+            )
+            outbox.push(message)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun distributeOwnSenderKey(key: ByteArray, epoch: UInt) {
+        var sent = emptySet<String>()
+        for (peer in members.value) {
+            if (peer == selfPeerId) continue
+            if (enqueueOwnSenderKeyForPeer(key, epoch, peer)) {
+                sent = sent + peer
+            }
+        }
+        senderKeySharedWith = sent
+        senderKeySharedEpoch = epoch
+        drain()
+    }
+
+    /** Возвращает собственный sender key эпохи. При первом обращении (Join)
+     *  генерирует и сохраняет Keystore-зашифрованным, затем раздаёт
+     *  действующим участникам. Без membership/ключа — null (fail-closed). */
+    private fun ensureOwnSenderKey(epoch: UInt): ByteArray? {
+        if (selfPeerId.isEmpty() || selfPeerId !in members.value) return null
+        val existing = readSenderKey(selfPeerId, epoch)
+        if (existing != null) {
+            val activePeers = members.value.filter { it != selfPeerId }.toSet()
+            if (senderKeySharedEpoch != epoch || !senderKeySharedWith.containsAll(activePeers)) {
+                distributeOwnSenderKey(existing, epoch)
+            }
+            return existing
+        }
+        val generated = try {
+            generateSenderKey()
+        } catch (_: Exception) {
+            return null
+        }
+        if (!writeSenderKey(selfPeerId, epoch, generated)) return null
+        senderKeySharedWith = emptySet()
+        senderKeySharedEpoch = null
+        distributeOwnSenderKey(generated, epoch)
+        return generated
+    }
+
+    /** Шифрует сообщение личным sender key отправителя. Без ключа эпохи или
+     *  при ошибке AEAD возвращает null (fail-closed, group-key fallback нет). */
+    private fun encryptForSend(message: Message): Message? {
+        val epoch = currentEpoch() ?: return null
+        val key = ensureOwnSenderKey(epoch) ?: return null
+        return try {
+            val packet = encryptWithSenderKey(
+                java.nio.ByteBuffer.wrap(message.payload),
+                message.id,
+                java.nio.ByteBuffer.wrap(key),
+            )
+            message.copy(payload = packet, sizeBytes = packet.size.toULong())
         } catch (_: Exception) {
             null
         }
     }
 
-    /** Дешифрует входящее сообщение ключом группы (spec §7). Fail-closed:
-     *  без ключа или при ошибке аутентификации возвращает null. */
+    /** Дешифрует входящее групповое сообщение sender-ключом отправителя.
+     *  Пробует сохранённые эпохи от текущей к ранним; ошибка → null. */
     private fun tryDecrypt(message: Message): Message? {
-        val key = groupKey ?: return null
-        return try {
-            decryptMessage(message, java.nio.ByteBuffer.wrap(key))
-        } catch (_: Exception) {
-            null
+        val epoch = currentEpoch() ?: return null
+        if (message.sender == selfPeerId) {
+            val own = readSenderKey(selfPeerId, epoch) ?: return null
+            return try {
+                val plain = decryptWithSenderKey(
+                    java.nio.ByteBuffer.wrap(message.payload),
+                    message.id,
+                    java.nio.ByteBuffer.wrap(own),
+                )
+                message.copy(payload = plain, sizeBytes = plain.size.toULong())
+            } catch (_: Exception) {
+                null
+            }
         }
+        var candidate = epoch
+        while (true) {
+            val key = readSenderKey(message.sender, candidate)
+            if (key != null) {
+                try {
+                    val plain = decryptWithSenderKey(
+                        java.nio.ByteBuffer.wrap(message.payload),
+                        message.id,
+                        java.nio.ByteBuffer.wrap(key),
+                    )
+                    return message.copy(payload = plain, sizeBytes = plain.size.toULong())
+                } catch (_: Exception) {
+                    // пробуем более раннюю сохранённую эпоху
+                }
+            }
+            if (candidate == 0u) break
+            candidate -= 1u
+        }
+        return null
     }
 
     /** Возвращает KEM-секрет пары (me, peer) из кэша [IdentityStore] или
@@ -929,22 +1102,23 @@ class ChatState(
      * они переводят исходное исходящее сообщение из SENT в DELIVERED (✓ → ✓✓).
      * Обычные входящие сообщения, наоборот, порождают ответный ACK отправителю.
      */
+    private fun alreadySeen(id: String): Boolean = try {
+        dedup.contains(id)
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun rememberSeen(id: String): Boolean = try {
+        dedup.insert(id)
+    } catch (_: Exception) {
+        // Ошибка реестра — не теряем сообщение (fail-open только для БД).
+        true
+    }
+
     fun onIncoming(data: ByteArray) {
         val raw = try {
             decodeMessage(data)
         } catch (e: Exception) {
-            return
-        }
-        // Дедупликация по message_id (spec §5.2): дубликаты отбрасываются.
-        // Дедуплицируем по сырому (зашифрованному) id до дешифрования —
-        // message_id стабилен при шифровании (AAD привязан к нему).
-        // Ошибка реестра (SQLite) — сообщение обрабатываем (fail-open).
-        val isNew = try {
-            dedup.insert(raw.id)
-        } catch (_: Exception) {
-            true
-        }
-        if (!isNew) {
             return
         }
         // Личное сообщение (spec §7): маршрутизируется в [DirectMessageStore]
@@ -952,8 +1126,11 @@ class ChatState(
         // ключом пары (не ключом группы) — поэтому проверка DM идёт ДО
         // group-key расшифровки.
         if (raw.messageType == MessageType.DIRECT) {
+            if (alreadySeen(raw.id)) return
             if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
-            handleIncomingDm(raw)
+            if (handleIncomingDm(raw)) {
+                rememberSeen(raw.id)
+            }
             return
         }
         // Секрет эпохи группы (welcome-звезда, этап B / §24): служебное
@@ -962,7 +1139,9 @@ class ChatState(
         // расшифровки. Дешифруем ML-KEM ciphertext своим приватным seed,
         // распаковываем секрет эпохи и сохраняем pq_secret в vault.
         if (raw.messageType == MessageType.EPOCH_SECRET) {
+            if (alreadySeen(raw.id)) return
             handleEpochSecret(raw)
+            rememberSeen(raw.id)
             return
         }
         // Синхронизация DAG (этап 16, spec §23.7): манифест владения или
@@ -970,13 +1149,36 @@ class ChatState(
         // (содержимое — подписанные события + хеши манифеста), поэтому
         // обрабатывается ДО group-key расшифровки.
         if (raw.messageType == MessageType.DAG_SYNC) {
+            if (alreadySeen(raw.id)) return
             handleDagSync(raw)
+            rememberSeen(raw.id)
+            return
+        }
+        // Обмен публичными ключами — self-signed public keys; не шифруется
+        // group key, иначе новый участник не смог бы получить ключи.
+        if (raw.messageType == MessageType.PUBLIC_KEY_EXCHANGE) {
+            if (alreadySeen(raw.id)) return
+            handlePublicKeyExchange(raw)
+            rememberSeen(raw.id)
+            return
+        }
+        // SenderKeyDistribution защищён ML-KEM и подписью; обработка до
+        // дедупликации: при неудаче повторная доставка должна быть возможна.
+        if (raw.messageType == MessageType.SENDER_KEY_DISTRIBUTION) {
+            if (alreadySeen(raw.id)) return
+            if (handleSenderKeyDistribution(raw)) {
+                rememberSeen(raw.id)
+            }
             return
         }
         // Дешифрование ключом группы (spec §7): payload восстанавливается.
         // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
         // зашифрованный payload без ключа нечитаем.
         val message = tryDecrypt(raw) ?: return
+        // Дедупликация только после успешной аутентификации/расшифровки:
+        // недоставленное из-за отсутствия ключа сообщение не должно
+        // блокировать повторную доставку.
+        if (!rememberSeen(raw.id)) return
         // Служебное подтверждение доставки/прочтения (spec §5.5): переводим
         // исходное сообщение в DELIVERED/READ. Не сохраняем в ленту, не шлём
         // ответный ACK.
@@ -1101,6 +1303,11 @@ class ChatState(
             return
         }
         invalidateGroupKey()
+        senderKeySharedWith = emptySet()
+        senderKeySharedEpoch = null
+        if (selfPeerId in members.value) {
+            ensureOwnSenderKey(epoch)
+        }
     }
 
     /** Обрабатывает обмен публичными ключами ([MessageType.PUBLIC_KEY_EXCHANGE],
@@ -1209,14 +1416,54 @@ class ChatState(
         try {
             store.saveGroupPeerPublicKeys(chatId, message.sender, fullKeys)
             store.saveDmPeerPublicKeys(dmKeys)
-            if (keys.mlkemPublic.isNotEmpty()) {
-                // Welcome-звезда (этап B / §24): у нового участника появился
-                // ML-KEM ключ — отправляем ему секрет эпохи «звездой».
-                sendEpochSecretToPeer(message.sender)
+            if (message.sender in members.value) {
+                currentEpoch()?.let { ensureOwnSenderKey(it) }
             }
         } catch (_: Exception) {
             // Ошибка сохранения: ключ не сохранён; DM с этим участником
             // не будет зашифрован (ECDH невозможен без ключа партнёра).
+        }
+    }
+
+    /** Принимает SenderKeyDistribution: проверяет подпись/принадлежность
+     *  отправителю, ML-KEM-декапсулирует общий секрет и распаковывает sender
+     *  key. Ключ сохраняется только после всех проверок (fail-closed). */
+    private fun handleSenderKeyDistribution(message: Message): Boolean {
+        if (message.recipient != selfPeerId || selfPeerId.isEmpty()) return false
+        if (message.sender !in members.value) return false
+        val epoch = currentEpoch() ?: return false
+        val senderKeys = try {
+            identityStore?.getGroupPeerPublicKeys(chatId, message.sender)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val parsed = try {
+            parseSenderKeyDistribution(
+                message,
+                java.nio.ByteBuffer.wrap(senderKeys.ed25519Public),
+                java.nio.ByteBuffer.wrap(senderKeys.mldsaPublic),
+            )
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        if (parsed.groupId != chatId || parsed.senderPeerId != message.sender) return false
+        if (parsed.epoch != epoch) return false
+        val seed = identityKeyPair?.secretKemSeed ?: return false
+        return try {
+            val shared = mlKemDecapsulate(
+                java.nio.ByteBuffer.wrap(seed),
+                java.nio.ByteBuffer.wrap(parsed.kemCiphertext),
+            )
+            val senderKey = unwrapSenderKeyForMember(
+                java.nio.ByteBuffer.wrap(parsed.wrappedSenderKey),
+                java.nio.ByteBuffer.wrap(shared),
+                chatId,
+                parsed.epoch,
+                parsed.senderPeerId,
+            )
+            senderKey.size == 32 && writeSenderKey(message.sender, parsed.epoch, senderKey)
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1247,9 +1494,11 @@ class ChatState(
             sizeBytes = payload.size.toULong(),
             forwardedFrom = null,
         )
-        val encrypted = encryptForSend(message) ?: return
         try {
-            outbox.push(encrypted)
+            // Public key exchange содержит только публичные ключи и
+            // self-подписи; не шифруется sender/group key, иначе новый
+            // участник не смог бы начать bootstrap до получения ключей.
+            outbox.push(message)
         } catch (_: Exception) {
             return
         }
@@ -1381,6 +1630,11 @@ class ChatState(
                 )
             }
             membershipProposals.value = proposals
+            // Join/rekey: новый действующий участник получает собственный
+            // sender key автоматически; остальные досылают ему свой ключ.
+            if (selfPeerId in active) {
+                currentEpoch()?.let { ensureOwnSenderKey(it) }
+            }
         } catch (_: Exception) {
             // Ошибка применения (БД) — состав не обновлён (повтор при
             // следующем контакте).
@@ -1790,15 +2044,6 @@ class ChatState(
             null
         } ?: return null
         val newEpoch = creds.epoch + 1u
-        // PQ-ротация (этап B): генерируем секрет эпохи группы и сохраняем его
-        // в vault; старый pq_secret (если был) становится невалидным. Секрет
-        // эпохи доставляется участникам зашифрованным под их ML-KEM ключ
-        // (звезда) — см. sendEpochSecretsToMembers.
-        val epochSecret = try {
-            generateGroupEpochSecret()
-        } catch (_: Exception) {
-            return null
-        }
         // payload = JSON {"epoch": N} (build_group_key_rotate_payload).
         val payload = try {
             buildGroupKeyRotatePayload(newEpoch)
@@ -1815,25 +2060,18 @@ class ChatState(
             sizeBytes = payload.size.toULong(),
             forwardedFrom = null,
         )
-        // (1) Шифруем СТАРЫМ ключом (кэш ещё не сброшен — текущая эпоха).
+        // (1) Шифруем sender-ключом отправителя текущей (старой) эпохи.
         val encrypted = encryptForSend(rotate) ?: return null
-        // (2) Обновляем эпоху в vault (set_epoch сбрасывает pq_secret) и
-        // сохраняем новый секрет эпохи; сбрасываем кэш — новые сообщения
-        // шифруются уже новым ключом.
+        // (2) Обновляем эпоху в vault; новый sender key будет новым
+        // случайным ключом для newEpoch.
         try {
             groupVault?.setEpoch(chatId, newEpoch)
         } catch (_: Exception) {
             return null
         }
-        try {
-            groupVault?.setPqSecret(
-                chatId,
-                java.nio.ByteBuffer.wrap(epochSecret),
-            )
-        } catch (_: Exception) {
-            return null
-        }
         invalidateGroupKey()
+        senderKeySharedWith = emptySet()
+        senderKeySharedEpoch = null
         // (3) Служебное: не в ленту, прямо в очередь.
         try {
             outbox.push(encrypted)
@@ -1841,10 +2079,9 @@ class ChatState(
             return null
         }
         drain()
-        // (4) PQ-ротация: доставляем секрет эпохи участникам зашифрованным
-        // под их ML-KEM ключ (звезда). Без секрета участники не смогут
-        // вывести новый PQ-ключ группы.
-        sendEpochSecretsToMembers()
+        // (4) Новая эпоха → новый случайный sender key и ML-KEM-звезда
+        // действующим участникам. Старый sender key не используется.
+        ensureOwnSenderKey(newEpoch) ?: return null
         return newEpoch
     }
 
@@ -1944,18 +2181,18 @@ class ChatState(
      *
      *  Маршрутизация по recipient == selfPeerId: peer_id выводится из
      *  device-ключей (spec §26.2, см. selfPeerId). */
-    private fun handleIncomingDm(raw: Message) {
-        if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
+    private fun handleIncomingDm(raw: Message): Boolean {
+        if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return false
         val dm = try {
-            tryDecryptDm(raw) ?: return
+            tryDecryptDm(raw) ?: return false
         } catch (_: Exception) {
-            return
+            return false
         }
         // DM адресованы нам: recipient == selfPeerId. Сохраняем в хранилище
         // DM (шифрование at rest **устройство-специфичным** ключом —
         // DirectMessageStore.insert с device_secret из identityKeyPair).
-        val store = dmStore ?: return
-        val deviceSecret = identityKeyPair?.secretKey ?: return
+        val store = dmStore ?: return false
+        val deviceSecret = identityKeyPair?.secretKey ?: return false
         val nowSec = System.currentTimeMillis() / 1000
         try {
             store.insert(
@@ -1968,7 +2205,7 @@ class ChatState(
                 java.nio.ByteBuffer.wrap(deviceSecret),
             )
         } catch (_: Exception) {
-            return
+            return false
         }
         dmListener?.invoke(dm.id, dm.sender)
         // Ответное подтверждение delivery_to отправителю DM (spec §5.5:
@@ -1977,6 +2214,7 @@ class ChatState(
         sendDeliveryAck(dm.id, dm.sender)
         // Записываем ACK в локальный реестр (spec §5.5): для меню «Посмотрели».
         recordDeliveryAck(dm.id, dm.sender)
+        return true
     }
 
     fun onDraftChange(value: String) {
@@ -2006,10 +2244,11 @@ fun rememberChatState(
     deliveryRegistry: DeliveryRegistry? = null,
     dagStore: DagStore? = null,
     membershipLog: MembershipLog? = null,
+    senderKeysStore: SenderKeysStore? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog) {
+    return remember(storage, chatId, transport, wifiTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -2026,6 +2265,7 @@ fun rememberChatState(
             deliveryRegistry = deliveryRegistry,
             dagStore = dagStore,
             membershipLog = membershipLog,
+            senderKeysStore = senderKeysStore,
             keystoreEncrypt = keystoreEncrypt,
             keystoreDecrypt = keystoreDecrypt,
         )
