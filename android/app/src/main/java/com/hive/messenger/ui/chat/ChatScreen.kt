@@ -1088,6 +1088,24 @@ class ChatState(
      *  bulk → Wi-Fi Direct (фолбэк → BLE). Если ни один транспорт недоступен —
      *  сообщение остаётся в очереди (store-and-forward, не теряется). */
     fun drain() {
+        // Явный TTL очереди (7 дней): просроченные записи удаляются только
+        // вместе с событием для UI, не молча. Требования ACK очищаем вместе
+        // с записью. Проверка идёт и без доступного транспорта.
+        try {
+            val expired = outbox.dropExpired()
+            if (expired.isNotEmpty()) {
+                for (event in expired) {
+                    try {
+                        deliveryRegistry?.clearRequiredPeers(event.messageId)
+                    } catch (_: Exception) {
+                        // Требование без записи безвредно и будет перезаписано.
+                    }
+                }
+                dropNotice = expired.first()
+            }
+        } catch (_: Exception) {
+            // Ошибка БД: повторим проверку при следующем drain.
+        }
         if (!transportSendInFlight.compareAndSet(false, true)) return
         var callbackOwnsFlag = false
         try {
