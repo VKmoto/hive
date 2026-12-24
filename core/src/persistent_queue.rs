@@ -198,6 +198,37 @@ impl PersistentOutbox {
         Ok(delay)
     }
 
+    /// Транспорт принял сообщение, но DeliveryAck ещё не получен: сохраняет
+    /// отдельный, более мягкий экспоненциальный таймаут ожидания ACK —
+    /// 5, 10, 20, 40, 80, 160, затем 300 секунд. Возвращает задержку;
+    /// 0 — сообщение уже подтверждено/удалено.
+    pub fn record_ack_timeout(
+        &self,
+        message_id: &str,
+        now_unix: u64,
+    ) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let previous: Option<i64> = conn
+            .query_row(
+                "SELECT attempt_count FROM outbox WHERE id = ?1",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(previous) = previous else {
+            return Ok(0);
+        };
+        let attempt = previous.saturating_add(1).max(1);
+        let exponent = u32::try_from(attempt.saturating_sub(1).min(7)).unwrap_or(7);
+        let delay = 5_u64.checked_shl(exponent).unwrap_or(300).min(300);
+        let next_attempt_at = now_unix.saturating_add(delay) as i64;
+        conn.execute(
+            "UPDATE outbox SET attempt_count = ?1, next_attempt_at = ?2 WHERE id = ?3",
+            params![attempt, next_attempt_at, message_id],
+        )?;
+        Ok(delay)
+    }
+
     /// Ближайший момент, когда ожидающее сообщение снова можно пытаться
     /// отправить. None — нет отложенных до будущего попыток.
     pub fn next_retry_at(&self, now_unix: u64) -> Result<Option<u64>, QueueStoreError> {
@@ -584,6 +615,29 @@ mod tests {
         assert_eq!(outbox.len().expect("len"), 1);
         assert!(outbox.remove_sent("m1").expect("remove"));
         assert_eq!(outbox.record_send_failure("m1", now).expect("missing"), 0);
+    }
+
+    #[test]
+    fn ack_wait_uses_separate_softer_backoff() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        let now = 1_000_u64;
+        assert_eq!(outbox.record_ack_timeout("m1", now).expect("ack wait"), 5);
+        assert!(outbox
+            .next_to_send_at(now + 4)
+            .expect("too early ack")
+            .is_none());
+        assert!(outbox
+            .next_to_send_at(now + 5)
+            .expect("ack retry due")
+            .is_some());
+        assert_eq!(
+            outbox.record_ack_timeout("m1", now + 5).expect("ack wait2"),
+            10
+        );
+        // Успешная доставка удаляет запись; таймаут после неё — no-op.
+        assert!(outbox.remove_sent("m1").expect("remove"));
+        assert_eq!(outbox.record_ack_timeout("m1", now).expect("gone"), 0);
     }
 
     #[test]

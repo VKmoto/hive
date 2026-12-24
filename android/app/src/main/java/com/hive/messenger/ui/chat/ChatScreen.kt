@@ -1142,7 +1142,7 @@ class ChatState(
                             // получателю. Оставляем сообщение до DeliveryAck;
                             // таймер повторит передачу, если ACK потерян.
                             val now = System.currentTimeMillis() / 1000
-                            retryDelaySeconds = outbox.recordSendFailure(
+                            retryDelaySeconds = outbox.recordAckTimeout(
                                 message.id,
                                 now.toULong(),
                             )
