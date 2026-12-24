@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
 import com.hive.messenger.diagnostics.DiagnosticsLog
+import com.hive.messenger.diagnostics.DiagnosticsUploader
+import com.hive.messenger.core.IdentityKeyPair
 import kotlinx.coroutines.delay
 import com.hive.messenger.core.PersistentOutbox
 import com.hive.messenger.core.QueueLimits
@@ -133,7 +135,7 @@ fun rememberSettingsState(outbox: PersistentOutbox): SettingsState {
  * спецификации; пользователь может только уменьшить.
  */
 @Composable
-fun SettingsScreen(state: SettingsState) {
+fun SettingsScreen(state: SettingsState, identityKeyPair: IdentityKeyPair? = null) {
     var showDiagnostics by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
@@ -237,17 +239,20 @@ fun SettingsScreen(state: SettingsState) {
         }
     }
     if (showDiagnostics) {
-        DiagnosticsDialog(onDismiss = { showDiagnostics = false })
+        DiagnosticsDialog(identityKeyPair, onDismiss = { showDiagnostics = false })
     }
 }
 
 /** Живой журнал событий транспорта/доставки. Текстовый блок можно выделить
  *  или полностью скопировать и передать разработчику. */
 @Composable
-private fun DiagnosticsDialog(onDismiss: () -> Unit) {
+private fun DiagnosticsDialog(identityKeyPair: IdentityKeyPair?, onDismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     var text by remember { mutableStateOf(DiagnosticsLog.snapshot()) }
     var copied by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var uploadId by remember { mutableStateOf<String?>(null) }
+    var uploadFailed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(500)
@@ -276,6 +281,46 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit) {
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                     )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                if (identityKeyPair != null) {
+                    TextButton(
+                        enabled = !sending && text.isNotBlank(),
+                        onClick = {
+                            sending = true
+                            uploadId = null
+                            uploadFailed = false
+                            DiagnosticsUploader.upload(identityKeyPair, text) { result ->
+                                sending = false
+                                result.onSuccess { uploadId = it.take(12) }
+                                uploadFailed = result.isFailure
+                            }
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                if (sending) {
+                                    R.string.settings_diagnostics_sending
+                                } else {
+                                    R.string.settings_diagnostics_send
+                                },
+                            )
+                        )
+                    }
+                    uploadId?.let { id ->
+                        Text(
+                            text = stringResource(R.string.settings_diagnostics_sent, id),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (uploadFailed) {
+                        Text(
+                            text = stringResource(R.string.settings_diagnostics_send_failed),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 TextButton(onClick = {

@@ -111,4 +111,8 @@
     <string name="settings_diagnostics_close">Закрыть</string>
     <string name="settings_diagnostics_clear">Очистить</string>
     <string name="settings_diagnostics_empty">Событий пока нет</string>
+    <string name="settings_diagnostics_send">Отправить диагностику</string>
+    <string name="settings_diagnostics_sending">Отправляется…</string>
+    <string name="settings_diagnostics_sent">Отправлено, ID: %1$s</string>
+    <string name="settings_diagnostics_send_failed">Не удалось отправить диагностику</string>
 </resources>

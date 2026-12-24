@@ -111,4 +111,8 @@
     <string name="settings_diagnostics_close">Close</string>
     <string name="settings_diagnostics_clear">Clear</string>
     <string name="settings_diagnostics_empty">No events yet</string>
+    <string name="settings_diagnostics_send">Send diagnostics</string>
+    <string name="settings_diagnostics_sending">Sending…</string>
+    <string name="settings_diagnostics_sent">Sent, ID: %1$s</string>
+    <string name="settings_diagnostics_send_failed">Could not send diagnostics</string>
 </resources>

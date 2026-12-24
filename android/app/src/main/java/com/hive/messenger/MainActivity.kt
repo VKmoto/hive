@@ -579,7 +579,7 @@ fun RoyApp() {
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-            SettingsScreen(settingsState)
+            SettingsScreen(settingsState, identityKeyPair)
         } else if (currentChatId == null) {
             ChatsScreen(
                 state = chatsState,

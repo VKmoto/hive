@@ -845,6 +845,7 @@ async fn main() {
 mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
+    use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::net::TcpStream;
     use tokio_tungstenite::connect_async;
     use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -1092,5 +1093,83 @@ mod tests {
         assert_eq!(forwarded["topic"], topic);
         assert_eq!(forwarded["payload"], payload);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn signed_diagnostics_upload_is_stored() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let upload_dir = std::env::temp_dir().join(format!("roy-relay-upload-{unique}"));
+        fs::create_dir_all(&upload_dir).expect("dir");
+        let upload_dir = Arc::new(upload_dir);
+        let host = Arc::new("relay.test".to_string());
+        let hub = Arc::new(Mutex::new(Hub::default()));
+        let next_id = Arc::new(AtomicU64::new(1));
+        let uploads = Arc::new(Mutex::new(UploadState::default()));
+        let connection_uploads = Arc::clone(&uploads);
+        let connection_dir = Arc::clone(&upload_dir);
+        let server = tokio::spawn(async move {
+            let (stream, peer) = listener.accept().await.expect("accept");
+            handle_connection(
+                stream,
+                peer,
+                host,
+                hub,
+                next_id,
+                connection_uploads,
+                connection_dir,
+            )
+            .await;
+        });
+        let keypair = roy_core::generate_identity_keypair().expect("identity");
+        let device_id = roy_core::relay_device_id(&keypair.public_key).expect("id");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+        let nonce = [3_u8; 16];
+        let log = "12:00:00 I/RoyApp: UI initialized";
+        let proof =
+            roy_core::sign_diagnostics_upload(&keypair, &device_id, now, &nonce, log).expect("sign");
+        let body = serde_json::json!({
+            "version": 1,
+            "device_id": device_id,
+            "x25519_public": STANDARD.encode(&keypair.public_key),
+            "ed25519_public": STANDARD.encode(&keypair.public_signing_key),
+            "mldsa_public": STANDARD.encode(&keypair.public_signing_key_pq),
+            "timestamp": now,
+            "nonce": STANDARD.encode(nonce),
+            "log": log,
+            "proof": {
+                "ed25519_signature": STANDARD.encode(&proof.ed25519_signature),
+                "mldsa_signature": STANDARD.encode(&proof.mldsa_signature),
+            }
+        })
+        .to_string();
+        let request = format!(
+            "POST /api/diagnostics HTTP/1.1\r\nHost: relay.aikeybot.ru\r\n\
+             X-Forwarded-Proto: https\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
+        stream.write_all(request.as_bytes()).await.expect("write");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.expect("read");
+        let response = String::from_utf8_lossy(&response);
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.contains("\"ok\":true"));
+        let stored: Vec<_> = fs::read_dir(upload_dir.as_ref())
+            .expect("read dir")
+            .flatten()
+            .collect();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(fs::read_to_string(stored[0].path()).expect("log"), log);
+        server.await.expect("server task");
+        let _ = fs::remove_dir_all(upload_dir.as_ref());
     }
 }
