@@ -48,7 +48,7 @@ end-to-end; групповой чат использует group-key путь в
 - [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinResult`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
 - [x] Криптография mesh-пакетов (spec §7): AES-256-GCM с AAD = `message_id`; секрет текущей эпохи хранится в GroupVault (spec §24.2); DM шифруются гибридом ECDH + ML-KEM (spec §7)
-- [x] Личные сообщения (DM, spec §7): `DirectMessage` + `DirectMessageStore` (SQLite), шифрование ключом пары
+- [ ] Личные сообщения (DM, spec §7), миграция в работе: `DirectMessage` + `DirectMessageStore` есть; целевые адресация по X25519 public key и ключ пары ECDH+ML-KEM вне группы/эпохи ещё не внедрены
 - [x] Голосовые заметки (spec §4.1): Opus через opus-pure (`encode_voice_note`/`decode_voice_note`), `build_voice_message` (high)
 - [x] Медиа (spec §4.1, §4.3): `build_photo_message`/`build_file_message`/`build_video_message` (bulk), лимиты видео 60 с / 50 МБ
 - [x] BLE-транспорт: `RoyBleProfile`, `BleFraming` (кадрирование под MTU), `BleTransport` (advertising + GATT-сервер + клиент)
