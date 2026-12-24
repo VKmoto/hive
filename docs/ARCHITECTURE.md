@@ -362,8 +362,14 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   group peer_id и успешного сохранения. `SENDER_KEY_DISTRIBUTION` транзитный
   узел не расшифровывает (она зашита под ML-KEM получателя), но перед relay
   проверяет подпись отправителя, group_id, epoch, активность sender/recipient.
-  `DAG_SYNC` пока только direct: его payload-запрос/манифест не имеет внешней
-  подписи, поэтому безопасный multi-hop требует доработки протокола.
+  `DAG_SYNC` также multi-hop: новая версия `build_signed_dag_sync_message`
+  подписывает Ed25519+ML‑DSA канонические `id/sender/recipient`, `group_id`,
+  `event_ids`, `events`, `requested_event_ids` (домен `roy-dag-sync-v1`).
+  Получатель сначала проверяет гибридную подпись по ключам автора, затем
+  обрабатывает, запоминает Dedup и пересылает исходный JSON дальше. Старый
+  неподписанный `parse_dag_sync` поддерживается только как разбор формата, но
+  приложение такое сообщение не принимает и не relay-ит. Если ключ автора ещё
+  не пришёл, сообщение не помечается seen и может быть доставлено повторно.
 - **Диагностика на устройстве:** Настройки → «Журнал диагностики» открывают
   живой (обновление 0.5 с) прокручиваемый monospace-журнал с кнопками
   «Копировать журнал» и «Очистить». Кольцевой буфер на 800 записей хранится в
@@ -374,8 +380,9 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   криптографическим аудитом и не содержит секретов.
 - **Ещё не проверено на устройствах и не готово:** нужен реальный прогон
   BLE↔BLE и Wi‑Fi Direct↔Wi‑Fi Direct на двух телефонах; relay контента/ACK
-  есть; PK exchange и SenderKeyDistribution имеют multi-hop relay, но DAG_SYNC
-  остаётся direct, поэтому bootstrap через >1 hop не проверен; presence
+  есть; PK exchange, SenderKeyDistribution, DAG_SYNC и контент/ACK имеют
+  multi-hop relay, но bootstrap через >1 hop на реальных устройствах не
+  проверен; presence
   будит outbox при появлении/возобновлении канала BLE/Wi-Fi Direct, но
   адаптивных окон сканирования кроме фиксированных 10с/5с нет;
   DNS-SD заменил выбор произвольного пира, но поведение конкретных прошивок
@@ -383,8 +390,9 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   `WifiDirectFraming` и `DiagnosticsLog` покрыта JUnit-тестами (разбиение по
   MTU, сборка, многокадровые сообщения, битый кадр/reset; little-endian длина,
   границы размера, фрагментированный и склеенный TCP, обрезанный кадр;
-  MAC-редактирование, ring 800, очистка); CI запускает
-  `testDebugUnitTest`. Последний проверенный CI на `f67dd67` зелёный
+  MAC-редактирование, ring 800, очистка; Rust signed DAG sync roundtrip,
+  проверка чужого ключа и отклонение подделки); CI запускает
+  `testDebugUnitTest`. Последний проверенный CI на `2ae8ffd` зелёный
   (Rust, supply chain, Android unit tests, debug и signed release).
 
 ## 6. Открытые вопросы
