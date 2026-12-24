@@ -3269,17 +3269,16 @@ private fun decodePhotoThumbnail(payload: ByteArray): android.graphics.Bitmap? {
 }
 
 /**
- * Индикатор статуса (раздел 5.5): ✓ — есть подтверждение доставки,
- * ✓✓ (акцентный) — подтверждение прочтения. До ACK показывается ожидание,
- * а не галочка.
+ * Индикатор статуса (раздел 5.5): ✓ — транспорт принял сообщение (ждём ACK),
+ * ✓✓ — подтверждена доставка, ✓✓ (акцентный) — подтверждено прочтение.
  */
 @Composable
 private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
     val text = when (status) {
         com.hive.messenger.core.DeliveryStatus.QUEUED -> "…"
         com.hive.messenger.core.DeliveryStatus.SENDING -> "↗"
-        com.hive.messenger.core.DeliveryStatus.SENT -> "⌛"
-        com.hive.messenger.core.DeliveryStatus.DELIVERED -> "✓"
+        com.hive.messenger.core.DeliveryStatus.SENT -> "✓"
+        com.hive.messenger.core.DeliveryStatus.DELIVERED -> "✓✓"
         com.hive.messenger.core.DeliveryStatus.READ -> "✓✓"
         com.hive.messenger.core.DeliveryStatus.FAILED -> "!"
     }

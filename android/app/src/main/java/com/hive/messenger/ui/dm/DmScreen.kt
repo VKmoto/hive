@@ -286,8 +286,8 @@ private fun DmBubble(
                     style = MaterialTheme.typography.labelSmall,
                     color = contentColor.copy(alpha = 0.7f),
                 )
-                // Статус доставки (spec §5.5): ✓ — подтверждена доставка,
-                // ✓✓ — прочтение. До ACK показываем ожидание.
+                // Статус доставки (spec §5.5): ✓ — отправлено/ждём ACK,
+                // ✓✓ — доставлено, акцентные ✓✓ — прочитано.
                 if (isOutgoing) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
@@ -295,15 +295,15 @@ private fun DmBubble(
                             DeliveryStatus.QUEUED -> "…"
                             DeliveryStatus.SENDING -> "↗"
                             DeliveryStatus.READ -> "✓✓"
-                            DeliveryStatus.DELIVERED -> "✓"
+                            DeliveryStatus.DELIVERED -> "✓✓"
                             DeliveryStatus.FAILED -> "!"
-                            DeliveryStatus.SENT -> "⌛"
+                            DeliveryStatus.SENT -> "✓"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (message.deliveryStatus == DeliveryStatus.FAILED) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            contentColor.copy(alpha = 0.7f)
+                        color = when (message.deliveryStatus) {
+                            DeliveryStatus.FAILED -> MaterialTheme.colorScheme.error
+                            DeliveryStatus.READ -> MaterialTheme.colorScheme.primary
+                            else -> contentColor.copy(alpha = 0.7f)
                         },
                     )
                 }
