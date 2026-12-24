@@ -328,6 +328,7 @@ class ChatState(
     }
 
     private fun distributeOwnSenderKey(key: ByteArray, epoch: UInt) {
+        if (selfPeerId.isEmpty() || selfPeerId !in members.value) return
         var sent = emptySet<String>()
         for (peer in members.value) {
             if (peer == selfPeerId) continue
@@ -1295,6 +1296,7 @@ class ChatState(
      *  key. Ключ сохраняется только после всех проверок (fail-closed). */
     private fun handleSenderKeyDistribution(message: Message): Boolean {
         if (message.recipient != selfPeerId || selfPeerId.isEmpty()) return false
+        if (selfPeerId !in members.value) return false
         if (message.sender !in members.value) return false
         val epoch = currentEpoch() ?: return false
         val senderKeys = try {
@@ -1928,9 +1930,18 @@ class ChatState(
         } catch (_: Exception) {
             null
         } ?: return false
+        // Автоматическая ротация причинно зависит от membership-событий,
+        // которые она подтверждает. Не применяем её, пока эти события не
+        // применены локально: иначе можно раздать новый ключ уже удалённому.
+        val appliedMembership = try {
+            membershipLog?.state(chatId)?.appliedEvents?.toSet() ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
         var target = creds.epoch
         for (event in events) {
             if (event.kind != DagEventKind.ROTATE) continue
+            if (event.parents.any { parent -> parent !in appliedMembership }) continue
             val epoch = try {
                 parseGroupKeyRotatePayload(java.nio.ByteBuffer.wrap(event.payload))
             } catch (_: Exception) {
