@@ -1110,10 +1110,11 @@ mod tests {
                 password: Some("secret"),
                 now: 1_001,
                 author: "alice",
-                build_payload: || {
-                    let mut p = good_payload();
-                    p.invite_token = Some("00".repeat(32));
-                    p
+                build_payload: || MembershipPayload {
+                    peer_id: "alice".to_owned(),
+                    genesis: true,
+                    invite_expires_at: Some(1_000 + INVITE_TTL_SECONDS),
+                    invite_token: Some("00".repeat(32)),
                 },
             },
             Case {

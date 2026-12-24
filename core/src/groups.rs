@@ -16,6 +16,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+use hmac::digest::KeyInit;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
