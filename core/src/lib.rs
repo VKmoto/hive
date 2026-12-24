@@ -20,6 +20,7 @@ pub mod direct_message;
 pub mod groups;
 pub mod identity;
 pub mod identity_store;
+pub mod internet;
 pub mod media;
 pub mod membership;
 pub mod message;
@@ -58,6 +59,10 @@ pub use identity::{
     PublicKeys,
 };
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
+pub use internet::{
+    pad_internet_frame, parse_wss_endpoint, unpad_internet_frame, wss_retry_delay_ms,
+    InternetError, WssEndpoint, INTERNET_FRAME_BUCKETS, INTERNET_MAX_FRAME_BYTES,
+};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use membership::{
     decode_membership_payload, decode_membership_vote_payload, encode_membership_payload,
