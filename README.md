@@ -39,15 +39,15 @@ Push в `main` или pull request запускает workflow **CI**:
 В частности, Sender Keys и membership-лог пока не подключены к чату
 end-to-end; групповой чат использует group-key путь в режиме fail-closed.
 
-Этап 1 (ядро + интеграция) и этап 2 (криптография, DM, голос/медиа, Telegram-UI) — логика ядра и клиент. Этапы разработки — раздел 11 спецификации v2.1:
+Этап 1 (ядро + интеграция) и этап 2 (криптография, DM, голос/медиа, Telegram-UI) — логика ядра и клиент. Этапы разработки — раздел 11 спецификации v2.9 (авторитетный фактический порядок — §11.1):
 
-- [x] Спецификация v2.6 зафиксирована (v2.3 + патч v2.4 «конвейер плагинов» + патч v2.6 «решения этапа 1 + BYO GitHub»)
+- [x] Спецификация v2.9 зафиксирована (v2.8 + патч v2.9 «GRM, модерация, идентичность устройства» + согласованные решения v2.9.1)
 - [x] Структура репозитория, CI, Git
 - [x] Rust-ядро: контракты данных, очередь store-and-forward, дедупликация, маршрутизация
 - [x] Интеграция ядра с Kotlin: uniffi proc-macros, rust-android-gradle, генерация биндингов при сборке, smoke-тест в UI
 - [x] Экспорт ядра в Kotlin: маршрутизация (`route`), группы (`Group`, `JoinResult`, `GroupInvite`, `KeyRotation`), дедупликация (`Dedup`), очередь (`Outbox`)
 - [x] Wire-формат для `Message`: `encode_message`/`decode_message` (compact binary, little-endian, строгая валидация)
-- [x] Криптография mesh-пакетов (spec §7): AES-256-GCM с AAD = `message_id`, PBKDF2-вывод ключа группы/DM
+- [x] Криптография mesh-пакетов (spec §7): AES-256-GCM с AAD = `message_id`; секрет текущей эпохи хранится в GroupVault (spec §24.2); DM шифруются гибридом ECDH + ML-KEM (spec §7)
 - [x] Личные сообщения (DM, spec §7): `DirectMessage` + `DirectMessageStore` (SQLite), шифрование ключом пары
 - [x] Голосовые заметки (spec §4.1): Opus через opus-pure (`encode_voice_note`/`decode_voice_note`), `build_voice_message` (high)
 - [x] Медиа (spec §4.1, §4.3): `build_photo_message`/`build_file_message`/`build_video_message` (bulk), лимиты видео 60 с / 50 МБ
@@ -61,10 +61,12 @@ end-to-end; групповой чат использует group-key путь в
 - [x] Связка BLE-транспорта с чатом: отправка через `PersistentOutbox` (персистентная store-and-forward в SQLite, spec §5.1.1) + `Dedup` (дедупликация, spec §5.2.1) + `transport.send`; drop_oldest с явным уведомлением в UI
 - [x] Вход по QR: `JoinGroupScreen` (CameraX + ZXing-декодер, парсинг JSON-приглашения, ввод пароля)
 - [x] DM-диалог: `DmScreen` (лента личных сообщений, `DirectMessageStore`)
-- [ ] Этап 2 (остаток): delivered_to (статус доставки от получателя), привязка DM-ключей к паролю группы, синхронизация состояния группы между устройствами
+- [x] Этап 2 (остаток): delivered_to (реестр подтверждений, ✓/✓✓), синхронизация эпохи между устройствами через `group_key_rotate`; DM-ключи — гибрид ECDH+ML-KEM (§7, без PBKDF2)
+- [ ] Этап 17 (в работе): membership-события + Sender Keys end-to-end (ядро готово, клиент не подключён — см. ARCHITECTURE §5.2)
 - [ ] Этапы 3–9: гибрид/gateway, видео через Wi-Fi Direct/релей, LLM-бот, игровой API, плагины игр, игровой LLM-бот, iOS
 - [ ] Этап 10: DPI-устойчивость интернет-канала (spec §14)
 - [ ] Этапы 11–14: орфография, гео-каналы, транскрибация, AI-диспетчер шума (spec §15)
+- [ ] Этапы 16, 25–27: DAG + анти-entropy, GRM, модерация, идентичность устройства для модерации (spec §23–26)
 
 ## Ближайшие шаги
 
