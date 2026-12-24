@@ -425,13 +425,11 @@ mod tests {
         assert_eq!(list[0].host, "relay.example.org");
         assert_eq!(list[1].port, 9443);
         assert!(parse_wss_relay_list(&[]).is_err());
-        assert!(
-            parse_wss_relay_list(&[
-                "wss://relay.example.org/roy".into(),
-                "ws://evil.example.org/roy".into(),
-            ])
-            .is_err()
-        );
+        assert!(parse_wss_relay_list(&[
+            "wss://relay.example.org/roy".into(),
+            "ws://evil.example.org/roy".into(),
+        ])
+        .is_err());
     }
 
     #[test]
