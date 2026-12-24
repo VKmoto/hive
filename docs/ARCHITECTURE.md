@@ -435,6 +435,12 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   message. Hub не хранит offline-сообщения (mailbox — следующий этап).
   В `relay` есть unit-тесты topic/hub/loopback; CI job проверяет fmt, clippy
   и tests. Сервер на `aikeybot.ru` ещё не развёрнут и Nginx не изменялся.
+- В relay добавлен реальный async integration-тест через TCP/WebSocket:
+  два клиента проходят challenge → Ed25519+ML‑DSA auth → subscribe;
+  publisher отправляет padded binary publish, subscriber получает padded
+  message с тем же opaque topic и payload. На одно соединение действует
+  token bucket: burst 100 команд, пополнение 50/с; превышение закрывает
+  соединение. Тест token bucket проверяет burst/refill.
 - Android-клиент `WssTransport` реализован на OkHttp 4.12: только `wss://`
   после `parse_wss_endpoint`, системная проверка CA Android, без отключения
   TLS и без автоматических redirect'ов. После challenge подписывает nonce
@@ -472,7 +478,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `1b1d550` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+- CI на `1761277` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
   supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
@@ -511,6 +517,17 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
 - Административный пароль NPM у пользователя утерян; это отдельный
   операционный риск, не блокирующий написание клиента/relay. До согласования
   способа добавления proxy host остаётся `ROY_RELAY_URL=null`.
+- Подготовлен Docker-образ: `deploy/relay/Dockerfile` (multi-stage,
+  non-root UID, read-only rootfs, cap_drop ALL), `deploy/relay/docker-compose.yml`
+  (только private external network `proxy`, без публикации порта на хост;
+  `--behind-reverse-proxy` разрешает bind `0.0.0.0` только внутри контейнера).
+- На VPS создана защищённая резервная копия `/home/deploy/backups/roy-relay-20261224T204434Z`
+  (NPM data + compose), исходники и compose размещены в `/home/deploy/apps/roy`.
+  `docker compose build` запущен, но компиляция Rust вызвала load average ~51
+  на общем VPS и SSH-таймауты. По просьбе пользователя работа с VPS
+  остановлена; **результат сборки не подтверждён, контейнер не запускался,
+  NPM/proxy host не изменялись**. Повторный деплой — только с ограничением
+  parallelism (например `CARGO_BUILD_JOBS=2`) и после проверки состояния VPS.
 
 ## 6. Открытые вопросы
 
