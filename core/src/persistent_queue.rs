@@ -15,7 +15,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::message::Message;
 use crate::queue::{DropEvent, DropReason, QueueLimits};
@@ -115,8 +115,14 @@ impl PersistentOutbox {
     /// Следующее сообщение для передачи (peek): сначала high, затем bulk;
     /// внутри приоритета — в порядке добавления (раздел 4.2).
     pub fn next_to_send(&self) -> Result<Option<Message>, QueueStoreError> {
+        self.next_to_send_at(now_secs())
+    }
+
+    /// Как [`PersistentOutbox::next_to_send`], но с явным временем: выбирает
+    /// только сообщения, у которых наступил срок следующей попытки.
+    pub fn next_to_send_at(&self, now_unix: u64) -> Result<Option<Message>, QueueStoreError> {
         let conn = self.lock()?;
-        self.query_first(&conn)
+        self.query_first(&conn, now_unix)
     }
 
     /// Забирает следующее сообщение для передачи и удаляет его из очереди.
@@ -138,6 +144,49 @@ impl PersistentOutbox {
         let conn = self.lock()?;
         let removed = conn.execute("DELETE FROM outbox WHERE id = ?1", params![message_id])?;
         Ok(removed > 0)
+    }
+
+    /// Фиксирует неудачную попытку передачи и сохраняет экспоненциальную
+    /// задержку до следующей: 2, 4, 8, 16, 32, 64, 128, затем 300 секунд.
+    /// Возвращает задержку в секундах; 0 — запись уже удалена/отсутствует.
+    /// Состояние хранится в SQLite и переживает перезапуск процесса.
+    pub fn record_send_failure(
+        &self,
+        message_id: &str,
+        now_unix: u64,
+    ) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let previous: Option<i64> = conn
+            .query_row(
+                "SELECT attempt_count FROM outbox WHERE id = ?1",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(previous) = previous else {
+            return Ok(0);
+        };
+        let attempt = previous.saturating_add(1).max(1);
+        let exponent = u32::try_from(attempt.min(8)).unwrap_or(8);
+        let delay = 1_u64.checked_shl(exponent).unwrap_or(256).min(300);
+        let next_attempt_at = now_unix.saturating_add(delay) as i64;
+        conn.execute(
+            "UPDATE outbox SET attempt_count = ?1, next_attempt_at = ?2 WHERE id = ?3",
+            params![attempt, next_attempt_at, message_id],
+        )?;
+        Ok(delay)
+    }
+
+    /// Ближайший момент, когда ожидающее сообщение снова можно пытаться
+    /// отправить. None — нет отложенных до будущего попыток.
+    pub fn next_retry_at(&self, now_unix: u64) -> Result<Option<u64>, QueueStoreError> {
+        let conn = self.lock()?;
+        let next: Option<i64> = conn.query_row(
+            "SELECT MIN(next_attempt_at) FROM outbox WHERE next_attempt_at > ?1",
+            params![now_unix as i64],
+            |row| row.get(0),
+        )?;
+        Ok(next.map(|v| v as u64))
     }
 
     /// Количество сообщений в очереди.
@@ -232,10 +281,28 @@ impl PersistentOutbox {
                 payload BLOB NOT NULL,
                 size_bytes INTEGER NOT NULL,
                 forwarded_from TEXT,
-                queued_at INTEGER NOT NULL
-            )",
+                queued_at INTEGER NOT NULL,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at INTEGER NOT NULL DEFAULT 0
+             )",
             [],
         )?;
+        // Миграция схемы ранее созданной очереди: состояние retry-попыток.
+        for column in [
+            "attempt_count INTEGER NOT NULL DEFAULT 0",
+            "next_attempt_at INTEGER NOT NULL DEFAULT 0",
+        ] {
+            let name = column.split_whitespace().next().unwrap_or_default();
+            let exists: bool = conn
+                .prepare(&format!(
+                    "SELECT COUNT(*) FROM pragma_table_info('outbox') WHERE name = '{name}'"
+                ))?
+                .query_row([], |row| row.get::<_, i64>(0))
+                .map(|n| n > 0)?;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE outbox ADD COLUMN {column}"), [])?;
+            }
+        }
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_outbox_priority_queued
              ON outbox (priority, queued_at)",
@@ -246,15 +313,20 @@ impl PersistentOutbox {
 
     /// Читает первое сообщение очереди (high сначала, затем bulk; внутри
     /// приоритета — по queued_at). Не удаляет (side-effect-free).
-    fn query_first(&self, conn: &Connection) -> Result<Option<Message>, QueueStoreError> {
+    fn query_first(
+        &self,
+        conn: &Connection,
+        now_unix: u64,
+    ) -> Result<Option<Message>, QueueStoreError> {
         let mut stmt = conn.prepare(
             "SELECT id, sender, recipient, message_type, priority, payload,
                     size_bytes, forwarded_from
              FROM outbox
+             WHERE next_attempt_at <= ?1
              ORDER BY CASE WHEN priority = '\"High\"' THEN 0 ELSE 1 END, queued_at
              LIMIT 1",
         )?;
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query(params![now_unix as i64])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
@@ -455,6 +527,26 @@ mod tests {
         assert!(outbox.next_to_send().expect("peek empty").is_none());
         assert_eq!(outbox.len().expect("len"), 0);
         assert!(!outbox.remove_sent("m1").expect("remove missing"));
+    }
+
+    #[test]
+    fn failed_send_gets_persistent_exponential_backoff() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        let now = 1_000_u64;
+        assert!(outbox.next_to_send_at(now).expect("peek").is_some());
+        assert_eq!(outbox.record_send_failure("m1", now).expect("retry"), 2);
+        // До next_attempt_at сообщение не выбирается, даже если оно первое.
+        assert!(outbox.next_to_send_at(now + 1).expect("too early").is_none());
+        assert_eq!(outbox.next_retry_at(now + 1).expect("next"), Some(now + 2));
+        assert!(outbox.next_to_send_at(now + 2).expect("due").is_some());
+        assert_eq!(outbox.record_send_failure("m1", now + 2).expect("retry2"), 4);
+        assert!(outbox.next_to_send_at(now + 5).expect("too early2").is_none());
+        assert!(outbox.next_to_send_at(now + 6).expect("due2").is_some());
+        // Запись жива в SQLite после неудач; успех удаляет её.
+        assert_eq!(outbox.len().expect("len"), 1);
+        assert!(outbox.remove_sent("m1").expect("remove"));
+        assert_eq!(outbox.record_send_failure("m1", now).expect("missing"), 0);
     }
 
     #[test]

@@ -217,8 +217,17 @@ class ChatState(
     /** Один транспортный send в полёте: исключает повторное извлечение того
      *  же сообщения из общей очереди разными вызовами drain. */
     private val transportSendInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val transportRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val transportCallbackHandler =
         android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun scheduleTransportRetry(delaySeconds: Long) {
+        if (delaySeconds <= 0 || !transportRetryScheduled.compareAndSet(false, true)) return
+        transportCallbackHandler.postDelayed({
+            transportRetryScheduled.set(false)
+            drain()
+        }, delaySeconds * 1000L)
+    }
 
     /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
      *  ленту. Устанавливается MainActivity; null, если DM-UI не активен. */
@@ -1016,8 +1025,22 @@ class ChatState(
             // Peek: запись остаётся в SQLite до onSuccess транспорта. В полёте
             // только один send, иначе параллельный drain отправил бы дубль.
             val message = try {
-                outbox.nextToSend() ?: return
+                outbox.nextToSend()
             } catch (_: Exception) {
+                return
+            }
+            if (message == null) {
+                val now = System.currentTimeMillis() / 1000
+                val next = try {
+                    outbox.nextRetryAt(now.toULong())
+                } catch (_: Exception) {
+                    null
+                }
+                if (next != null) {
+                    scheduleTransportRetry(
+                        (next - now.toULong()).toLong().coerceAtLeast(1L)
+                    )
+                }
                 return
             }
             val route = route(message, availability)
@@ -1069,6 +1092,8 @@ class ChatState(
                             // Запись останется в очереди; дедуп получателя
                             // защищает от дубля после сбоя БД.
                         } finally {
+                            transportCallbackHandler.removeCallbacksAndMessages(null)
+                            transportRetryScheduled.set(false)
                             transportSendInFlight.set(false)
                             // Callback BLE может быть синхронным: следующий send
                             // планируем на main loop, без рекурсии по очереди.
@@ -1076,8 +1101,20 @@ class ChatState(
                         }
                     },
                     onError = { _ ->
-                        // Не удаляем: сообщение остаётся в персистентной очереди.
+                        // Не удаляем: сообщение остаётся в персистентной очереди
+                        // с сохранённой экспоненциальной задержкой следующей попытки.
+                        val now = System.currentTimeMillis() / 1000
+                        val delaySeconds = try {
+                            outbox.recordSendFailure(message.id, now.toULong())
+                        } catch (_: Exception) {
+                            0uL
+                        }
+                        transportCallbackHandler.removeCallbacksAndMessages(null)
+                        transportRetryScheduled.set(false)
                         transportSendInFlight.set(false)
+                        if (delaySeconds > 0uL) {
+                            scheduleTransportRetry(delaySeconds.toLong())
+                        }
                     },
                 )
             } catch (_: Exception) {
