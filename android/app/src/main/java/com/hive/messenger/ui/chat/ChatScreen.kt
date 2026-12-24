@@ -1245,7 +1245,8 @@ class ChatState(
         // новый ключ выводится лениво при следующем обращении. Не сохраняем
         // в ленту, не шлём ответный ACK.
         if (message.messageType == MessageType.GROUP_KEY_ROTATE) {
-            applyGroupKeyRotate(message)
+            // Переходный сетевой тип вытеснен подписанным DAG-событием
+            // Rotate; старые сообщения не меняют эпоху.
             return
         }
         // Обмен публичными ключами X25519 (этап 17, MLS): сохраняем public_key
@@ -1663,18 +1664,24 @@ class ChatState(
                 )
             }
             membershipProposals.value = proposals
+            // Сначала применяем уже существующие DAG Rotate-события.
+            applyDagRotations()
             // Join/rekey: новый действующий участник получает собственный
             // sender key автоматически; остальные досылают ему свой ключ.
             if (selfPeerId in active) {
                 val wasMember = selfPeerId in (before?.members ?: emptyList())
-                val membershipChanged = before?.appliedEvents?.toSet() != applied
-                if (wasMember && membershipChanged) {
+                val beforeApplied = before?.appliedEvents?.toSet() ?: emptySet()
+                val newApplied = applied - beforeApplied
+                val alreadyRotated = events.any { event ->
+                    event.kind == DagEventKind.ROTATE &&
+                        event.parents.any { parent -> parent in newApplied }
+                }
+                if (wasMember && newApplied.isNotEmpty() && !alreadyRotated) {
                     // Подтверждённый кворумом join/leave/remove: все
                     // действующие участники переводят свои sender keys на
-                    // новую эпоху. Новый участник эту ветку не проходит:
-                    // для него ниже создаётся первый собственный ключ.
-                    sendKeyRotate()
-                } else {
+                    // новую эпоху. Rotate подписан и привязан к событию.
+                    rotateEpoch(newApplied.toList())
+                } else if (!wasMember) {
                     currentEpoch()?.let { ensureOwnSenderKey(it) }
                 }
             }
@@ -2070,62 +2077,68 @@ class ChatState(
         sendReaction(messageId, "")
     }
 
-    /** Отправляет ротацию ключа группы ([MessageType.GROUP_KEY_ROTATE],
-     *  spec §3, §7): увеличивает эпоху в [GroupVault], сохраняет новую эпоху
-     *  и рассылает служебное сообщение с новой эпохой всем участникам
-     *  (синхронизация состояния группы между устройствами, этап 2, раздел 7).
-     *
-     *  Ключ группы выводится из (group_id, epoch, password). ВАЖНО: сообщение
-     *  ротации шифруется СТАРЫМ ключом (текущий кэш до обновления эпохи),
-     *  иначе получатели не смогут его дешифровать — они ещё не знают новую
-     *  эпоху. Порядок: (1) зашифровать старым ключом, (2) обновить эпоху в
-     *  vault, (3) сбросить кэш. Возвращает новую эпоху или null при отказе. */
-    fun sendKeyRotate(): UInt? {
+    /** Применяет все DAG-события Rotate с максимальной эпохой: эпоха
+     *  монотонна, событие подписано автором и синхронизируется протоколом
+     *  anti-entropy. Для новой эпохи каждый участник генерирует собственный
+     *  sender key. Возвращает true, если эпоха изменилась. */
+    private fun applyDagRotations(): Boolean {
         val creds = try {
             groupVault?.get(chatId)
         } catch (_: Exception) {
             null
-        } ?: return null
-        val newEpoch = creds.epoch + 1u
-        // payload = JSON {"epoch": N} (build_group_key_rotate_payload).
+        } ?: return false
+        val events = try {
+            dagStore?.eventsForGroup(chatId)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        var target = creds.epoch
+        for (event in events) {
+            if (event.kind != DagEventKind.ROTATE) continue
+            val epoch = try {
+                parseGroupKeyRotatePayload(java.nio.ByteBuffer.wrap(event.payload))
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (epoch > target) target = epoch
+        }
+        if (target <= creds.epoch) return false
+        try {
+            groupVault?.setEpoch(chatId, target)
+        } catch (_: Exception) {
+            return false
+        }
+        invalidateGroupKey()
+        senderKeySharedWith = emptySet()
+        senderKeySharedEpoch = null
+        if (selfPeerId in members.value) {
+            ensureOwnSenderKey(target)
+        }
+        return true
+    }
+
+    /** Создаёт подписанное DAG-событие Rotate (epoch = current+1) и рассылает
+     *  его всем через DAG_SYNC. parents связывают ротацию с причиной
+     *  (membership-событием). Возвращает новую эпоху или null при отказе. */
+    private fun rotateEpoch(parents: List<String>): UInt? {
+        val epoch = currentEpoch() ?: return null
+        val newEpoch = epoch + 1u
         val payload = try {
             buildGroupKeyRotatePayload(newEpoch)
         } catch (_: Exception) {
             null
         } ?: return null
-        val rotate = Message(
-            id = nextMessageId(),
-            sender = selfPeerId,
-            recipient = chatId,
-            messageType = MessageType.GROUP_KEY_ROTATE,
-            priority = Priority.HIGH,
-            payload = payload,
-            sizeBytes = payload.size.toULong(),
-            forwardedFrom = null,
-        )
-        // (1) Шифруем sender-ключом отправителя текущей (старой) эпохи.
-        val encrypted = encryptForSend(rotate) ?: return null
-        // (2) Обновляем эпоху в vault; новый sender key будет новым
-        // случайным ключом для newEpoch.
-        try {
-            groupVault?.setEpoch(chatId, newEpoch)
-        } catch (_: Exception) {
-            return null
-        }
-        invalidateGroupKey()
-        senderKeySharedWith = emptySet()
-        senderKeySharedEpoch = null
-        // (3) Служебное: не в ленту, прямо в очередь.
-        try {
-            outbox.push(encrypted)
-        } catch (_: Exception) {
-            return null
-        }
-        drain()
-        // (4) Новая эпоха → новый случайный sender key и ML-KEM-звезда
-        // действующим участникам. Старый sender key не используется.
-        ensureOwnSenderKey(newEpoch) ?: return null
+        val event = appendDagEvent(DagEventKind.ROTATE, payload, parents) ?: return null
+        sendDagSync(chatId, listOf(event.eventId))
+        applyDagRotations()
         return newEpoch
+    }
+
+    /** Явная ротация пользователя: создаёт DAG-событие Rotate (не сетевой
+     *  GROUP_KEY_ROTATE) и применяет его локально. Возвращает новую эпоху. */
+    fun sendKeyRotate(): UInt? {
+        if (selfPeerId.isEmpty() || selfPeerId !in members.value) return null
+        return rotateEpoch(emptyList())
     }
 
     /** Доставляет секрет эпохи группы участникам зашифрованным под их
