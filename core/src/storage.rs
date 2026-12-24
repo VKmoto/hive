@@ -388,7 +388,13 @@ mod tests {
         let storage = storage();
         let msg = message("m1", "alice", "bob");
         storage
-            .insert(&msg, Direction::In, "chat-1", 1000, DeliveryStatus::Delivered)
+            .insert(
+                &msg,
+                Direction::In,
+                "chat-1",
+                1000,
+                DeliveryStatus::Delivered,
+            )
             .expect("insert incoming");
         assert!(storage.has_incoming("m1", "chat-1").expect("exists"));
         assert!(!storage.has_incoming("m1", "chat-2").expect("other chat"));
