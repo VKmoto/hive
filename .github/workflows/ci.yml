@@ -52,6 +52,30 @@ jobs:
       - name: cargo test
         run: cargo test
 
+  relay-image:
+    name: Relay Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build relay image
+        run: |
+          docker build -f deploy/relay/Dockerfile -t roy-relay:ci .
+          if docker run --rm --entrypoint roy-relay roy-relay:ci --host relay.test --listen 0.0.0.0:8787 >/tmp/relay-should-fail.log 2>&1; then
+            echo "relay must reject non-loopback without --behind-reverse-proxy"
+            exit 1
+          fi
+          docker run -d --name roy-relay-smoke roy-relay:ci --host relay.test --listen 127.0.0.1:8787
+          sleep 1
+          docker inspect --format='{{.State.Running}}' roy-relay-smoke | grep -q true
+          docker stop roy-relay-smoke
+          docker save roy-relay:ci | gzip -1 > roy-relay-image.tar.gz
+          ls -lh roy-relay-image.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: roy-relay-image
+          path: roy-relay-image.tar.gz
+          retention-days: 14
+
   supply-chain:
     name: Supply chain (audit + deny)
     runs-on: ubuntu-latest

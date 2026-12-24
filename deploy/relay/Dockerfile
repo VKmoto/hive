@@ -1,6 +1,7 @@
 FROM rust:1-bookworm AS builder
 
 WORKDIR /src
+ENV CARGO_BUILD_JOBS=2
 COPY core ./core
 COPY relay ./relay
 RUN cargo build --manifest-path relay/Cargo.toml --release
