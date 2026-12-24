@@ -775,10 +775,7 @@ enum AttemptRoute {
     Gateway,
 }
 
-fn wss_next_attempt(
-    conn: &Connection,
-    message_id: &str,
-) -> Result<Option<i64>, QueueStoreError> {
+fn wss_next_attempt(conn: &Connection, message_id: &str) -> Result<Option<i64>, QueueStoreError> {
     Ok(conn
         .query_row(
             "SELECT next_attempt_at FROM route_attempts
