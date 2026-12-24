@@ -1548,7 +1548,7 @@ class ChatState(
             identityStore?.listPeers()
         } catch (_: Exception) {
             emptyList()
-        }
+        } ?: emptyList()
         for (peer in peers) {
             if (peer != selfPeerId) {
                 sendEpochSecretToPeer(peer)
