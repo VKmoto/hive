@@ -401,13 +401,16 @@ class ChatState(
     /** Сообщения пользователя требуют end-to-end DeliveryAck. Служебные
      *  (DAG_SYNC, key distribution, ACK, реакции) не ждут ACK и не должны
      *  бесконечно повторяться. */
+    private fun requiresDeliveryAckType(type: MessageType): Boolean =
+        type == MessageType.TEXT ||
+            type == MessageType.VOICE ||
+            type == MessageType.PHOTO ||
+            type == MessageType.FILE ||
+            type == MessageType.SHORT_VIDEO ||
+            type == MessageType.DIRECT
+
     private fun requiresDeliveryAck(message: Message): Boolean =
-        message.messageType == MessageType.TEXT ||
-            message.messageType == MessageType.VOICE ||
-            message.messageType == MessageType.PHOTO ||
-            message.messageType == MessageType.FILE ||
-            message.messageType == MessageType.SHORT_VIDEO ||
-            message.messageType == MessageType.DIRECT
+        requiresDeliveryAckType(message.messageType)
 
     /** Кто именно должен подтвердить доставку этого исходящего сообщения.
      *  DM — один партнёр; группа — все действующие участники, кроме себя.
@@ -435,7 +438,7 @@ class ChatState(
         for (message in stored) {
             if (message.direction != Direction.OUT) continue
             if (message.messageType == MessageType.DIRECT) continue
-            if (!requiresDeliveryAck(message)) continue
+            if (!requiresDeliveryAckType(message.messageType)) continue
             val cleared = try {
                 registry.pruneRequiredPeers(message.id, allowed)
             } catch (_: Exception) {
