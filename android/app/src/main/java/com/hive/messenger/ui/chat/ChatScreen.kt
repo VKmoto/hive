@@ -391,6 +391,17 @@ class ChatState(
             messageType = message.messageType.name,
         )
 
+    /** Сообщения пользователя требуют end-to-end DeliveryAck. Служебные
+     *  (DAG_SYNC, key distribution, ACK, реакции) не ждут ACK и не должны
+     *  бесконечно повторяться. */
+    private fun requiresDeliveryAck(message: Message): Boolean =
+        message.messageType == MessageType.TEXT ||
+            message.messageType == MessageType.VOICE ||
+            message.messageType == MessageType.PHOTO ||
+            message.messageType == MessageType.FILE ||
+            message.messageType == MessageType.VIDEO ||
+            message.messageType == MessageType.DIRECT
+
     /** Шифрует сообщение личным sender key и подписывает авторство Ed25519 +
      *  ML-DSA. Без ключа/ошибки AEAD или подписи — null (fail-closed). */
     private fun encryptForSend(message: Message): Message? {
@@ -1085,21 +1096,37 @@ class ChatState(
             try {
                 target.send(
                     encoded,
-                    onSuccess = {
-                        try {
+                onSuccess = {
+                    var retryDelaySeconds = 0uL
+                    try {
+                        if (requiresDeliveryAck(message)) {
+                            // Транспорт принял кадр, но это ещё не доставка
+                            // получателю. Оставляем сообщение до DeliveryAck;
+                            // таймер повторит передачу, если ACK потерян.
+                            val now = System.currentTimeMillis() / 1000
+                            retryDelaySeconds = outbox.recordSendFailure(
+                                message.id,
+                                now.toULong(),
+                            )
+                        } else {
                             outbox.removeSent(message.id)
-                        } catch (_: Exception) {
-                            // Запись останется в очереди; дедуп получателя
-                            // защищает от дубля после сбоя БД.
-                        } finally {
-                            transportCallbackHandler.removeCallbacksAndMessages(null)
-                            transportRetryScheduled.set(false)
-                            transportSendInFlight.set(false)
+                        }
+                    } catch (_: Exception) {
+                        // Запись останется в очереди; дедуп получателя
+                        // защищает от дубля после сбоя БД.
+                    } finally {
+                        transportCallbackHandler.removeCallbacksAndMessages(null)
+                        transportRetryScheduled.set(false)
+                        transportSendInFlight.set(false)
+                        if (retryDelaySeconds > 0uL) {
+                            scheduleTransportRetry(retryDelaySeconds.toLong())
+                        } else {
                             // Callback BLE может быть синхронным: следующий send
                             // планируем на main loop, без рекурсии по очереди.
                             transportCallbackHandler.post { drain() }
                         }
-                    },
+                    }
+                },
                     onError = { _ ->
                         // Не удаляем: сообщение остаётся в персистентной очереди
                         // с сохранённой экспоненциальной задержкой следующей попытки.
@@ -1204,7 +1231,14 @@ class ChatState(
         // Дедупликация только после успешной аутентификации/расшифровки:
         // недоставленное из-за отсутствия ключа сообщение не должно
         // блокировать повторную доставку.
-        if (!rememberSeen(raw.id)) return
+        if (!rememberSeen(raw.id)) {
+            // Повтор уже доставленного сообщения: исходный ACK мог потеряться.
+            // После успешной аутентификации отправляем ACK ещё раз.
+            if (requiresDeliveryAck(message) && message.sender != selfPeerId) {
+                sendDeliveryAck(message.id, message.sender)
+            }
+            return
+        }
         // Служебное подтверждение доставки/прочтения (spec §5.5): переводим
         // исходное сообщение в DELIVERED/READ. Не сохраняем в ленту, не шлём
         // ответный ACK.
@@ -1224,6 +1258,13 @@ class ChatState(
             val kind = if (isRead) AckKind.READ else AckKind.DELIVERED
             recordDeliveryAck(ackedId, message.sender, kind)
             markDelivered(ackedId)
+            // Получатель подтвердил доставку — только теперь исходящее можно
+            // удалить из персистентной очереди (если оно там ещё есть).
+            try {
+                outbox.removeSent(ackedId)
+            } catch (_: Exception) {
+                // Ошибка БД: останется до следующего ACK/перезапуска.
+            }
             return
         }
         // Реакция на сообщение (spec §15.9): служебное сообщение-событие.
