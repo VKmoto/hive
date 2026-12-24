@@ -345,9 +345,8 @@ impl IdentityStore {
     /// Возвращает group-scoped peer_id участников этой группы.
     pub fn list_group_peers(&self, group_id: &str) -> Result<Vec<String>, IdentityStoreError> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
-            "SELECT peer_id FROM group_peer_keys WHERE group_id = ?1 ORDER BY peer_id",
-        )?;
+        let mut stmt = conn
+            .prepare("SELECT peer_id FROM group_peer_keys WHERE group_id = ?1 ORDER BY peer_id")?;
         let rows = stmt.query_map(params![group_id], |row| row.get::<_, String>(0))?;
         let mut peers = Vec::new();
         for row in rows {
@@ -756,11 +755,15 @@ mod tests {
             .save_group_peer_public_keys("g2", "peer-1", other.clone())
             .expect("save g2");
         assert_eq!(
-            store.get_group_peer_public_keys("g1", "peer-1").expect("g1"),
+            store
+                .get_group_peer_public_keys("g1", "peer-1")
+                .expect("g1"),
             Some(peer_keys())
         );
         assert_eq!(
-            store.get_group_peer_public_keys("g2", "peer-1").expect("g2"),
+            store
+                .get_group_peer_public_keys("g2", "peer-1")
+                .expect("g2"),
             Some(other)
         );
         assert!(store
@@ -795,7 +798,10 @@ mod tests {
             .get_dm_peer_public_keys(&[7u8; 32])
             .expect("missing")
             .is_none());
-        assert!(store.get_dm_peer_public_keys(&[1u8; 16]).expect("short").is_none());
+        assert!(store
+            .get_dm_peer_public_keys(&[1u8; 16])
+            .expect("short")
+            .is_none());
         let mut short = keys;
         short.x25519_public = vec![1u8; 16];
         assert!(store.save_dm_peer_public_keys(short).is_err());
