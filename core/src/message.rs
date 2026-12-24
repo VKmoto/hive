@@ -569,10 +569,7 @@ pub fn build_dag_sync_message(
 
 /// Канонический материал подписи DAG sync. Покрывает метаданные внешнего
 /// Message (id/sender/recipient) и все поля синхронизации, но не поле auth.
-fn dag_sync_sign_material(
-    message: &Message,
-    payload: &serde_json::Value,
-) -> Option<Vec<u8>> {
+fn dag_sync_sign_material(message: &Message, payload: &serde_json::Value) -> Option<Vec<u8>> {
     let group_id = payload.get("group_id")?;
     let event_ids = payload.get("event_ids")?;
     let events = payload.get("events")?;
@@ -618,15 +615,8 @@ pub fn build_signed_dag_sync_message(
         "requested_event_ids": &requested_event_ids,
     });
     let unsigned_bytes = serde_json::to_vec(&unsigned).map_err(|_| CryptoError::KeyDerivation)?;
-    let mut message = Message::new(
-        id,
-        sender,
-        recipient,
-        MessageType::DagSync,
-        unsigned_bytes,
-    );
-    let material =
-        dag_sync_sign_material(&message, &unsigned).ok_or(CryptoError::KeyDerivation)?;
+    let mut message = Message::new(id, sender, recipient, MessageType::DagSync, unsigned_bytes);
+    let material = dag_sync_sign_material(&message, &unsigned).ok_or(CryptoError::KeyDerivation)?;
     let signing_key = SigningKey::from_bytes(
         keypair
             .secret_signing_key
@@ -648,8 +638,7 @@ pub fn build_signed_dag_sync_message(
             "mldsa": STANDARD.encode(pq_sig),
         },
     });
-    message.payload =
-        serde_json::to_vec(&signed).map_err(|_| CryptoError::KeyDerivation)?;
+    message.payload = serde_json::to_vec(&signed).map_err(|_| CryptoError::KeyDerivation)?;
     message.size_bytes = message.payload.len() as u64;
     Ok(message)
 }
@@ -657,11 +646,7 @@ pub fn build_signed_dag_sync_message(
 /// Проверяет гибридную подпись DAG sync строго по публичным ключам автора.
 /// Непроверенное/legacy сообщение не должно пересылаться транзитным узлом.
 #[uniffi::export]
-pub fn verify_dag_sync_signature(
-    message: &Message,
-    ed25519_pk: &[u8],
-    mldsa_pk: &[u8],
-) -> bool {
+pub fn verify_dag_sync_signature(message: &Message, ed25519_pk: &[u8], mldsa_pk: &[u8]) -> bool {
     if message.message_type != MessageType::DagSync {
         return false;
     }
