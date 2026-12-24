@@ -971,7 +971,7 @@ mod tests {
         );
         assert!(state.allow("device-b", "nonce-b", now, now).is_ok());
         assert_eq!(
-            state.allow("device-c", "nonce-c", now + 1_000, now + 1_000),
+            state.allow("device-c", "nonce-c", now, now + 1_000),
             Err("stale upload timestamp")
         );
         let mut replay = UploadState::default();
