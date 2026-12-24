@@ -123,7 +123,11 @@ pub fn wrap_sender_key_for_member(
         .map_err(|_| SenderKeysError::Crypto("cipher init".into()))?;
     let mut nonce = [0u8; NONCE_LEN];
     fill(&mut nonce).map_err(|_| SenderKeysError::Crypto("getrandom failed".into()))?;
-    let aad = format!("{}:{}", String::from_utf8_lossy(SENDER_KEY_WRAP_PREFIX), group_id);
+    let aad = format!(
+        "{}:{}",
+        String::from_utf8_lossy(SENDER_KEY_WRAP_PREFIX),
+        group_id
+    );
     let payload = Payload {
         msg: sender_key,
         aad: aad.as_bytes(),
@@ -167,12 +171,17 @@ pub fn unwrap_sender_key_for_member(
     let (nonce_bytes, ciphertext) = wrapped.split_at(NONCE_LEN);
     let cipher = Aes256Gcm::new_from_slice(member_shared_secret)
         .map_err(|_| SenderKeysError::Crypto("cipher init".into()))?;
-    let aad = format!("{}:{}", String::from_utf8_lossy(SENDER_KEY_WRAP_PREFIX), group_id);
+    let aad = format!(
+        "{}:{}",
+        String::from_utf8_lossy(SENDER_KEY_WRAP_PREFIX),
+        group_id
+    );
     let payload = Payload {
         msg: ciphertext,
         aad: aad.as_bytes(),
     };
-    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| SenderKeysError::Crypto("nonce".into()))?;
+    let nonce =
+        Nonce::try_from(nonce_bytes).map_err(|_| SenderKeysError::Crypto("nonce".into()))?;
     cipher
         .decrypt(&nonce, payload)
         .map_err(|_| SenderKeysError::Crypto("decrypt failed".into()))
@@ -241,7 +250,8 @@ pub fn decrypt_with_sender_key(
         msg: ciphertext,
         aad,
     };
-    let nonce = Nonce::try_from(nonce_bytes).map_err(|_| SenderKeysError::Crypto("nonce".into()))?;
+    let nonce =
+        Nonce::try_from(nonce_bytes).map_err(|_| SenderKeysError::Crypto("nonce".into()))?;
     cipher
         .decrypt(&nonce, payload)
         .map_err(|_| SenderKeysError::Crypto("decrypt failed".into()))
@@ -264,18 +274,12 @@ mod tests {
         let kp = generate_ml_kem_keypair().expect("kem keypair");
         // Клиент инкапсулирует общий секрет под public key получателя.
         let encaps = ml_kem_encapsulate(&kp.public_key).expect("encaps");
-        let wrapped = wrap_sender_key_for_member(
-            &sender_key,
-            &encaps.shared_secret,
-            "group-1",
-        )
-        .expect("wrap");
+        let wrapped = wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1")
+            .expect("wrap");
         // Получатель дешифрует общий секрет своим secret seed.
-        let shared =
-            crate::post_quantum::ml_kem_decapsulate(&kp.secret_seed, &encaps.ciphertext)
-                .expect("decaps");
-        let unwrapped =
-            unwrap_sender_key_for_member(&wrapped, &shared, "group-1").expect("unwrap");
+        let shared = crate::post_quantum::ml_kem_decapsulate(&kp.secret_seed, &encaps.ciphertext)
+            .expect("decaps");
+        let unwrapped = unwrap_sender_key_for_member(&wrapped, &shared, "group-1").expect("unwrap");
         assert_eq!(sender_key, unwrapped);
     }
 
@@ -284,12 +288,8 @@ mod tests {
         let sender_key = generate_sender_key().expect("sender key");
         let kp = generate_ml_kem_keypair().expect("kem keypair");
         let encaps = ml_kem_encapsulate(&kp.public_key).expect("encaps");
-        let wrapped = wrap_sender_key_for_member(
-            &sender_key,
-            &encaps.shared_secret,
-            "group-1",
-        )
-        .expect("wrap");
+        let wrapped = wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1")
+            .expect("wrap");
         // Дешифровка под другую группу —fail (AAD не совпадает).
         let result = unwrap_sender_key_for_member(&wrapped, &encaps.shared_secret, "group-2");
         assert!(result.is_err());
