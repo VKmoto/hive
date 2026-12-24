@@ -18,7 +18,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashSet;
 
 /// Тип подтверждения доставки/прочтения.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -137,6 +138,82 @@ impl DeliveryRegistry {
         }
         Ok(RegistryStatus::Sent)
     }
+
+    /// Запоминает целевой набор получателей сообщения. Пока не пришёл ACK от
+    /// каждого, `all_required_delivered` возвращает false и outbox продолжает
+    /// повторы. Набор хранится в SQLite и переживает рестарт.
+    pub fn set_required_peers(
+        &self,
+        message_id: &str,
+        peers: Vec<String>,
+    ) -> Result<(), DeliveryRegistryError> {
+        let mut unique: Vec<String> = peers
+            .into_iter()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        unique.sort();
+        let encoded = serde_json::to_string(&unique)
+            .map_err(|e| DeliveryRegistryError::Database(e.to_string()))?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO delivery_requirements
+             (message_id, required_peers) VALUES (?1, ?2)",
+            params![message_id, encoded],
+        )?;
+        Ok(())
+    }
+
+    /// Все ли получатели из `required_peers` подтвердили получение.
+    /// Read-ACK также считается подтверждением получения. Неизвестные
+    /// посторонние ACK не помогают закрыть требование.
+    pub fn all_required_delivered(&self, message_id: &str) -> Result<bool, DeliveryRegistryError> {
+        let conn = self.lock()?;
+        let encoded: Option<String> = conn
+            .query_row(
+                "SELECT required_peers FROM delivery_requirements WHERE message_id = ?1",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(encoded) = encoded else {
+            return Ok(false);
+        };
+        let required: Vec<String> = serde_json::from_str(&encoded)
+            .map_err(|e| DeliveryRegistryError::Database(e.to_string()))?;
+        if required.is_empty() {
+            return Ok(true);
+        }
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT peer_id FROM acks
+             WHERE message_id = ?1 AND kind IN (0, 1)",
+        )?;
+        let acked: HashSet<String> = stmt
+            .query_map(params![message_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(required.iter().all(|peer| acked.contains(peer)))
+    }
+
+    /// Удаляет требование после успешной доставки/удаления из очереди.
+    pub fn has_required_peers(&self, message_id: &str) -> Result<bool, DeliveryRegistryError> {
+        let conn = self.lock()?;
+        let exists: i64 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM delivery_requirements WHERE message_id = ?1)",
+            params![message_id],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
+    /// Удаляет требование после успешной доставки/удаления из очереди.
+    pub fn clear_required_peers(&self, message_id: &str) -> Result<(), DeliveryRegistryError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM delivery_requirements WHERE message_id = ?1",
+            params![message_id],
+        )?;
+        Ok(())
+    }
 }
 
 /// Производный статус доставки сообщения по реестру подтверждений (раздел 5.5).
@@ -177,6 +254,13 @@ impl DeliveryRegistry {
         )?;
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_acks_message ON acks (message_id)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS delivery_requirements (
+                 message_id TEXT PRIMARY KEY,
+                 required_peers TEXT NOT NULL
+             )",
             [],
         )?;
         Ok(())
@@ -248,5 +332,26 @@ mod tests {
             reg.acked_peers("m1", AckKind::Read).expect("peers"),
             vec!["alice".to_string()]
         );
+    }
+
+    #[test]
+    fn all_required_peers_must_confirm_and_read_counts_as_delivered() {
+        let reg = registry();
+        reg.set_required_peers("m1", vec!["bob".into(), "carol".into(), "bob".into()])
+            .expect("requirements");
+        assert!(!reg.all_required_delivered("m1").expect("initial"));
+        reg.record_ack("m1", "bob", AckKind::Delivered)
+            .expect("bob delivered");
+        assert!(!reg.all_required_delivered("m1").expect("one of two"));
+        // Посторонний ACK не закрывает требование.
+        reg.record_ack("m1", "mallory", AckKind::Delivered)
+            .expect("mallory");
+        assert!(!reg.all_required_delivered("m1").expect("stranger ignored"));
+        // Read-ACK подразумевает доставку от carol.
+        reg.record_ack("m1", "carol", AckKind::Read)
+            .expect("carol read");
+        assert!(reg.all_required_delivered("m1").expect("all confirmed"));
+        reg.clear_required_peers("m1").expect("clear");
+        assert!(!reg.all_required_delivered("m1").expect("cleared"));
     }
 }

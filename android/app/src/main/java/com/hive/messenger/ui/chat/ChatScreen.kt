@@ -409,6 +409,17 @@ class ChatState(
             message.messageType == MessageType.SHORT_VIDEO ||
             message.messageType == MessageType.DIRECT
 
+    /** Кто именно должен подтвердить доставку этого исходящего сообщения.
+     *  DM — один партнёр; группа — все действующие участники, кроме себя.
+     *  Для одиночной группы/служебных сообщений набор пуст — ACK не ждём. */
+    private fun ackRequiredPeers(message: Message): Set<String> {
+        if (message.messageType == MessageType.DIRECT) {
+            return if (message.recipient.isEmpty()) emptySet() else setOf(message.recipient)
+        }
+        if (!requiresDeliveryAck(message)) return emptySet()
+        return members.value.filter { it != selfPeerId }.toSet()
+    }
+
     /** Шифрует сообщение личным sender key и подписывает авторство Ed25519 +
      *  ML-DSA. Без ключа/ошибки AEAD или подписи — null (fail-closed). */
     private fun encryptForSend(message: Message): Message? {
@@ -820,6 +831,15 @@ class ChatState(
         // пакетом, метаданные (id, sender, recipient) остаются открытыми для
         // mesh-маршрутизации и дедупликации.
         val encrypted = encryptForSend(message) ?: return false
+        val ackPeers = ackRequiredPeers(message)
+        if (ackPeers.isNotEmpty()) {
+            val registry = deliveryRegistry ?: return false
+            try {
+                registry.setRequiredPeers(message.id, ackPeers.toList())
+            } catch (_: Exception) {
+                return false
+            }
+        }
         // Очередь store-and-forward (spec §5.1): push с явными событиями
         // drop_oldest; молчаливое удаление запрещено. PersistentOutbox.push
         // может бросить исключение (uniffi Result → throws).
@@ -931,6 +951,12 @@ class ChatState(
         // недоступен (нет public key партнёра) — DM не отправляется.
         val encrypted = try {
             encryptDm(message) ?: return false
+        } catch (_: Exception) {
+            return false
+        }
+        try {
+            val registry = deliveryRegistry ?: return false
+            registry.setRequiredPeers(message.id, listOf(peer))
         } catch (_: Exception) {
             return false
         }
@@ -1099,6 +1125,11 @@ class ChatState(
             } catch (_: Exception) {
                 return
             }
+            val awaitingAck = try {
+                deliveryRegistry?.hasRequiredPeers(message.id) ?: false
+            } catch (_: Exception) {
+                false
+            }
             callbackOwnsFlag = true
             try {
                 target.send(
@@ -1106,7 +1137,7 @@ class ChatState(
                 onSuccess = {
                     var retryDelaySeconds = 0uL
                     try {
-                        if (requiresDeliveryAck(message)) {
+                        if (awaitingAck) {
                             // Транспорт принял кадр, но это ещё не доставка
                             // получателю. Оставляем сообщение до DeliveryAck;
                             // таймер повторит передачу, если ACK потерян.
@@ -1265,12 +1296,21 @@ class ChatState(
             val kind = if (isRead) AckKind.READ else AckKind.DELIVERED
             recordDeliveryAck(ackedId, message.sender, kind)
             markDelivered(ackedId)
-            // Получатель подтвердил доставку — только теперь исходящее можно
-            // удалить из персистентной очереди (если оно там ещё есть).
-            try {
-                outbox.removeSent(ackedId)
+            // Удаляем из outbox только когда подтвердили ВСЕ получатели,
+            // зафиксированные при отправке. Read-ACK считается и доставкой.
+            val allConfirmed = try {
+                deliveryRegistry?.allRequiredDelivered(ackedId) ?: false
             } catch (_: Exception) {
-                // Ошибка БД: останется до следующего ACK/перезапуска.
+                false
+            }
+            if (allConfirmed) {
+                try {
+                    if (outbox.removeSent(ackedId)) {
+                        deliveryRegistry?.clearRequiredPeers(ackedId)
+                    }
+                } catch (_: Exception) {
+                    // Ошибка БД: останется до следующего ACK/перезапуска.
+                }
             }
             return
         }
@@ -1329,13 +1369,14 @@ class ChatState(
      *  [DirectMessageStore]. Если сообщение не найдено (например, пришло из
      *  другого чата) — тихий пропуск; ошибка не критична для UX. */
     private fun markDelivered(messageId: String) {
+        // Статус производный от реестра ACK: read-ACK даёт READ, delivered —
+        // DELIVERED. Сохраняем именно производный статус и в Storage.
+        val newStatus = getDeliveryStatus(messageId)
         try {
-            storage.setDeliveryStatus(messageId, DeliveryStatus.DELIVERED)
+            storage.setDeliveryStatus(messageId, newStatus)
         } catch (_: Exception) {
             // Группового сообщения нет — возможно, это DM. Обновим DM-хранилище.
         }
-        // Обновляем статус из реестра подтверждений (spec §5.5).
-        val newStatus = getDeliveryStatus(messageId)
         messages.value = messages.value.map { stored ->
             if (stored.id == messageId && stored.deliveryStatus != newStatus) {
                 stored.copy(deliveryStatus = newStatus)
