@@ -86,31 +86,23 @@ import com.hive.messenger.core.Route
 import com.hive.messenger.core.TransportAvailability
 import com.hive.messenger.core.buildDeliveryAckMessage
 import com.hive.messenger.core.buildDirectMessage
-import com.hive.messenger.core.buildEpochSecretMessage
 import com.hive.messenger.core.buildFileMessage
 import com.hive.messenger.core.buildGroupKeyRotatePayload
 import com.hive.messenger.core.buildPhotoMessage
 import com.hive.messenger.core.buildReactionMessage
 import com.hive.messenger.core.buildVideoMessage
-import com.hive.messenger.core.decryptMessage
 import com.hive.messenger.core.decryptMessagePayload
 import com.hive.messenger.core.decodeMessage
 import com.hive.messenger.core.decodeVoiceNote
-import com.hive.messenger.core.deriveGroupKey
-import com.hive.messenger.core.deriveGroupKeyPq
-import com.hive.messenger.core.unwrapGroupSecretForMember
 import com.hive.messenger.core.deriveDmKeyEcdhPair
 import com.hive.messenger.core.deriveDmKeyHybridPair
-import com.hive.messenger.core.wrapGroupSecretForMember
 import com.hive.messenger.core.deriveSharedSecret
 import com.hive.messenger.core.deriveGroupPeerId
 import com.hive.messenger.dmAddress
 import com.hive.messenger.parseDmAddress
 import com.hive.messenger.core.deliveryAckAckedId
 import com.hive.messenger.core.deliveryAckIsRead
-import com.hive.messenger.core.parseEpochSecret
 import com.hive.messenger.core.parseReaction
-import com.hive.messenger.core.EpochSecretInput
 import com.hive.messenger.core.ReactionData
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.DeliveryRegistry
@@ -152,9 +144,7 @@ import com.hive.messenger.core.parseDagSync
 import com.hive.messenger.core.verifyDagEvent
 import com.hive.messenger.core.encodeMessage
 import com.hive.messenger.core.encodeVoiceNote
-import com.hive.messenger.core.encryptMessage
 import com.hive.messenger.core.encryptMessagePayload
-import com.hive.messenger.core.generateGroupEpochSecret
 import com.hive.messenger.core.mlKemEncapsulate
 import com.hive.messenger.core.mlKemDecapsulate
 import com.hive.messenger.core.parseGroupKeyRotatePayload
@@ -1253,110 +1243,9 @@ class ChatState(
         }
     }
 
-    /** Применяет ротацию ключа группы ([MessageType.GROUP_KEY_ROTATE],
-     *  spec §3, §7): извлекает новую эпоху из payload, сохраняет её в
-     *  [GroupVault] (set_epoch) и сбрасывает кэш ключа — новый ключ
-     *  выводится лениво при следующем обращении. Payload невалиден или
-     *  эпоха не больше текущей — тихий пропуск (сообщение отбрасывается выше). */
-    private fun applyGroupKeyRotate(message: Message) {
-        if (selfPeerId.isEmpty() || message.sender !in members.value) return
-        val epoch = try {
-            parseGroupKeyRotatePayload(java.nio.ByteBuffer.wrap(message.payload))
-        } catch (_: Exception) {
-            null
-        } ?: return
-        // Эпоха монотонно растёт: применяем только более новую (защита от
-        // дубликатов/перестановки — старая эпоха не откатывает состояние).
-        val creds = try {
-            groupVault?.get(chatId)
-        } catch (_: Exception) {
-            null
-        }
-        if (creds != null && creds.epoch >= epoch) {
-            return
-        }
-        try {
-            groupVault?.setEpoch(chatId, epoch)
-        } catch (_: Exception) {
-            return
-        }
-        senderKeySharedWith = emptySet()
-        senderKeySharedEpoch = null
-        if (selfPeerId in members.value) {
-            ensureOwnSenderKey(epoch)
-        }
-    }
-
-    /** Обрабатывает обмен публичными ключами ([MessageType.PUBLIC_KEY_EXCHANGE],
-     *  этап B): извлекает полный публичный набор ключей отправителя из payload
-     *  формата v2 (X25519 + ML-KEM + Ed25519 + ML-DSA) и сохраняет в
-     *  [IdentityStore]. Формат v1 (только X25519, без PQ) сохраняется через
-     *  [IdentityStore.savePeerKey] — обратная совместимость. Payload невалиден
-     *  или нет [IdentityStore] — тихий пропуск. */
-    /** Обрабатывает секрет эпохи группы ([MessageType.EPOCH_SECRET],
-      *  welcome-звезда, этап B / §24): дешифрует ML-KEM ciphertext своим
-      *  приватным seed, распаковывает секрет эпохи под общий ML-KEM секрет
-      *  и сохраняет pq_secret в [GroupVault]. После этого ключ группы
-      *  выводится как PQ. Невалидный payload или ошибка — тихий пропуск
-      *  (сообщение не сохраняется). */
-    private fun handleEpochSecret(message: Message) {
-        // Ключи отправителя: подпись проверяется по сохранённым ключам,
-        // установленным через подписанный обмен ключей (PUBLIC_KEY_EXCHANGE).
-        // Нет ключей отправителя —fail-closed: секрет не проверяем, не
-        // принимаем (подмена pq_secret невозможна).
-        val senderKeys = try {
-            identityStore?.getGroupPeerPublicKeys(chatId, message.sender)
-        } catch (_: Exception) {
-            null
-        } ?: return
-        val parsed = try {
-            parseEpochSecret(
-                message,
-                java.nio.ByteBuffer.wrap(senderKeys.ed25519Public),
-                java.nio.ByteBuffer.wrap(senderKeys.mldsaPublic),
-            )
-        } catch (_: Exception) {
-            null
-        } ?: return
-        // Проверяем соответствие группы и эпохи: секрет адресован этой группе
-        // и текущей эпохе (иначе — не применяем).
-        val creds = try {
-            groupVault?.get(chatId)
-        } catch (_: Exception) {
-            null
-        } ?: return
-        if (parsed.groupId != chatId || parsed.epoch != creds.epoch) return
-        val secretKemSeed = identityKeyPair?.secretKemSeed ?: return
-        // Дешифруем ML-KEM ciphertext своим приватным seed → общий секрет.
-        // mlKemDecapsulate возвращает ByteArray (не Record).
-        val sharedSecret = try {
-            mlKemDecapsulate(
-                java.nio.ByteBuffer.wrap(secretKemSeed),
-                java.nio.ByteBuffer.wrap(parsed.kemCiphertext),
-            )
-        } catch (_: Exception) {
-            return
-        }
-        // Распаковываем секрет эпохи под общий ML-KEM секрет.
-        val secret = try {
-            unwrapGroupSecretForMember(
-                java.nio.ByteBuffer.wrap(parsed.wrapped),
-                java.nio.ByteBuffer.wrap(sharedSecret),
-                chatId,
-                creds.epoch.toUInt(),
-            )
-        } catch (_: Exception) {
-            return
-        }
-        // Сохраняем pq_secret в vault; сбрасываем кэш ключа — следующий
-        // вывод ключа группы будет PQ.
-        try {
-            groupVault?.setPqSecret(chatId, java.nio.ByteBuffer.wrap(secret))
-        } catch (_: Exception) {
-            return
-        }
-    }
-
+    /** Обрабатывает self-signed обмен публичными ключами X25519/ML-KEM/
+     *  Ed25519/ML-DSA: проверяет привязку к group-scoped peer_id, сохраняет
+     *  group и DM ключи, затем отдаёт свой sender key действующим участникам. */
     private fun handlePublicKeyExchange(message: Message) {
         val store = identityStore ?: return
         val parsed = try {
@@ -2085,95 +1974,6 @@ class ChatState(
     fun sendKeyRotate(): UInt? {
         if (selfPeerId.isEmpty() || selfPeerId !in members.value) return null
         return rotateEpoch(emptyList())
-    }
-
-    /** Доставляет секрет эпохи группы участникам зашифрованным под их
-     *  ML-KEM публичные ключи (звезда, этап B). Каждый участник получает
-     *  отдельное сообщение [MessageType.EPOCH_SECRET], которое клиент
-     *  обрабатывает в [handleEpochSecret], а не обычный DM. */
-    private fun sendEpochSecretsToMembers() {
-        val peers = try {
-            identityStore?.listGroupPeers(chatId)
-        } catch (_: Exception) {
-            emptyList()
-        } ?: emptyList()
-        for (peer in peers) {
-            if (peer != selfPeerId) {
-                sendEpochSecretToPeer(peer)
-            }
-        }
-    }
-
-    /** Отправляет секрет эпохи группы одному участнику «звездой»
-      *  ([MessageType.EPOCH_SECRET], welcome-звезда, этап B / §24).
-      *
-      *  Берёт pq_secret из [GroupVault] (если есть), инкапсулирует его под
-      *  ML-KEM ключ участника и упаковывает секрет под общий ML-KEM секрет.
-      *  Получатель дешифрует ciphertext своим приватным seed и распаковывает
-      *  секрет — после этого он может вывести PQ-ключ группы сразу (а не
-      *  ждать ближайшей ротации). Нет секрета или ML-KEM ключа участника —
-      *  тихий пропуск (участник останется на классическом ключе до ротации). */
-    private fun sendEpochSecretToPeer(peer: String) {
-        val keyPair = identityKeyPair ?: return
-        val creds = try {
-            groupVault?.get(chatId)
-        } catch (_: Exception) {
-            null
-        } ?: return
-        // Нужен собственный pq_secret (иначе нечего раздавать).
-        val epochSecret = creds.pqSecret
-        if (epochSecret == null || epochSecret.isEmpty()) return
-        val peerKeys = try {
-            identityStore?.getGroupPeerPublicKeys(chatId, peer)
-        } catch (_: Exception) {
-            null
-        } ?: return
-        if (peerKeys.mlkemPublic.isEmpty()) return
-        // Инкапсуляция под ML-KEM ключ участника → общий секрет + ciphertext.
-        val memberSecret = try {
-            mlKemEncapsulate(java.nio.ByteBuffer.wrap(peerKeys.mlkemPublic))
-        } catch (_: Exception) {
-            return
-        }
-        // Упаковка секрета эпохи под общий ML-KEM секрет.
-        val wrapped = try {
-            wrapGroupSecretForMember(
-                java.nio.ByteBuffer.wrap(epochSecret),
-                java.nio.ByteBuffer.wrap(memberSecret.sharedSecret),
-                chatId,
-                creds.epoch.toUInt(),
-            )
-        } catch (_: Exception) {
-            return
-        }
-        val message = try {
-            buildEpochSecretMessage(
-                EpochSecretInput(
-                    id = nextMessageId(),
-                    sender = selfPeerId,
-                    recipient = peer,
-                    groupId = chatId,
-                    epoch = creds.epoch,
-                    kemCiphertext = memberSecret.ciphertext,
-                    wrapped = wrapped,
-                    signingKey = keyPair.secretSigningKey,
-                    signingKeyPq = keyPair.secretSigningKeyPq,
-                )
-            )
-        } catch (_: Exception) {
-            return
-        }
-        // ВАЖНО (SECURITY_DEBT SD-1): НЕ шифруем ключом группы — новый
-        // участник ещё не имеет pq_secret и выводит классический ключ,
-        // наш PQ-ключ ему не подойдёт. Секрет защищён ML-KEM-обёрткой +
-        // двойной подписью Ed25519/ML-DSA (проверяется получателем по
-        // ключам отправителя из IdentityStore).
-        try {
-            outbox.push(message)
-        } catch (_: Exception) {
-            return
-        }
-        drain()
     }
 
     /** Обрабатывает входящее DM ([MessageType.DIRECT]): дешифрует ключом
