@@ -45,6 +45,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
+import com.hive.messenger.core.GroupInvite
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.JoinResult
 import com.hive.messenger.core.DagEventInput
@@ -53,7 +54,8 @@ import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildDagEvent
 import com.hive.messenger.core.deriveGroupPeerId
-import com.hive.messenger.core.membershipPayloadFor
+import com.hive.messenger.core.membershipJoinPayloadFor
+import com.hive.messenger.core.verifyInvite
 import java.util.concurrent.Executors
 
 /**
@@ -63,6 +65,7 @@ enum class JoinErrorKind {
     NoQr,
     WrongPassword,
     GroupFull,
+    InviteExpired,
     Failed,
 }
 
@@ -98,6 +101,29 @@ class JoinGroupState(
             error = JoinErrorKind.Failed
             return error
         }
+        val nowUnix = System.currentTimeMillis() / 1000
+        if (nowUnix >= inv.expiresAt) {
+            error = JoinErrorKind.InviteExpired
+            return error
+        }
+        val inviteValid = try {
+            verifyInvite(
+                GroupInvite(
+                    groupId = inv.groupId,
+                    inviteToken = inv.inviteToken,
+                    epoch = inv.epoch.toUInt(),
+                    expiresAt = inv.expiresAt.toULong(),
+                ),
+                password,
+                nowUnix.toULong(),
+            )
+        } catch (_: Exception) {
+            false
+        }
+        if (!inviteValid) {
+            error = JoinErrorKind.WrongPassword
+            return error
+        }
         val selfPeerId = try {
             deriveGroupPeerId(
                 inv.groupId,
@@ -123,8 +149,9 @@ class JoinGroupState(
                     error = null
                     // Сохраняем учётные данные для вывода ключа шифрования.
                     vault.save(inv.groupId, password, inv.epoch.toUInt())
-                    // Новый участник подаёт подписанную заявку на вход.
-                    // Принять её должны действующие участники явными голосами.
+                    // Новый участник подаёт подписанное join-событие с
+                    // proof из QR; действующие участники примут его без
+                    // голосования, проверив HMAC паролем группы и TTL.
                     val request = buildDagEvent(
                         DagEventInput(
                             groupId = inv.groupId,
@@ -132,7 +159,11 @@ class JoinGroupState(
                             author = selfPeerId,
                             lamport = 1uL,
                             parents = emptyList(),
-                            payload = membershipPayloadFor(selfPeerId),
+                            payload = membershipJoinPayloadFor(
+                                selfPeerId,
+                                inv.expiresAt.toULong(),
+                                inv.inviteToken,
+                            ),
                             signingKey = keyPair.secretSigningKey,
                             signingKeyPq = keyPair.secretSigningKeyPq,
                         )
@@ -254,6 +285,7 @@ fun JoinGroupScreen(
                         JoinErrorKind.NoQr -> R.string.join_group_no_qr
                         JoinErrorKind.WrongPassword -> R.string.join_group_wrong_password
                         JoinErrorKind.GroupFull -> R.string.join_group_full
+                        JoinErrorKind.InviteExpired -> R.string.join_group_invite_expired
                         JoinErrorKind.Failed -> R.string.join_group_failed
                     }
                 ),

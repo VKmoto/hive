@@ -48,8 +48,8 @@ pub use dedup::{Dedup, DedupError};
 pub use delivery::{AckKind, DeliveryRegistry, DeliveryRegistryError, RegistryStatus};
 pub use direct_message::{DirectMessage, DirectMessageStore, DirectMessageStoreError, PeerSummary};
 pub use groups::{
-    create_invite, generate_invite_qr, Epoch, Group, GroupInvite, JoinResult, KeyRotation, QrError,
-    QrMatrix,
+    create_invite, generate_invite_qr, verify_invite, Epoch, Group, GroupInvite, INVITE_TTL_SECONDS,
+    JoinResult, KeyRotation, QrError, QrMatrix,
 };
 pub use identity::{
     build_public_key_exchange_payload_v2, derive_dm_key_ecdh_pair, derive_dm_key_hybrid_pair,
@@ -61,8 +61,9 @@ pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerP
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use membership::{
     decode_membership_payload, decode_membership_vote_payload, encode_membership_payload,
-    encode_membership_vote_payload, membership_payload_for, membership_vote_payload_for,
-    MembershipError, MembershipLog, MembershipPayload, MembershipState, MembershipVotePayload,
+    encode_membership_vote_payload, membership_genesis_payload_for, membership_join_payload_for,
+    membership_payload_for, membership_vote_payload_for, MembershipError, MembershipLog,
+    MembershipPayload, MembershipState, MembershipVotePayload,
 };
 pub use message::{
     build_dag_sync_message, build_delivery_ack_message, build_direct_message,

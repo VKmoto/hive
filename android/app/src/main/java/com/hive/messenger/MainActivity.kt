@@ -594,7 +594,12 @@ private fun runSmokeTest(): String {
         val rotation = group.rotate()
 
         // Invite: create and generate QR
-        val invite = createInvite("group-1", group.epoch())
+        val invite = createInvite(
+            "group-1",
+            group.epoch(),
+            "secret",
+            (System.currentTimeMillis() / 1000).toULong(),
+        )
         val qrPng = try {
             val qrMatrix = generateInviteQr(invite)
             "QR OK: ${qrMatrix.width}x${qrMatrix.width}"

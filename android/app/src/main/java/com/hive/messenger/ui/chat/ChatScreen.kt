@@ -1445,7 +1445,18 @@ class ChatState(
             } catch (_: Exception) {
                 null
             }
-            val state = log.applyPending(chatId)
+            val creds = try {
+                groupVault?.get(chatId)
+            } catch (_: Exception) {
+                null
+            } ?: return
+            // Join/leave — сразу при валидном proof приглашения; remove —
+            // по явным голосам. Пароль нужен только для проверки HMAC proof.
+            val state = log.applyPendingWithPassword(
+                chatId,
+                creds.password,
+                (System.currentTimeMillis() / 1000).toULong(),
+            )
             members.value = state.members
             val active = state.members.toSet()
             val applied = state.appliedEvents.toSet()
@@ -1467,10 +1478,9 @@ class ChatState(
             val proposals = mutableListOf<MembershipProposalView>()
             for (event in events) {
                 if (event.eventId in applied) continue
-                if (event.kind != DagEventKind.JOIN &&
-                    event.kind != DagEventKind.LEAVE &&
-                    event.kind != DagEventKind.REMOVE
-                ) continue
+                // Только удаление требует голосования; join/leave применяются
+                // автоматически по proof/авторству и не показываются заявками.
+                if (event.kind != DagEventKind.REMOVE) continue
                 val payload = try {
                     decodeMembershipPayload(java.nio.ByteBuffer.wrap(event.payload))
                 } catch (_: Exception) {
@@ -1515,7 +1525,7 @@ class ChatState(
                         event.parents.any { parent -> parent in newApplied }
                 }
                 if (wasMember && newApplied.isNotEmpty() && !alreadyRotated) {
-                    // Подтверждённый кворумом join/leave/remove: все
+                    // Подтверждённые auto-join/leave или кворум remove: все
                     // действующие участники переводят свои sender keys на
                     // новую эпоху. Rotate подписан и привязан к событию.
                     rotateEpoch(newApplied.toList())
@@ -1566,14 +1576,12 @@ class ChatState(
      *  Голосование всегда явное: само событие не считается голосом. */
     fun proposeMembership(kind: DagEventKind, targetPeerId: String): Boolean {
         val store = dagStore ?: return false
-        if (kind != DagEventKind.JOIN &&
-            kind != DagEventKind.LEAVE &&
+        if (kind != DagEventKind.LEAVE &&
             kind != DagEventKind.REMOVE
         ) return false
         val active = members.value.toSet()
         val selfIsMember = selfPeerId in active
         val allowed = when (kind) {
-            DagEventKind.JOIN -> targetPeerId == selfPeerId && !selfIsMember || selfIsMember
             DagEventKind.LEAVE -> targetPeerId == selfPeerId && selfIsMember
             DagEventKind.REMOVE -> selfIsMember && targetPeerId != selfPeerId
             else -> false
@@ -1626,10 +1634,7 @@ class ChatState(
             return false
         }
         val proposal = events.firstOrNull { it.eventId == proposalId } ?: return false
-        if (proposal.kind != DagEventKind.JOIN &&
-            proposal.kind != DagEventKind.LEAVE &&
-            proposal.kind != DagEventKind.REMOVE
-        ) return false
+        if (proposal.kind != DagEventKind.REMOVE) return false
         val target = try {
             decodeMembershipPayload(java.nio.ByteBuffer.wrap(proposal.payload)).peerId
         } catch (_: Exception) {
@@ -1678,6 +1683,7 @@ class ChatState(
         } catch (_: Exception) {
             return
         }
+        var pendingOwnId: String? = null
         val pendingOwn = events.any { event ->
             if (event.eventId in applied) return@any false
             if (event.kind != DagEventKind.JOIN || event.author != selfPeerId) return@any false
@@ -1686,10 +1692,13 @@ class ChatState(
             } catch (_: Exception) {
                 null
             }
+            if (payload?.peerId == selfPeerId) pendingOwnId = event.eventId
             payload?.peerId == selfPeerId
         }
-        if (!pendingOwn) {
-            proposeMembership(DagEventKind.JOIN, selfPeerId)
+        if (pendingOwn) {
+            // Повторно транслируем уже созданное proof-Join событие: после
+            // перехода в чат транспорт мог ещё не знать о новой заявке.
+            pendingOwnId?.let { sendDagSync(chatId, listOf(it)) }
         }
     }
 
@@ -2116,6 +2125,7 @@ fun ChatScreen(state: ChatState) {
     LaunchedEffect(state.chatId) {
         state.applyPendingMembers()
         state.proposeOwnJoinIfNeeded()
+        state.sendDagManifest()
     }
 
     LaunchedEffect(messages.size) {

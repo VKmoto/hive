@@ -12,6 +12,7 @@ data class InviteQrContent(
     val groupId: String,
     val inviteToken: String,
     val epoch: Long,
+    val expiresAt: Long,
 )
 
 /**
@@ -25,8 +26,9 @@ fun parseInviteQr(text: String): InviteQrContent {
     val groupId = json.optString("group_id", "")
     val inviteToken = json.optString("invite_token", "")
     val epoch = json.optLong("epoch", 0L)
+    val expiresAt = json.optLong("expires_at", 0L)
     if (groupId.isEmpty() || inviteToken.isEmpty()) {
         throw IllegalArgumentException("invite QR missing group_id/invite_token")
     }
-    return InviteQrContent(groupId, inviteToken, epoch)
+    return InviteQrContent(groupId, inviteToken, epoch, expiresAt)
 }

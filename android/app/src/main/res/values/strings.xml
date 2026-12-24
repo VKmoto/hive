@@ -32,7 +32,8 @@
     <string name="group_name_hint">Group name</string>
     <string name="group_password_hint">Password</string>
     <string name="create_group_confirm">Create</string>
-    <string name="scan_to_join">Scan to join</string>
+ <string name="scan_to_join">Scan to join</string>
+ <string name="scan_to_join_expires">Valid for 10 minutes</string>
     <string name="create_group_fields_required">Name and password are required</string>
     <string name="create_group_failed">Failed to create group</string>
     <string name="join_group_button">Join by QR</string>
@@ -40,7 +41,8 @@
     <string name="join_group_invalid_qr">Invalid QR code</string>
     <string name="join_group_no_qr">No QR scanned</string>
     <string name="join_group_wrong_password">Wrong password</string>
-    <string name="join_group_full">Group is full</string>
+ <string name="join_group_full">Group is full</string>
+ <string name="join_group_invite_expired">Invite expired — ask for a new QR code</string>
     <string name="join_group_failed">Join failed</string>
     <string name="join_group_joined">Joined</string>
     <string name="queue_drop_notice">Queue overflow: oldest message dropped (%1$s)</string>

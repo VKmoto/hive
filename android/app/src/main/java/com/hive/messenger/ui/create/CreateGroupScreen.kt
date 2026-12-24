@@ -46,7 +46,7 @@ import com.hive.messenger.core.createInvite
 import com.hive.messenger.core.deriveGroupPeerId
 import com.hive.messenger.core.generateGroupEpochSecret
 import com.hive.messenger.core.generateInviteQr
-import com.hive.messenger.core.membershipPayloadFor
+import com.hive.messenger.core.membershipGenesisPayloadFor
 
 /**
  * Причина отказа создания группы (для отображения через строковые
@@ -98,7 +98,12 @@ class CreateGroupState(
                 groupId,
                 java.nio.ByteBuffer.wrap(keyPair.publicKey),
             )
-            val invite = createInvite(group.groupId(), group.epoch())
+            val invite = createInvite(
+                group.groupId(),
+                group.epoch(),
+                pwd,
+                (System.currentTimeMillis() / 1000).toULong(),
+            )
             qrMatrix = generateInviteQr(invite)
             error = null
             // Сохраняем учётные данные для вывода ключа шифрования.
@@ -122,7 +127,11 @@ class CreateGroupState(
                     author = selfPeerId,
                     lamport = 1uL,
                     parents = emptyList(),
-                    payload = membershipPayloadFor(selfPeerId),
+                    payload = membershipGenesisPayloadFor(
+                        selfPeerId,
+                        invite.expiresAt,
+                        invite.inviteToken,
+                    ),
                     signingKey = keyPair.secretSigningKey,
                     signingKeyPq = keyPair.secretSigningKeyPq,
                 )
@@ -214,6 +223,11 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
             Text(
                 text = stringResource(R.string.scan_to_join),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.scan_to_join_expires),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
