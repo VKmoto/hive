@@ -78,6 +78,7 @@ import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.Message
 import com.hive.messenger.core.MessageType
 import com.hive.messenger.core.PersistentOutbox
+import com.hive.messenger.diagnostics.DiagLog
 import com.hive.messenger.core.Dedup
 import com.hive.messenger.core.Priority
 import com.hive.messenger.core.Storage
@@ -473,8 +474,13 @@ class ChatState(
         if (message.sender == selfPeerId || !shouldRelayMessage(message)) return
         try {
             val dropped = outbox.push(message)
-            if (dropped.isNotEmpty()) dropNotice = dropped.first()
-        } catch (_: Exception) {
+            if (dropped.isNotEmpty()) {
+                dropNotice = dropped.first()
+                DiagLog.w("RoyMesh", "relay queue dropped ${dropped.size} old record(s)")
+            }
+            DiagLog.i("RoyMesh", "relay ${message.messageType} id=${message.id.take(8)}")
+        } catch (e: Exception) {
+            DiagLog.w("RoyMesh", "relay queue failed ${e.javaClass.simpleName}")
             // Уже есть в outbox/БД недоступна: не зацикливаем, повторит сосед.
             return
         }
@@ -1184,6 +1190,11 @@ class ChatState(
                 }
                 return
             }
+            DiagLog.d(
+                "RoyChat",
+                "drain id=${message.id.take(8)} type=${message.messageType} " +
+                    "ble=${availability.ble} wifi=${availability.wifiDirect}",
+            )
             val route = route(message, availability)
             val target = when (route) {
                 is Route.Ble -> {
@@ -1192,6 +1203,7 @@ class ChatState(
                     } else if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
                         wifiTransportRef
                     } else {
+                        DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no BLE/Wi-Fi route")
                         return
                     }
                 }
@@ -1201,6 +1213,7 @@ class ChatState(
                     } else if (bleTransport != null && bleTransport.isRunning()) {
                         bleTransport
                     } else {
+                        DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no Wi-Fi route")
                         return
                     }
                 }
@@ -1209,17 +1222,20 @@ class ChatState(
                     if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
                         wifiTransportRef
                     } else {
+                        DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no relay route")
                         return
                     }
                 }
                 is Route.VideoBlocked -> {
+                    DiagLog.w("RoyChat", "video blocked: no Wi-Fi Direct connection")
                     videoBlocked = true
                     return
                 }
             }
             val encoded = try {
                 encodeMessage(message)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                DiagLog.e("RoyChat", "encode failed ${e.javaClass.simpleName}")
                 return
             }
             val awaitingAck = try {
@@ -1231,10 +1247,19 @@ class ChatState(
                 updateLocalDeliveryStatus(message.id, DeliveryStatus.SENDING)
             }
             callbackOwnsFlag = true
+            DiagLog.i(
+                "RoyChat",
+                "send id=${message.id.take(8)} type=${message.messageType} " +
+                    "transport=${target.id} ackRequired=$awaitingAck bytes=${encoded.size}",
+            )
             try {
                 target.send(
                     encoded,
                 onSuccess = {
+                    DiagLog.i(
+                        "RoyChat",
+                        "transport accepted id=${message.id.take(8)} ackRequired=$awaitingAck",
+                    )
                     var retryDelaySeconds = 0uL
                     try {
                         if (awaitingAck) {
@@ -1268,7 +1293,7 @@ class ChatState(
                         }
                     }
                 },
-                    onError = { _ ->
+                    onError = { error ->
                         // Не удаляем: сообщение остаётся в персистентной очереди
                         // с сохранённой экспоненциальной задержкой следующей попытки.
                         val now = System.currentTimeMillis() / 1000
@@ -1280,13 +1305,19 @@ class ChatState(
                         transportCallbackHandler.removeCallbacksAndMessages(null)
                         transportRetryScheduled.set(false)
                         transportSendInFlight.set(false)
+                        DiagLog.w(
+                            "RoyChat",
+                            "transport failed id=${message.id.take(8)} " +
+                                "delay=${delaySeconds}s: ${error.message ?: error.javaClass.simpleName}",
+                        )
                         if (delaySeconds > 0uL) {
                             updateLocalDeliveryStatus(message.id, DeliveryStatus.QUEUED)
                             scheduleTransportRetry(delaySeconds.toLong())
                         }
                     },
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                DiagLog.e("RoyChat", "send call failed ${e.javaClass.simpleName}")
                 callbackOwnsFlag = false
             }
         } finally {
@@ -1320,6 +1351,10 @@ class ChatState(
         val raw = try {
             decodeMessage(data)
         } catch (e: Exception) {
+            DiagLog.w(
+                "RoyChat",
+                "incoming decode failed bytes=${data.size} ${e.javaClass.simpleName}",
+            )
             return
         }
         // Личное сообщение (spec §7): маршрутизируется в [DirectMessageStore]
@@ -1357,6 +1392,7 @@ class ChatState(
         // обрабатывается ДО group-key расшифровки.
         if (raw.messageType == MessageType.DAG_SYNC) {
             if (alreadySeen(raw.id)) return
+            DiagLog.i("RoyChat", "DAG_SYNC received id=${raw.id.take(8)}")
             handleDagSync(raw)
             rememberSeen(raw.id)
             return
@@ -1365,6 +1401,7 @@ class ChatState(
         // group key, иначе новый участник не смог бы получить ключи.
         if (raw.messageType == MessageType.PUBLIC_KEY_EXCHANGE) {
             if (alreadySeen(raw.id)) return
+            DiagLog.i("RoyChat", "public key exchange received")
             handlePublicKeyExchange(raw)
             rememberSeen(raw.id)
             return
@@ -1374,6 +1411,7 @@ class ChatState(
         if (raw.messageType == MessageType.SENDER_KEY_DISTRIBUTION) {
             if (alreadySeen(raw.id)) return
             if (handleSenderKeyDistribution(raw)) {
+                DiagLog.i("RoyChat", "sender key distribution accepted id=${raw.id.take(8)}")
                 rememberSeen(raw.id)
             }
             return
@@ -1393,7 +1431,13 @@ class ChatState(
         // Дешифрование ключом группы (spec §7): payload восстанавливается.
         // При ошибке (нет ключа, повреждён пакет) сообщение отбрасывается —
         // зашифрованный payload без ключа нечитаем.
-        val message = tryDecrypt(raw) ?: return
+        val message = tryDecrypt(raw) ?: run {
+            DiagLog.w(
+                "RoyChat",
+                "decrypt/verify failed type=${raw.messageType} id=${raw.id.take(8)}",
+            )
+            return
+        }
         // Дедупликация только после успешной аутентификации/расшифровки:
         // недоставленное из-за отсутствия ключа сообщение не должно
         // блокировать повторную доставку.
@@ -1408,7 +1452,10 @@ class ChatState(
         // Собственное сообщение вернулось эхом через соседа — не сохраняем
         // вторую входящую копию и не пересылаем снова. Реакции на себя уже
         // применены отправителем локально.
-        if (message.sender == selfPeerId) return
+        if (message.sender == selfPeerId) {
+            DiagLog.d("RoyChat", "own echo ignored id=${message.id.take(8)}")
+            return
+        }
         // Многопрыжковый relay: уже проверенный шифртекст передаём соседям.
         relayAuthenticated(message)
         // Служебное подтверждение доставки/прочтения (spec §5.5): переводим
@@ -1446,6 +1493,10 @@ class ChatState(
                     // Ошибка БД: останется до следующего ACK/перезапуска.
                 }
             }
+            DiagLog.i(
+                "RoyChat",
+                "ACK received kind=$kind id=${ackedId.take(8)} allConfirmed=$allConfirmed",
+            )
             return
         }
         // Реакция на сообщение (spec §15.9): служебное сообщение-событие.
@@ -1495,6 +1546,10 @@ class ChatState(
         )
         // Ответное подтверждение delivery_to отправителю (spec §5.5):
         // получатель сообщает «доставлено», отправитель показывает ✓✓.
+        DiagLog.i(
+            "RoyChat",
+            "incoming stored type=${message.messageType} id=${message.id.take(8)}",
+        )
         sendDeliveryAck(message.id, message.sender)
     }
 

@@ -102,4 +102,13 @@
     <string name="reaction_remove">Убрать реакцию</string>
     <string name="reaction_viewed">Просмотрено</string>
     <string name="reaction_close">Закрыть</string>
+    <!-- Диагностический журнал для ручного тестирования. -->
+    <string name="settings_diagnostics_open">Журнал диагностики</string>
+    <string name="settings_diagnostics_title">Рабочий журнал</string>
+    <string name="settings_diagnostics_hint">Скопируйте и пришлите журнал разработчику. Ключи, пароли, текст сообщений и payload сюда не записываются.</string>
+    <string name="settings_diagnostics_copy">Копировать журнал</string>
+    <string name="settings_diagnostics_copied">Скопировано</string>
+    <string name="settings_diagnostics_close">Закрыть</string>
+    <string name="settings_diagnostics_clear">Очистить</string>
+    <string name="settings_diagnostics_empty">Событий пока нет</string>
 </resources>

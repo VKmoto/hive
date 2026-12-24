@@ -24,7 +24,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import com.hive.messenger.diagnostics.DiagLog
 import java.util.ArrayDeque
 
 /**
@@ -205,11 +205,11 @@ class BleTransport(private val context: Context) : Transport {
             leAdvertiser = advertiser
             val callback = object : AdvertiseCallback() {
                 override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                    Log.i(TAG, "Advertising started")
+                    DiagLog.i(TAG, "Advertising started")
                 }
 
                 override fun onStartFailure(errorCode: Int) {
-                    Log.w(TAG, "Advertising failed: $errorCode")
+                    DiagLog.w(TAG, "Advertising failed: $errorCode")
                     failStartAsync(Exception("BLE advertising failed: $errorCode"))
                 }
             }
@@ -304,7 +304,7 @@ class BleTransport(private val context: Context) : Transport {
                     clientReady = false
                     gatt = g
                 }
-                Log.i(TAG, "Connected to ${g.device.address}")
+                DiagLog.i(TAG, "GATT client connected (${g.device.address})")
                 g.discoverServices()
                 g.requestMtu(517)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED ||
@@ -380,7 +380,7 @@ class BleTransport(private val context: Context) : Transport {
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS && mtu >= DEFAULT_MTU) {
                 negotiatedMtu = mtu
-                Log.i(TAG, "MTU negotiated: $mtu")
+                DiagLog.i(TAG, "MTU negotiated: $mtu")
             }
         }
 
@@ -516,13 +516,13 @@ class BleTransport(private val context: Context) : Transport {
             newState: Int,
         ) {
             when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> Log.i(TAG, "Server: client connected")
+                BluetoothProfile.STATE_CONNECTED -> DiagLog.i(TAG, "Server: client connected")
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     synchronized(lock) {
                         subscribedCentrals.remove(device.address)
                         serverFraming.remove(device.address)
                     }
-                    Log.i(TAG, "Server: client disconnected")
+                    DiagLog.i(TAG, "Server: client disconnected")
                 }
             }
         }

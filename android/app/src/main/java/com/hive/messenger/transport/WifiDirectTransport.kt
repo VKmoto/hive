@@ -18,7 +18,7 @@ import android.net.wifi.p2p.WifiP2pManager.ConnectionInfoListener
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import com.hive.messenger.diagnostics.DiagLog
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -55,7 +55,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
     private val channelListener = ChannelListener {
         // Channel disconnected — транспорт больше не работает; останавливаемся.
-        Log.w(TAG, "P2P channel disconnected")
+        DiagLog.w(TAG, "P2P channel disconnected")
         stop()
     }
 
@@ -149,13 +149,13 @@ class WifiDirectTransport(private val context: Context) : Transport {
             WifiP2pManager.DnsSdServiceResponseListener { _, registrationType, device ->
                 if (!running || device == null) return@DnsSdServiceResponseListener
                 if (registrationType?.startsWith(ROY_SERVICE_TYPE) == true) {
-                    Log.i(TAG, "Found Roy service: ${device.deviceName}")
+                    DiagLog.i(TAG, "Found Roy service: ${device.deviceName}")
                     connectToPeer(device)
                 }
             },
             WifiP2pManager.DnsSdTxtRecordListener { _, txtRecordMap, _ ->
                 if (txtRecordMap["v"] != "1") {
-                    Log.w(TAG, "Ignoring incompatible Roy service TXT")
+                    DiagLog.w(TAG, "Ignoring incompatible Roy service TXT")
                 }
             },
         )
@@ -172,17 +172,17 @@ class WifiDirectTransport(private val context: Context) : Transport {
             localServiceInfo = info
             wifiP2pManager.addLocalService(channel, info, object : ActionListener {
                 override fun onSuccess() {
-                    Log.i(TAG, "Local Roy service advertised")
+                    DiagLog.i(TAG, "Local Roy service advertised")
                     addServiceRequest()
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    Log.w(TAG, "addLocalService failed: $reasonCode")
+                    DiagLog.w(TAG, "addLocalService failed: $reasonCode")
                     addServiceRequest()
                 }
             })
         } catch (e: SecurityException) {
-            Log.w(TAG, "DNS-SD denied: ${e.message}")
+            DiagLog.w(TAG, "DNS-SD denied: ${e.message}")
             onStartError?.invoke(e)
         }
     }
@@ -194,12 +194,12 @@ class WifiDirectTransport(private val context: Context) : Transport {
             serviceRequest = request
             wifiP2pManager.addServiceRequest(channel, request, object : ActionListener {
                 override fun onSuccess() {
-                    Log.i(TAG, "Roy DNS-SD service request added")
+                    DiagLog.i(TAG, "Roy DNS-SD service request added")
                     startDiscovery()
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    Log.w(TAG, "addServiceRequest failed: $reasonCode")
+                    DiagLog.w(TAG, "addServiceRequest failed: $reasonCode")
                     serviceRequest = null
                     mainHandler.postDelayed({
                         if (running) startDiscovery()
@@ -207,7 +207,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 }
             })
         } catch (e: SecurityException) {
-            Log.w(TAG, "DNS-SD request denied: ${e.message}")
+            DiagLog.w(TAG, "DNS-SD request denied: ${e.message}")
             onStartError?.invoke(e)
         }
     }
@@ -221,7 +221,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 try {
                     while (!Thread.currentThread().isInterrupted) {
                         val socket = serverSocket?.accept() ?: break
-                        Log.i(TAG, "Incoming connection accepted")
+                        DiagLog.i(TAG, "Incoming connection accepted")
                         addPeerSocket(socket)
                         Thread { handleIncoming(socket) }.apply {
                             isDaemon = true
@@ -250,11 +250,11 @@ class WifiDirectTransport(private val context: Context) : Transport {
         try {
             wifiP2pManager.discoverServices(channel, object : ActionListener {
                 override fun onSuccess() {
-                    Log.i(TAG, "Roy DNS-SD discovery started")
+                    DiagLog.i(TAG, "Roy DNS-SD discovery started")
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    Log.w(TAG, "DNS-SD discovery failed: $reasonCode")
+                    DiagLog.w(TAG, "DNS-SD discovery failed: $reasonCode")
                     // Повторяем discovery с задержкой, не считаем фатальным:
                     // Wi-Fi может включиться позже.
                     mainHandler.postDelayed({
@@ -263,7 +263,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 }
             })
         } catch (e: SecurityException) {
-            Log.w(TAG, "Discovery denied: ${e.message}")
+            DiagLog.w(TAG, "Discovery denied: ${e.message}")
             onStartError?.invoke(e)
         }
     }
@@ -317,7 +317,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
         try {
             wifiP2pManager.removeGroup(channel, null)
         } catch (_: SecurityException) {
-            Log.w(TAG, "removeGroup: no permission")
+            DiagLog.w(TAG, "removeGroup: no permission")
         }
     }
 
@@ -332,18 +332,18 @@ class WifiDirectTransport(private val context: Context) : Transport {
             if (!running) return
             when (intent.action) {
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION ->
-                    Log.d(TAG, "P2P peers changed (service discovery decides)")
+                    DiagLog.d(TAG, "P2P peers changed (service discovery decides)")
 
-                DNS_SD_SERVICE_ACTION -> Log.d(TAG, "DNS-SD service event")
+                DNS_SD_SERVICE_ACTION -> DiagLog.d(TAG, "DNS-SD service event")
 
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION ->
                     wifiP2pManager.requestConnectionInfo(channel, connectionInfoListener)
 
                 WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION ->
-                    Log.i(TAG, "This device changed")
+                    DiagLog.i(TAG, "This device changed")
 
                 WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION ->
-                    Log.i(TAG, "Wi-Fi P2P state changed")
+                    DiagLog.i(TAG, "Wi-Fi P2P state changed")
             }
         }
     }
@@ -383,7 +383,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
         }
         wifiP2pManager.connect(channel, config, object : ActionListener {
             override fun onSuccess() {
-                Log.i(TAG, "Connection request sent; waiting for connection info")
+                DiagLog.i(TAG, "Connection request sent; waiting for connection info")
                 mainHandler.postDelayed({
                     if (running) {
                         wifiP2pManager.requestConnectionInfo(channel, connectionInfoListener)
@@ -393,7 +393,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
             override fun onFailure(reasonCode: Int) {
                 connecting = false
-                Log.w(TAG, "Connection failed: $reasonCode")
+                DiagLog.w(TAG, "Connection failed: $reasonCode")
                 // Узлы могут появиться позже — повторный DNS-SD discovery.
                 mainHandler.postDelayed({
                     if (running) startDiscovery()
@@ -405,11 +405,11 @@ class WifiDirectTransport(private val context: Context) : Transport {
     private val connectionInfoListener = ConnectionInfoListener { info: WifiP2pInfo ->
         if (!running) return@ConnectionInfoListener
         if (info.groupFormed) {
-            Log.i(TAG, "Group formed; isGroupOwner=${info.isGroupOwner}")
+            DiagLog.i(TAG, "Group formed; isGroupOwner=${info.isGroupOwner}")
             if (info.isGroupOwner) {
                 // Мы — group owner: сервер уже слушает; ждём, пока клиент
                 // подключится к нам входящим соединением.
-                Log.i(TAG, "Group owner, accepting inbound connections")
+                DiagLog.i(TAG, "Group owner, accepting inbound connections")
             } else {
                 connectToGroupOwner(info.groupOwnerAddress)
             }
@@ -417,7 +417,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
             // Группа распалась или не сформирована: соединения мертвы.
             connecting = false
             dropAllPeerSockets()
-            Log.i(TAG, "Group not formed; retrying discovery")
+            DiagLog.i(TAG, "Group not formed; retrying discovery")
             mainHandler.postDelayed({
                 if (running) startDiscovery()
             }, DISCOVERY_RETRY_MS)
@@ -444,14 +444,14 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 socket.tcpNoDelay = true
                 addPeerSocket(socket)
                 connecting = false
-                Log.i(TAG, "Connected to group owner: $address")
+                DiagLog.i(TAG, "Connected to group owner: $address")
             } catch (e: IOException) {
                 connecting = false
                 try {
                     socket?.close()
                 } catch (_: IOException) {
                 }
-                Log.w(TAG, "Failed to connect to group owner: ${e.message}")
+                DiagLog.w(TAG, "Failed to connect to group owner: ${e.message}")
                 // Владелец мог сменить группу — переспросим connection info.
                 mainHandler.postDelayed({
                     if (running) {
@@ -528,10 +528,10 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 val data = try {
                     WifiDirectFraming.readFrame(input) ?: break
                 } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, "Invalid frame header: ${e.message}; dropping connection")
+                    DiagLog.w(TAG, "Invalid frame header: ${e.message}; dropping connection")
                     break
                 } catch (e: IOException) {
-                    Log.w(TAG, "Truncated frame: ${e.message}; dropping connection")
+                    DiagLog.w(TAG, "Truncated frame: ${e.message}; dropping connection")
                     break
                 }
                 onMessageReceived?.invoke(data)
@@ -539,7 +539,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
         } catch (_: IOException) {
             // Соединение закрыто — нормальный сценарий при stop().
         } catch (_: OutOfMemoryError) {
-            Log.w(TAG, "Frame too large for memory; dropping connection")
+            DiagLog.w(TAG, "Frame too large for memory; dropping connection")
         } finally {
             removePeerSocket(socket)
             try {
@@ -597,7 +597,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                         wroteAny = true
                     } catch (e: IOException) {
                         lastError = e
-                        Log.w(
+                        DiagLog.w(
                             TAG,
                             "Send failed on ${socket.remoteSocketAddress}: ${e.message}",
                         )

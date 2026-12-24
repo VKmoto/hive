@@ -78,6 +78,8 @@ import com.hive.messenger.core.generateMlDsaKeypair
 import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
+import com.hive.messenger.diagnostics.DiagnosticsLog
+import com.hive.messenger.diagnostics.DiagLog
 
 /**
  * Точка входа клиента «Рой».
@@ -123,6 +125,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RoyApp() {
     val context = LocalContext.current
+    remember(context) {
+        DiagnosticsLog.initialize(context)
+        DiagLog.i("RoyApp", "UI initialized")
+    }
     val smokeTestResult = remember { runSmokeTest() }
 
     // Хранилище сообщений: путь в приватной директории приложения.
