@@ -396,11 +396,10 @@ impl PersistentOutbox {
             })?;
         if bytes > max_bytes {
             let mut total = bytes;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, recipient, size_bytes FROM outbox
+            let mut stmt = conn.prepare(
+                "SELECT id, recipient, size_bytes FROM outbox
                      ORDER BY is_user_content ASC, queued_at ASC",
-                )?;
+            )?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -453,11 +452,10 @@ impl PersistentOutbox {
         reason: DropReason,
         events: &mut Vec<DropEvent>,
     ) -> Result<(), QueueStoreError> {
-        let mut stmt =
-            conn.prepare(
-                "SELECT id, recipient FROM outbox
+        let mut stmt = conn.prepare(
+            "SELECT id, recipient FROM outbox
                  ORDER BY is_user_content ASC, queued_at ASC LIMIT ?1",
-            )?;
+        )?;
         let rows: Vec<(String, String)> = stmt
             .query_map(params![n], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -629,7 +627,9 @@ mod tests {
             max_per_recipient: 100,
         };
         outbox.set_limits(limits).expect("set limits");
-        outbox.push(&service("s-old", "bob", 1)).expect("push service");
+        outbox
+            .push(&service("s-old", "bob", 1))
+            .expect("push service");
         outbox.push(&text("h1", "bob", 1)).expect("push h1");
         outbox.push(&text("h2", "bob", 1)).expect("push h2");
         // Служебное стоит первым и вытесняется ради нового человеческого.
@@ -638,7 +638,9 @@ mod tests {
         assert_eq!(dropped[0].message_id, "s-old");
         assert_eq!(outbox.len().expect("len"), 3);
         // Новое служебное при полной очереди людей удаляется само, не людей.
-        let dropped = outbox.push(&service("s-new", "bob", 1)).expect("push service");
+        let dropped = outbox
+            .push(&service("s-new", "bob", 1))
+            .expect("push service");
         assert_eq!(dropped.len(), 1);
         assert_eq!(dropped[0].message_id, "s-new");
         assert!(outbox.remove_sent("h1").expect("h1 stays"));
@@ -656,7 +658,9 @@ mod tests {
         };
         outbox.set_limits(limits).expect("set limits");
         outbox.push(&text("h1", "bob", 10)).expect("push h1");
-        outbox.push(&service("s-old", "bob", 10)).expect("push service");
+        outbox
+            .push(&service("s-old", "bob", 10))
+            .expect("push service");
         let dropped = outbox.push(&text("h2", "bob", 10)).expect("push h2");
         assert_eq!(dropped.len(), 1);
         assert_eq!(dropped[0].message_id, "s-old");
