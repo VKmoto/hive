@@ -10,7 +10,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
@@ -26,6 +26,36 @@ use tokio_tungstenite::tungstenite::Message;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TOPICS_PER_CONNECTION: usize = 256;
+const COMMAND_BURST: f64 = 100.0;
+const COMMANDS_PER_SECOND: f64 = 50.0;
+
+/// Простой token bucket на одно WebSocket-соединение. Не даёт одному
+/// аутентифицированному клиенту монополизировать CPU relay пачкой команд.
+struct CommandBudget {
+    tokens: f64,
+    last_refill: Instant,
+}
+
+impl CommandBudget {
+    fn new(now: Instant) -> Self {
+        Self {
+            tokens: COMMAND_BURST,
+            last_refill: now,
+        }
+    }
+
+    fn take(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last_refill).as_secs_f64();
+        self.tokens = (self.tokens + elapsed * COMMANDS_PER_SECOND).min(COMMAND_BURST);
+        self.last_refill = now;
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 #[derive(Default)]
 struct Hub {
@@ -314,6 +344,7 @@ async fn handle_connection(
 
     let connection_id = next_id.fetch_add(1, Ordering::Relaxed);
     let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let mut command_budget = CommandBudget::new(Instant::now());
     if let Ok(mut guard) = hub.lock() {
         guard.add_client(connection_id, outbound_tx);
     } else {
@@ -325,6 +356,12 @@ async fn handle_connection(
             incoming = read.next() => {
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => {
+                        if !command_budget.take(Instant::now()) {
+                            if let Some(frame) = error_frame("command rate limit exceeded") {
+                                let _ = write.send(Message::Binary(frame.into())).await;
+                            }
+                            break;
+                        }
                         match handle_command(&bytes, connection_id, &hub) {
                             Ok(Some(frame)) => {
                                 if write.send(Message::Binary(frame.into())).await.is_err() {
@@ -532,6 +569,19 @@ mod tests {
         assert!(listen_address("[::]:8787", false).is_err());
         assert!(listen_address("0.0.0.0:8787", true).is_ok());
         assert!(listen_address("192.168.1.2:8787", true).is_err());
+    }
+
+    #[test]
+    fn command_budget_limits_burst_and_refills() {
+        let start = Instant::now();
+        let mut budget = CommandBudget::new(start);
+        for _ in 0..COMMAND_BURST as usize {
+            assert!(budget.take(start));
+        }
+        assert!(!budget.take(start));
+        // Через 21 мс при 50 командах/с накапливается одна команда.
+        assert!(budget.take(start + Duration::from_millis(21)));
+        assert!(!budget.take(start + Duration::from_millis(21)));
     }
 
     #[tokio::test]
