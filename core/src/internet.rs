@@ -320,6 +320,22 @@ pub fn relay_topic_id(group_id: &str) -> Result<String, InternetError> {
     Ok(URL_SAFE_NO_PAD.encode(&digest[..16]))
 }
 
+/// Непротиворечивый device_id для relay-auth: lowercase hex X25519 public key
+/// (тот же адрес устройства, что DM-адрес spec §7). Сервер сверяет его с
+/// переданным x25519_public и не принимает заявленный чужой device_id.
+#[uniffi::export]
+pub fn relay_device_id(x25519_public: &[u8]) -> Result<String, InternetError> {
+    if x25519_public.len() != 32 {
+        return Err(InternetError::InvalidAuth(
+            "X25519 public key must be 32 bytes".into(),
+        ));
+    }
+    Ok(x25519_public
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +466,15 @@ mod tests {
         assert_ne!(a, c);
         assert_eq!(a.len(), 22); // 16 байт в base64url без padding.
         assert!(!a.contains("group-secret"));
+    }
+
+    #[test]
+    fn relay_device_id_is_x25519_hex() {
+        let public = [0xAB_u8; 32];
+        assert_eq!(
+            relay_device_id(&public).expect("id"),
+            "ab".repeat(32)
+        );
+        assert!(relay_device_id(&[0_u8; 31]).is_err());
     }
 }

@@ -1,0 +1,16 @@
+[package]
+name = "roy-relay"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Roy authenticated WSS relay service (TLS terminates on reverse proxy)"
+
+[dependencies]
+roy-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tokio-tungstenite = "0.28"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+getrandom = "0.4"

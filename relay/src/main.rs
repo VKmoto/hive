@@ -1,0 +1,472 @@
+//! Roy relay: аутентифицированный WebSocket-сервис для шифрованных блобов.
+//!
+//! TLS завершается на доверенном reverse proxy (Nginx) с публичным CA.
+//! Этот процесс слушает только loopback и не умеет принимать открытый
+//! интернет-трафик. Он не расшифровывает Roy-сообщения: видит только
+//! непрозрачные topic и непрозрачные payload'ы.
+
+use std::collections::{HashMap, HashSet};
+use std::env;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::Engine as _;
+use futures_util::{SinkExt, StreamExt};
+use roy_core::{
+    pad_internet_frame, relay_device_id, unpad_internet_frame, verify_relay_auth, RelayAuthProof,
+};
+use serde::{Deserialize, Serialize};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
+
+const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_TOPICS_PER_CONNECTION: usize = 256;
+
+#[derive(Default)]
+struct Hub {
+    clients: HashMap<u64, Client>,
+}
+
+struct Client {
+    outbound: mpsc::UnboundedSender<Vec<u8>>,
+    topics: HashSet<String>,
+}
+
+impl Hub {
+    fn add_client(&mut self, id: u64, outbound: mpsc::UnboundedSender<Vec<u8>>) {
+        self.clients.insert(
+            id,
+            Client {
+                outbound,
+                topics: HashSet::new(),
+            },
+        );
+    }
+
+    fn subscribe(&mut self, id: u64, topic: &str) -> Result<bool, String> {
+        let client = self
+            .clients
+            .get_mut(&id)
+            .ok_or_else(|| "unknown connection".to_string())?;
+        if !client.topics.contains(topic) && client.topics.len() >= MAX_TOPICS_PER_CONNECTION {
+            return Err("too many subscriptions".to_string());
+        }
+        Ok(client.topics.insert(topic.to_string()))
+    }
+
+    fn unsubscribe(&mut self, id: u64, topic: &str) -> bool {
+        self.clients
+            .get_mut(&id)
+            .is_some_and(|client| client.topics.remove(topic))
+    }
+
+    fn remove(&mut self, id: u64) {
+        self.clients.remove(&id);
+    }
+
+    /// Рассылает уже padded-кадр подписчикам topic, исключая отправителя.
+    fn publish(&self, from: u64, topic: &str, frame: Vec<u8>) -> usize {
+        let mut delivered = 0;
+        for (id, client) in &self.clients {
+            if *id != from && client.topics.contains(topic) {
+                if client.outbound.send(frame.clone()).is_ok() {
+                    delivered += 1;
+                }
+            }
+        }
+        delivered
+    }
+}
+
+#[derive(Deserialize)]
+struct ProofDto {
+    ed25519_signature: String,
+    mldsa_signature: String,
+}
+
+#[derive(Deserialize)]
+struct AuthRequest {
+    #[serde(rename = "type")]
+    kind: String,
+    device_id: String,
+    x25519_public: String,
+    ed25519_public: String,
+    mldsa_public: String,
+    proof: ProofDto,
+}
+
+#[derive(Serialize)]
+struct Challenge<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    nonce: &'a str,
+}
+
+#[derive(Serialize)]
+struct AuthOk {
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(Deserialize)]
+struct Command {
+    #[serde(rename = "type")]
+    kind: String,
+    topic: Option<String>,
+    payload: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ForwardedMessage<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    topic: &'a str,
+    payload: &'a str,
+}
+
+#[derive(Serialize)]
+struct CommandAck<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    topic: Option<&'a str>,
+    delivered: Option<usize>,
+}
+
+fn b64decode(value: &str) -> Result<Vec<u8>, String> {
+    STANDARD
+        .decode(value.as_bytes())
+        .map_err(|_| "invalid base64".to_string())
+}
+
+fn validate_topic(topic: &str) -> Result<(), String> {
+    let decoded = URL_SAFE_NO_PAD
+        .decode(topic.as_bytes())
+        .map_err(|_| "invalid topic encoding".to_string())?;
+    if decoded.len() != 16 || topic.len() != 22 {
+        return Err("topic must be a 128-bit relay topic".to_string());
+    }
+    Ok(())
+}
+
+fn verify_auth(request: &AuthRequest, host: &str, nonce: &[u8]) -> Result<(), String> {
+    if request.kind != "auth" {
+        return Err("auth message expected".to_string());
+    }
+    let x25519 = b64decode(&request.x25519_public)?;
+    let ed25519 = b64decode(&request.ed25519_public)?;
+    let mldsa = b64decode(&request.mldsa_public)?;
+    if relay_device_id(&x25519).map_err(|_| "bad X25519 key".to_string())? != request.device_id {
+        return Err("device_id does not match X25519 key".to_string());
+    }
+    if ed25519.len() != 32 {
+        return Err("bad Ed25519 public key".to_string());
+    }
+    let proof = RelayAuthProof {
+        ed25519_signature: b64decode(&request.proof.ed25519_signature)?,
+        mldsa_signature: b64decode(&request.proof.mldsa_signature)?,
+    };
+    if !verify_relay_auth(host, nonce, &ed25519, &mldsa, &proof) {
+        return Err("challenge signature verification failed".to_string());
+    }
+    Ok(())
+}
+
+fn ack(kind: &str, topic: Option<&str>, delivered: Option<usize>) -> Result<Vec<u8>, String> {
+    let json = serde_json::to_vec(&CommandAck {
+        kind,
+        topic,
+        delivered,
+    })
+    .map_err(|_| "ack serialization failed".to_string())?;
+    pad_internet_frame(&json).map_err(|_| "ack padding failed".to_string())
+}
+
+fn error_frame(message: &str) -> Option<Vec<u8>> {
+    let json = serde_json::to_vec(&serde_json::json!({
+        "type": "error",
+        "message": message,
+    }))
+    .ok()?;
+    pad_internet_frame(&json).ok()
+}
+
+fn handle_command(
+    bytes: &[u8],
+    connection_id: u64,
+    hub: &Arc<Mutex<Hub>>,
+) -> Result<Option<Vec<u8>>, String> {
+    let plain = unpad_internet_frame(bytes).map_err(|_| "invalid padded frame".to_string())?;
+    let command: Command =
+        serde_json::from_slice(&plain).map_err(|_| "invalid command JSON".to_string())?;
+    match command.kind.as_str() {
+        "subscribe" => {
+            let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
+            validate_topic(&topic)?;
+            hub.lock()
+                .map_err(|_| "hub poisoned".to_string())?
+                .subscribe(connection_id, &topic)?;
+            Ok(Some(ack("subscribed", Some(&topic), None)?))
+        }
+        "unsubscribe" => {
+            let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
+            validate_topic(&topic)?;
+            hub.lock()
+                .map_err(|_| "hub poisoned".to_string())?
+                .unsubscribe(connection_id, &topic);
+            Ok(Some(ack("unsubscribed", Some(&topic), None)?))
+        }
+        "publish" => {
+            let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
+            validate_topic(&topic)?;
+            let payload = command.payload.ok_or_else(|| "payload missing".to_string())?;
+            let raw = b64decode(&payload)?;
+            if raw.is_empty() || raw.len() > 196_608 {
+                return Err("relay payload size out of bounds".to_string());
+            }
+            let forwarded = serde_json::to_vec(&ForwardedMessage {
+                kind: "message",
+                topic: &topic,
+                payload: &payload,
+            })
+            .map_err(|_| "forward serialization failed".to_string())?;
+            let frame = pad_internet_frame(&forwarded)
+                .map_err(|_| "forward padding failed".to_string())?;
+            let delivered = hub
+                .lock()
+                .map_err(|_| "hub poisoned".to_string())?
+                .publish(connection_id, &topic, frame);
+            Ok(Some(ack("published", Some(&topic), Some(delivered))?))
+        }
+        _ => Err("unknown command".to_string()),
+    }
+}
+
+async fn handle_connection(
+    stream: TcpStream,
+    peer: SocketAddr,
+    host: Arc<String>,
+    hub: Arc<Mutex<Hub>>,
+    next_id: Arc<AtomicU64>,
+) {
+    let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+        eprintln!("relay: websocket handshake failed from {peer}");
+        return;
+    };
+    let (mut write, mut read) = ws.split();
+    let mut nonce = [0_u8; 32];
+    if getrandom::fill(&mut nonce).is_err() {
+        return;
+    }
+    let nonce_b64 = STANDARD.encode(nonce);
+    let challenge = serde_json::to_string(&Challenge {
+        kind: "challenge",
+        nonce: &nonce_b64,
+    })
+    .unwrap_or_default();
+    if write
+        .send(Message::Text(challenge.into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    let first = timeout(AUTH_TIMEOUT, read.next()).await;
+    let auth_text = match first {
+        Ok(Some(Ok(Message::Text(text)))) => text.as_str().to_string(),
+        _ => {
+            let _ = write
+                .send(Message::Text(
+                    serde_json::json!({"type":"error","message":"authentication timeout"})
+                        .to_string()
+                        .into(),
+                ))
+                .await;
+            return;
+        }
+    };
+    let auth: AuthRequest = match serde_json::from_str(&auth_text) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if let Err(reason) = verify_auth(&auth, &host, &nonce) {
+        eprintln!("relay: auth rejected for {peer}: {reason}");
+        let error = serde_json::json!({"type":"error","message":reason}).to_string();
+        let _ = write.send(Message::Text(error.into())).await;
+        return;
+    }
+    if write
+        .send(Message::Text(
+            serde_json::to_string(&AuthOk { kind: "auth_ok" })
+                .unwrap_or_default()
+                .into(),
+        ))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    let connection_id = next_id.fetch_add(1, Ordering::Relaxed);
+    let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    if let Ok(mut guard) = hub.lock() {
+        guard.add_client(connection_id, outbound_tx);
+    } else {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            incoming = read.next() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        match handle_command(&bytes, connection_id, &hub) {
+                            Ok(Some(frame)) => {
+                                if write.send(Message::Binary(frame.into())).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(reason) => {
+                                if let Some(frame) = error_frame(&reason) {
+                                    let _ = write.send(Message::Binary(frame.into())).await;
+                                }
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+            outbound = outbound_rx.recv() => {
+                match outbound {
+                    Some(frame) => {
+                        if write.send(Message::Binary(frame.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    if let Ok(mut guard) = hub.lock() {
+        guard.remove(connection_id);
+    }
+}
+
+fn loopback_listen_address(value: &str) -> Result<SocketAddr, String> {
+    let parsed: SocketAddr = value
+        .parse()
+        .map_err(|_| "listen must be an IP:port socket address".to_string())?;
+    if !parsed.ip().is_loopback() {
+        return Err("plain WebSocket relay may listen only on loopback; TLS terminates on Nginx".into());
+    }
+    Ok(parsed)
+}
+
+fn parse_args() -> Result<(String, SocketAddr), String> {
+    let mut args = env::args().skip(1);
+    let mut host: Option<String> = None;
+    let mut listen = "127.0.0.1:8787".to_string();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--host" => host = args.next(),
+            "--listen" => {
+                listen = args
+                    .next()
+                    .ok_or_else(|| "--listen requires IP:port".to_string())?
+            }
+            _ => return Err(format!("unknown argument: {arg}")),
+        }
+    }
+    let host = host.ok_or_else(|| "--host <public-relay-hostname> is required".to_string())?;
+    let listen = loopback_listen_address(&listen)?;
+    Ok((host, listen))
+}
+
+#[tokio::main]
+async fn main() {
+    let (host, listen) = match parse_args() {
+        Ok(value) => value,
+        Err(reason) => {
+            eprintln!("roy-relay: {reason}");
+            std::process::exit(2);
+        }
+    };
+    let listener = match TcpListener::bind(listen).await {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("roy-relay: bind {listen} failed: {error}");
+            std::process::exit(1);
+        }
+    };
+    println!("roy-relay listening on {listen} for public host {host}");
+    let host = Arc::new(host);
+    let hub = Arc::new(Mutex::new(Hub::default()));
+    let next_id = Arc::new(AtomicU64::new(1));
+    loop {
+        let (stream, peer) = match listener.accept().await {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("roy-relay: accept failed: {error}");
+                continue;
+            }
+        };
+        let host = Arc::clone(&host);
+        let hub = Arc::clone(&hub);
+        let next_id = Arc::clone(&next_id);
+        tokio::spawn(async move {
+            handle_connection(stream, peer, host, hub, next_id).await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topic_requires_128_bit_opaque_id() {
+        let topic = roy_core::relay_topic_id("group-alpha").expect("topic");
+        assert!(validate_topic(&topic).is_ok());
+        assert!(validate_topic("group-alpha").is_err());
+        assert!(validate_topic("short").is_err());
+    }
+
+    #[test]
+    fn hub_routes_only_subscribed_topic_and_not_sender() {
+        let mut hub = Hub::default();
+        let (sender_a, mut rx_a) = mpsc::unbounded_channel();
+        let (sender_b, mut rx_b) = mpsc::unbounded_channel();
+        hub.add_client(1, sender_a);
+        hub.add_client(2, sender_b);
+        let topic = roy_core::relay_topic_id("group-alpha").expect("topic");
+        hub.subscribe(1, &topic).expect("subscribe sender");
+        hub.subscribe(2, &topic).expect("subscribe receiver");
+        let delivered = hub.publish(1, &topic, vec![1, 2, 3]);
+        assert_eq!(delivered, 1);
+        assert!(rx_a.try_recv().is_err());
+        assert_eq!(rx_b.try_recv().expect("delivered"), vec![1, 2, 3]);
+
+        let other = roy_core::relay_topic_id("group-beta").expect("other");
+        let delivered_other = hub.publish(2, &other, vec![9]);
+        assert_eq!(delivered_other, 0);
+        hub.unsubscribe(2, &topic);
+        assert_eq!(hub.publish(1, &topic, vec![4]), 0);
+        hub.remove(2);
+        assert_eq!(hub.clients.len(), 1);
+    }
+
+    #[test]
+    fn rollout_validation_accepts_only_loopback() {
+        assert!(loopback_listen_address("127.0.0.1:8787").is_ok());
+        assert!(loopback_listen_address("0.0.0.0:8787").is_err());
+        assert!(loopback_listen_address("[::]:8787").is_err());
+    }
+}
