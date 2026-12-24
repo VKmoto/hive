@@ -342,7 +342,8 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   входящие accept; отправка сериализована и рассылает во все живые сокеты;
   приём читает 4-байтовый LE-заголовок и payload через `WifiDirectFraming`
   (fragmented/coalesced TCP), допускает payload до 64 МБ (видео ≤50 МБ); `isRunning`
-  только после живого TCP; onSuccess один раз после первого сокета.
+  только после живого TCP; onSuccess будит outbox при каждом переходе пула
+  сокетов из пустого в непустой (первое подключение и reconnect после обрыва).
 - **Интеграция:** MainActivity на API33+ запрашивает NEARBY_WIFI_DEVICES, а
   на API≤32 — ACCESS_FINE_LOCATION; manifest разрешает BLUETOOTH_SCAN с
   neverForLocation и FINE_LOCATION maxSdk32. Входящие байты обоих транспортов
@@ -356,8 +357,9 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   Управляющие DAG_SYNC/дистрибуция ключей пока multi-hop не пересылаются.
 - **Ещё не проверено на устройствах и не готово:** нужен реальный прогон
   BLE↔BLE и Wi‑Fi Direct↔Wi‑Fi Direct на двух телефонах; relay контента/ACK
-  есть, но multi-hop ключевых/bootstrap-сообщений не реализован; adaptive
-  presence кроме фиксированных окон сканирования нет;
+  есть, но multi-hop ключевых/bootstrap-сообщений не реализован; presence
+  будит outbox при появлении/возобновлении канала BLE/Wi-Fi Direct, но
+  адаптивных окон сканирования кроме фиксированных 10с/5с нет;
   Wi‑Fi Direct подключается к первому P2P-пиру без Roy service discovery
   (может выбрать постороннее устройство); Android API-поведение разных
   прошивок не проверено. Доступная чистая логика `BleFraming` и
