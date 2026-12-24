@@ -227,6 +227,14 @@ pub fn wss_send_jitter_ms(sample: u32) -> u64 {
     50 + u64::from(sample % 451)
 }
 
+/// Случайный интервал прикладного heartbeat 20–45 с. В отличие от строго
+/// периодического TCP/WebSocket ping это уменьшает ритмическую сигнатуру
+/// соединения (§14.4). Сервер обязан ответить pong с тем же nonce.
+#[uniffi::export]
+pub fn wss_keepalive_interval_ms(sample: u32) -> u64 {
+    20_000 + u64::from(sample % 25_001)
+}
+
 const RELAY_AUTH_DOMAIN: &[u8] = b"roy-relay-auth-v1\0";
 
 /// Доказательство устройства релею: подписи challenge серверным nonce.
@@ -427,6 +435,17 @@ mod tests {
         for sample in [1, 17, 200, 449, 10_000] {
             let delay = wss_send_jitter_ms(sample);
             assert!((50..=500).contains(&delay));
+        }
+    }
+
+    #[test]
+    fn wss_keepalive_interval_is_randomized_20_to_45_seconds() {
+        assert_eq!(wss_keepalive_interval_ms(0), 20_000);
+        assert_eq!(wss_keepalive_interval_ms(25_000), 45_000);
+        assert_eq!(wss_keepalive_interval_ms(25_001), 20_000);
+        for sample in [1, 13_337, 24_999, 77_777] {
+            let interval = wss_keepalive_interval_ms(sample);
+            assert!((20_000..=45_000).contains(&interval));
         }
     }
 

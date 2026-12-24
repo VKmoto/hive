@@ -152,6 +152,7 @@ struct Command {
     kind: String,
     topic: Option<String>,
     payload: Option<String>,
+    nonce: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -277,6 +278,23 @@ fn handle_command(
                 frame,
             );
             Ok(Some(ack("published", Some(&topic), Some(delivered))?))
+        }
+        "ping" => {
+            let nonce = command.nonce.ok_or_else(|| "nonce missing".to_string())?;
+            let decoded = STANDARD
+                .decode(nonce.as_bytes())
+                .map_err(|_| "invalid ping nonce".to_string())?;
+            if decoded.len() != 16 {
+                return Err("ping nonce must be 16 bytes".to_string());
+            }
+            let pong = serde_json::to_vec(&serde_json::json!({
+                "type": "pong",
+                "nonce": nonce,
+            }))
+            .map_err(|_| "pong serialization failed".to_string())?;
+            Ok(Some(
+                pad_internet_frame(&pong).map_err(|_| "pong padding failed".to_string())?,
+            ))
         }
         _ => Err("unknown command".to_string()),
     }
@@ -606,6 +624,23 @@ mod tests {
         let mut publisher = connect_authenticated(&url, "relay.test").await;
         let mut subscriber = connect_authenticated(&url, "relay.test").await;
         let topic = roy_core::relay_topic_id("group-integration").expect("topic");
+        let ping_nonce = STANDARD.encode([7_u8; 16]);
+        let ping = serde_json::json!({
+            "type": "ping",
+            "nonce": ping_nonce,
+        })
+        .to_string()
+        .into_bytes();
+        publisher
+            .send(Message::Binary(
+                pad_internet_frame(&ping).expect("pad ping").into(),
+            ))
+            .await
+            .expect("send ping");
+        let pong = unpad_internet_frame(&next_binary(&mut publisher).await).expect("unpad pong");
+        let pong: serde_json::Value = serde_json::from_slice(&pong).expect("pong json");
+        assert_eq!(pong["type"], "pong");
+        assert_eq!(pong["nonce"], ping_nonce);
 
         let subscribe = serde_json::json!({
             "type": "subscribe",

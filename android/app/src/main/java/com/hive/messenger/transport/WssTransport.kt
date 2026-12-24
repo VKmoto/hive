@@ -11,6 +11,7 @@ import com.hive.messenger.core.relayDeviceId
 import com.hive.messenger.core.relayTopicId
 import com.hive.messenger.core.signRelayAuth
 import com.hive.messenger.core.unpadInternetFrame
+import com.hive.messenger.core.wssKeepaliveIntervalMs
 import com.hive.messenger.core.wssSendJitterMs
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,7 +54,6 @@ class WssTransport(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
         // Автоматические redirect'ы могли бы увести с wss; управляем сами.
         .followRedirects(false)
         .followSslRedirects(false)
@@ -67,6 +67,9 @@ class WssTransport(
 
     @Volatile
     private var socket: WebSocket? = null
+
+    @Volatile
+    private var pendingPingNonce: String? = null
 
     private var onMessageReceived: ((ByteArray) -> Unit)? = null
     private var onStartSuccess: (() -> Unit)? = null
@@ -106,6 +109,7 @@ class WssTransport(
     override fun stop() {
         started = false
         authenticated = false
+        pendingPingNonce = null
         synchronized(subscribedTopics) { subscribedTopics.clear() }
         val current = socket
         socket = null
@@ -127,9 +131,46 @@ class WssTransport(
 
     private fun onAuthenticated() {
         authenticated = true
+        pendingPingNonce = null
         DiagLog.i(TAG, "authenticated")
         reconcileSubscriptions()
+        scheduleHeartbeat()
         mainHandler.post { if (authenticated) onStartSuccess?.invoke() }
+    }
+
+    private fun scheduleHeartbeat() {
+        if (!authenticated) return
+        val interval = wssKeepaliveIntervalMs(random.nextInt().toUInt()).toLong()
+        sendScheduler.schedule({
+            val current = socket
+            if (!isRunning() || current == null) return@schedule
+            val nonce = ByteArray(16)
+            random.nextBytes(nonce)
+            val nonceB64 = Base64.encodeToString(nonce, Base64.NO_WRAP)
+            pendingPingNonce = nonceB64
+            val plain = JSONObject()
+                .put("type", "ping")
+                .put("nonce", nonceB64)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            val frame = try {
+                padInternetFrame(directByteBuffer(plain))
+            } catch (_: Exception) {
+                return@schedule
+            }
+            if (!current.send(frame.toByteString())) return@schedule
+            DiagLog.d(TAG, "heartbeat sent")
+            sendScheduler.schedule({
+                if (authenticated && socket === current && pendingPingNonce == nonceB64) {
+                    pendingPingNonce = null
+                    authenticated = false
+                    socket = null
+                    DiagLog.w(TAG, "heartbeat timeout: session assumed throttled")
+                    current.cancel()
+                    failStart(Exception("WSS heartbeat timeout"))
+                }
+            }, HEARTBEAT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }, interval, TimeUnit.MILLISECONDS)
     }
 
     private fun reconcileSubscriptions() {
@@ -249,18 +290,28 @@ class WssTransport(
                 }
                 "subscribed", "unsubscribed" -> DiagLog.d(TAG, "subscription acknowledged")
                 "published" -> DiagLog.d(TAG, "publish acknowledged")
+                "pong" -> {
+                    val nonce = obj.optString("nonce")
+                    if (nonce.isNotEmpty() && nonce == pendingPingNonce) {
+                        pendingPingNonce = null
+                        DiagLog.d(TAG, "heartbeat acknowledged")
+                        scheduleHeartbeat()
+                    }
+                }
                 "error" -> DiagLog.w(TAG, "relay command error ${obj.optString("message").take(160)}")
             }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             authenticated = false
+            pendingPingNonce = null
             webSocket.close(1000, null)
             DiagLog.i(TAG, "server closing code=$code")
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             authenticated = false
+            pendingPingNonce = null
             DiagLog.i(TAG, "closed code=$code")
         }
 
@@ -268,6 +319,7 @@ class WssTransport(
             val error = Exception("WSS failure: ${t.javaClass.simpleName}")
             if (authenticated) {
                 authenticated = false
+                pendingPingNonce = null
                 DiagLog.w(TAG, "session failed: ${t.javaClass.simpleName}")
             } else {
                 failStart(error)
@@ -303,5 +355,6 @@ class WssTransport(
 
     companion object {
         private const val TAG = "RoyWss"
+        private const val HEARTBEAT_TIMEOUT_MS = 15_000L
     }
 }
