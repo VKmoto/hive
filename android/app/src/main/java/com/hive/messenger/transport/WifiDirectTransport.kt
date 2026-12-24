@@ -99,7 +99,8 @@ class WifiDirectTransport(private val context: Context) : Transport {
         /** Порт серверного приёма входящих. */
         private const val SERVER_PORT = 8888
 
-        private const val ROY_SERVICE_TYPE = "_roy._tcp"
+        // Версия протокола в типе сервиса: несовместимые Roy-v2 не попадут в connect.
+        private const val ROY_SERVICE_TYPE = "_roy-v1._tcp"
         private const val ROY_SERVICE_INSTANCE = "Roy"
         private const val DNS_SD_SERVICE_ACTION = "android.net.wifi.p2p.DNS_SD_SERVICE"
 
