@@ -21,6 +21,7 @@ pub mod groups;
 pub mod identity;
 pub mod identity_store;
 pub mod media;
+pub mod membership;
 pub mod message;
 pub mod persistent_queue;
 pub mod post_quantum;
@@ -56,6 +57,10 @@ pub use identity::{
 };
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
+pub use membership::{
+    decode_membership_payload, encode_membership_payload, membership_payload_for, MembershipError,
+    MembershipLog, MembershipPayload, MembershipState,
+};
 pub use message::{
     build_dag_sync_message, build_delivery_ack_message, build_direct_message,
     build_epoch_secret_message, build_reaction_message, delivery_ack_acked_id,
