@@ -1,0 +1,28 @@
+# VPS deploy config for Roy relay. Public TLS terminates in existing NPM.
+services:
+  relay:
+    build:
+      context: ./src
+      dockerfile: relay/Dockerfile
+    image: roy-relay:latest
+    container_name: roy-relay
+    restart: unless-stopped
+    command:
+      - "--host"
+      - "relay.aikeybot.ru"
+      - "--listen"
+      - "0.0.0.0:8787"
+      - "--behind-reverse-proxy"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

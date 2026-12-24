@@ -360,13 +360,14 @@ async fn handle_connection(
     }
 }
 
-fn loopback_listen_address(value: &str) -> Result<SocketAddr, String> {
+fn listen_address(value: &str, behind_reverse_proxy: bool) -> Result<SocketAddr, String> {
     let parsed: SocketAddr = value
         .parse()
         .map_err(|_| "listen must be an IP:port socket address".to_string())?;
-    if !parsed.ip().is_loopback() {
+    let container_internal = behind_reverse_proxy && parsed.ip().is_unspecified();
+    if !parsed.ip().is_loopback() && !container_internal {
         return Err(
-            "plain WebSocket relay may listen only on loopback; TLS terminates on Nginx".into(),
+            "plain WebSocket relay requires loopback or --behind-reverse-proxy with 0.0.0.0/:: inside private container network".into(),
         );
     }
     Ok(parsed)
@@ -376,6 +377,7 @@ fn parse_args() -> Result<(String, SocketAddr), String> {
     let mut args = env::args().skip(1);
     let mut host: Option<String> = None;
     let mut listen = "127.0.0.1:8787".to_string();
+    let mut behind_reverse_proxy = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--host" => host = args.next(),
@@ -384,11 +386,12 @@ fn parse_args() -> Result<(String, SocketAddr), String> {
                     .next()
                     .ok_or_else(|| "--listen requires IP:port".to_string())?
             }
+            "--behind-reverse-proxy" => behind_reverse_proxy = true,
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
     let host = host.ok_or_else(|| "--host <public-relay-hostname> is required".to_string())?;
-    let listen = loopback_listen_address(&listen)?;
+    let listen = listen_address(&listen, behind_reverse_proxy)?;
     Ok((host, listen))
 }
 
@@ -524,9 +527,11 @@ mod tests {
 
     #[test]
     fn rollout_validation_accepts_only_loopback() {
-        assert!(loopback_listen_address("127.0.0.1:8787").is_ok());
-        assert!(loopback_listen_address("0.0.0.0:8787").is_err());
-        assert!(loopback_listen_address("[::]:8787").is_err());
+        assert!(listen_address("127.0.0.1:8787", false).is_ok());
+        assert!(listen_address("0.0.0.0:8787", false).is_err());
+        assert!(listen_address("[::]:8787", false).is_err());
+        assert!(listen_address("0.0.0.0:8787", true).is_ok());
+        assert!(listen_address("192.168.1.2:8787", true).is_err());
     }
 
     #[tokio::test]
