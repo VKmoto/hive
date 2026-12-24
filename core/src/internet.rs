@@ -218,6 +218,15 @@ pub fn wss_retry_delay_ms(
     Some(base_ms.saturating_mul(factor) / 10_000)
 }
 
+/// Jitter задержки отправки WSS-кадра по §14.4: 50–500 мс. `sample` — любое
+/// случайное u32 (например, SecureRandom.nextInt); равномерное покрытие 451
+/// допустимого значения ms. Задержка применяется к уже готовому padded-кадру
+/// и не заменяет TLS/padding.
+#[uniffi::export]
+pub fn wss_send_jitter_ms(sample: u32) -> u64 {
+    50 + u64::from(sample % 451)
+}
+
 const RELAY_AUTH_DOMAIN: &[u8] = b"roy-relay-auth-v1\0";
 
 /// Доказательство устройства релею: подписи challenge серверным nonce.
@@ -408,6 +417,17 @@ mod tests {
         assert_eq!(wss_retry_delay_ms(8, 2_000, true), Some(3_600_000));
         assert_eq!(wss_retry_delay_ms(50, 2_000, true), Some(3_600_000));
         assert_eq!(wss_retry_delay_ms(1, 2_000, false), None);
+    }
+
+    #[test]
+    fn wss_send_jitter_covers_50_to_500_ms() {
+        assert_eq!(wss_send_jitter_ms(0), 50);
+        assert_eq!(wss_send_jitter_ms(450), 500);
+        assert_eq!(wss_send_jitter_ms(451), 50);
+        for sample in [1, 17, 200, 449, 10_000] {
+            let delay = wss_send_jitter_ms(sample);
+            assert!((50..=500).contains(&delay));
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ import com.hive.messenger.core.relayDeviceId
 import com.hive.messenger.core.relayTopicId
 import com.hive.messenger.core.signRelayAuth
 import com.hive.messenger.core.unpadInternetFrame
+import com.hive.messenger.core.wssSendJitterMs
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -18,6 +19,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import java.security.SecureRandom
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -37,6 +40,10 @@ class WssTransport(
     override val id: String = "wss"
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val random = SecureRandom()
+    private val sendScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "RoyWssSend").apply { isDaemon = true }
+    }
     private val parsed = try {
         parseWssEndpoint(relayUrl)
     } catch (_: Exception) {
@@ -102,6 +109,7 @@ class WssTransport(
         synchronized(subscribedTopics) { subscribedTopics.clear() }
         val current = socket
         socket = null
+        sendScheduler.shutdownNow()
         try {
             current?.close(1000, "stop")
             current?.cancel()
@@ -179,12 +187,17 @@ class WssTransport(
             onError(Exception("WSS frame padding failed"))
             return
         }
-        if (current.send(frame.toByteString())) {
-            DiagLog.i(TAG, "publish queued bytes=${frame.size}")
-            onSuccess()
-        } else {
-            onError(Exception("WSS socket closed"))
-        }
+        val jitterMs = wssSendJitterMs(random.nextInt().toUInt()).toLong()
+        sendScheduler.schedule({
+            if (!isRunning() || socket !== current) {
+                mainHandler.post { onError(Exception("WSS session closed before send")) }
+            } else if (current.send(frame.toByteString())) {
+                DiagLog.i(TAG, "publish queued bytes=${frame.size} jitter=${jitterMs}ms")
+                mainHandler.post { onSuccess() }
+            } else {
+                mainHandler.post { onError(Exception("WSS socket closed")) }
+            }
+        }, jitterMs, TimeUnit.MILLISECONDS)
     }
 
     private val listener = object : WebSocketListener() {
