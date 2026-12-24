@@ -101,7 +101,9 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
         // Версия протокола в типе сервиса: несовместимые Roy-v2 не попадут в connect.
         private const val ROY_SERVICE_TYPE = "_roy-v1._tcp"
-        private const val ROY_SERVICE_INSTANCE = "Roy"
+        // Официальный Android-пример использует instance name с ведущим '_'.
+        // На некоторых OEM это влияет на валидацию addLocalService.
+        private const val ROY_SERVICE_INSTANCE = "_roy"
         private const val DNS_SD_SERVICE_ACTION = "android.net.wifi.p2p.DNS_SD_SERVICE"
 
         /** Интервал повторного discovery, если группа не сформирована (мс). */
@@ -112,6 +114,14 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
         /** Задержка перед повторной попыткой подключения (мс). */
         private const val RECONNECT_DELAY_MS = 3_000L
+
+        private fun p2pFailureName(reasonCode: Int): String = when (reasonCode) {
+            WifiP2pManager.ERROR -> "ERROR"
+            WifiP2pManager.P2P_UNSUPPORTED -> "P2P_UNSUPPORTED"
+            WifiP2pManager.BUSY -> "BUSY"
+            WifiP2pManager.NO_SERVICE_REQUESTS -> "NO_SERVICE_REQUESTS"
+            else -> "UNKNOWN($reasonCode)"
+        }
     }
 
     // ------------------------------------------------------------------
@@ -178,7 +188,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    DiagLog.w(TAG, "addLocalService failed: $reasonCode")
+                    DiagLog.w(TAG, "addLocalService failed: ${p2pFailureName(reasonCode)}")
                     addServiceRequest()
                 }
             })
@@ -200,7 +210,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    DiagLog.w(TAG, "addServiceRequest failed: $reasonCode")
+                    DiagLog.w(TAG, "addServiceRequest failed: ${p2pFailureName(reasonCode)}")
                     serviceRequest = null
                     mainHandler.postDelayed({
                         if (running) startDiscovery()
@@ -255,7 +265,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 }
 
                 override fun onFailure(reasonCode: Int) {
-                    DiagLog.w(TAG, "DNS-SD discovery failed: $reasonCode")
+                    DiagLog.w(TAG, "DNS-SD discovery failed: ${p2pFailureName(reasonCode)}")
                     // Повторяем discovery с задержкой, не считаем фатальным:
                     // Wi-Fi может включиться позже.
                     mainHandler.postDelayed({
