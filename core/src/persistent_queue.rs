@@ -537,11 +537,20 @@ mod tests {
         assert!(outbox.next_to_send_at(now).expect("peek").is_some());
         assert_eq!(outbox.record_send_failure("m1", now).expect("retry"), 2);
         // До next_attempt_at сообщение не выбирается, даже если оно первое.
-        assert!(outbox.next_to_send_at(now + 1).expect("too early").is_none());
+        assert!(outbox
+            .next_to_send_at(now + 1)
+            .expect("too early")
+            .is_none());
         assert_eq!(outbox.next_retry_at(now + 1).expect("next"), Some(now + 2));
         assert!(outbox.next_to_send_at(now + 2).expect("due").is_some());
-        assert_eq!(outbox.record_send_failure("m1", now + 2).expect("retry2"), 4);
-        assert!(outbox.next_to_send_at(now + 5).expect("too early2").is_none());
+        assert_eq!(
+            outbox.record_send_failure("m1", now + 2).expect("retry2"),
+            4
+        );
+        assert!(outbox
+            .next_to_send_at(now + 5)
+            .expect("too early2")
+            .is_none());
         assert!(outbox.next_to_send_at(now + 6).expect("due2").is_some());
         // Запись жива в SQLite после неудач; успех удаляет её.
         assert_eq!(outbox.len().expect("len"), 1);
