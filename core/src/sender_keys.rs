@@ -98,11 +98,11 @@ pub fn generate_sender_key() -> Result<Vec<u8>, SenderKeysError> {
 ///
 /// `sender_key` — 32-байтный sender key отправителя; `member_shared_secret`
 /// — ML-KEM общий секрет получателя (результат [`crate::post_quantum::ml_kem_encapsulate`]);
-/// `group_id` — идентификатор группы (привязка AAD). Возвращает
-/// `[nonce (12) || ciphertext || tag (16)]`.
+/// `epoch` и `sender_peer_id` входят в AAD вместе с `group_id`: упаковка
+/// одного участника/эпохи не может быть принята за упаковку другого.
+/// Возвращает `[nonce (12) || ciphertext || tag (16)]`.
 ///
-/// AAD = `roy-sender-key-wrap-v1:{group_id}` — пакет другой группы не
-/// пройдёт проверку.
+/// AAD = `roy-sender-key-wrap-v1:{group_id}:{epoch}:{sender_peer_id}`.
 ///
 /// # Errors
 ///
@@ -113,6 +113,8 @@ pub fn wrap_sender_key_for_member(
     sender_key: &[u8],
     member_shared_secret: &[u8],
     group_id: &str,
+    epoch: u32,
+    sender_peer_id: &str,
 ) -> Result<Vec<u8>, SenderKeysError> {
     if sender_key.len() != SENDER_KEY_LEN {
         return Err(SenderKeysError::InvalidKeyLength);
@@ -126,9 +128,11 @@ pub fn wrap_sender_key_for_member(
     let mut nonce = [0u8; NONCE_LEN];
     fill(&mut nonce).map_err(|_| SenderKeysError::Crypto("getrandom failed".into()))?;
     let aad = format!(
-        "{}:{}",
+        "{}:{}:{}:{}",
         String::from_utf8_lossy(SENDER_KEY_WRAP_PREFIX),
-        group_id
+        group_id,
+        epoch,
+        sender_peer_id
     );
     let payload = Payload {
         msg: sender_key,
@@ -150,7 +154,8 @@ pub fn wrap_sender_key_for_member(
 /// `wrapped` — пакет из [`wrap_sender_key_for_member`]; `member_shared_secret`
 /// — ML-KEM общий секрет получателя (результат дешифровки ML-KEM ciphertext
 /// своим приватным seed через [`crate::post_quantum::ml_kem_decapsulate`]);
-/// `group_id` — группа. Возвращает sender key (32 байта).
+/// `group_id`, `epoch`, `sender_peer_id` должны совпадать с переданными при
+/// упаковке. Возвращает sender key (32 байта).
 ///
 /// # Errors
 ///
@@ -162,6 +167,8 @@ pub fn unwrap_sender_key_for_member(
     wrapped: &[u8],
     member_shared_secret: &[u8],
     group_id: &str,
+    epoch: u32,
+    sender_peer_id: &str,
 ) -> Result<Vec<u8>, SenderKeysError> {
     if wrapped.len() < NONCE_LEN + TAG_LEN {
         return Err(SenderKeysError::PacketTooShort);
@@ -174,9 +181,11 @@ pub fn unwrap_sender_key_for_member(
     let cipher = Aes256Gcm::new_from_slice(member_shared_secret)
         .map_err(|_| SenderKeysError::Crypto("cipher init".into()))?;
     let aad = format!(
-        "{}:{}",
+        "{}:{}:{}:{}",
         String::from_utf8_lossy(SENDER_KEY_WRAP_PREFIX),
-        group_id
+        group_id,
+        epoch,
+        sender_peer_id
     );
     let payload = Payload {
         msg: ciphertext,
@@ -435,12 +444,14 @@ mod tests {
         let kp = generate_ml_kem_keypair().expect("kem keypair");
         // Клиент инкапсулирует общий секрет под public key получателя.
         let encaps = ml_kem_encapsulate(&kp.public_key).expect("encaps");
-        let wrapped = wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1")
-            .expect("wrap");
+        let wrapped =
+            wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1", 3, "alice")
+                .expect("wrap");
         // Получатель дешифрует общий секрет своим secret seed.
         let shared = crate::post_quantum::ml_kem_decapsulate(&kp.secret_seed, &encaps.ciphertext)
             .expect("decaps");
-        let unwrapped = unwrap_sender_key_for_member(&wrapped, &shared, "group-1").expect("unwrap");
+        let unwrapped =
+            unwrap_sender_key_for_member(&wrapped, &shared, "group-1", 3, "alice").expect("unwrap");
         assert_eq!(sender_key, unwrapped);
     }
 
@@ -449,11 +460,30 @@ mod tests {
         let sender_key = generate_sender_key().expect("sender key");
         let kp = generate_ml_kem_keypair().expect("kem keypair");
         let encaps = ml_kem_encapsulate(&kp.public_key).expect("encaps");
-        let wrapped = wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1")
-            .expect("wrap");
+        let wrapped =
+            wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1", 3, "alice")
+                .expect("wrap");
         // Дешифровка под другую группу —fail (AAD не совпадает).
-        let result = unwrap_sender_key_for_member(&wrapped, &encaps.shared_secret, "group-2");
+        let result =
+            unwrap_sender_key_for_member(&wrapped, &encaps.shared_secret, "group-2", 3, "alice");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn sender_key_wrap_binds_epoch_and_sender() {
+        let sender_key = generate_sender_key().expect("sender key");
+        let kp = generate_ml_kem_keypair().expect("kem keypair");
+        let encaps = ml_kem_encapsulate(&kp.public_key).expect("encaps");
+        let wrapped =
+            wrap_sender_key_for_member(&sender_key, &encaps.shared_secret, "group-1", 3, "alice")
+                .expect("wrap");
+        // Другая эпоха и другой владелец ключа не проходят проверку AAD.
+        let wrong_epoch =
+            unwrap_sender_key_for_member(&wrapped, &encaps.shared_secret, "group-1", 4, "alice");
+        let wrong_sender =
+            unwrap_sender_key_for_member(&wrapped, &encaps.shared_secret, "group-1", 3, "bob");
+        assert!(wrong_epoch.is_err());
+        assert!(wrong_sender.is_err());
     }
 
     #[test]

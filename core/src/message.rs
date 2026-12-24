@@ -277,7 +277,7 @@ pub fn parse_epoch_secret(
 ) -> Option<EpochSecretData> {
     let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
     let group_id = json.get("group_id")?.as_str()?.to_string();
-    let epoch = json.get("epoch")?.as_u64()? as u32;
+    let epoch = u32::try_from(json.get("epoch")?.as_u64()?).ok()?;
     let kem_ciphertext = STANDARD
         .decode(json.get("kem_ciphertext")?.as_str()?)
         .ok()?;
@@ -305,14 +305,19 @@ pub fn parse_epoch_secret(
 /// этап 17, spec §23.10 п.3).
 ///
 /// Sender key участника, упакованный под ML-KEM общий секрет получателя
-/// (звезда). `wrapped_sender_key` дешифруется получателем его ML-KEM secret
-/// seed; подпись отправителя аутентифицирует источник.
+/// (звезда). `kem_ciphertext` нужен получателю для декапсуляции общего
+/// секрета его приватным ML-KEM seed; `wrapped_sender_key` затем
+/// расшифровывается этим общим секретом. Подпись отправителя
+/// аутентифицирует источник.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SenderKeyDistributionData {
     pub group_id: String,
     pub epoch: u32,
     /// peer_id отправителя sender key (владелец ключа).
     pub sender_peer_id: PeerId,
+    /// ML-KEM ciphertext (1088 байт), инкапсулированный под публичный ключ
+    /// получателя.
+    pub kem_ciphertext: Vec<u8>,
     /// Sender key, упакованный под общий ML-KEM секрет получателя.
     pub wrapped_sender_key: Vec<u8>,
 }
@@ -329,6 +334,9 @@ pub struct SenderKeyDistributionInput {
     pub epoch: u32,
     /// peer_id владельца sender key (обычно == sender).
     pub sender_peer_id: PeerId,
+    /// ML-KEM ciphertext (1088 байт), инкапсулированный под публичный ключ
+    /// получателя.
+    pub kem_ciphertext: Vec<u8>,
     /// Sender key, упакованный под общий ML-KEM секрет получателя.
     pub wrapped_sender_key: Vec<u8>,
     /// Приватный ключ Ed25519 отправителя (32 байта).
@@ -340,27 +348,34 @@ pub struct SenderKeyDistributionInput {
 /// Префикс-домен подписи дистрибуции sender key (domain separation).
 const SENDER_KEY_DIST_SIGN_PREFIX: &[u8] = b"roy-sender-key-dist-v1";
 
+/// Кодирует байтовую строку с длиной (u32 LE) в материал подписи, чтобы
+/// границы изменяемых полей были однозначными.
+fn push_len_prefixed(material: &mut Vec<u8>, bytes: &[u8]) {
+    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+    material.extend_from_slice(&len.to_le_bytes());
+    material.extend_from_slice(bytes);
+}
+
 /// Материал подписи дистрибуции sender key: префикс домена + group_id +
-/// epoch + sender_peer_id + wrapped_sender_key. Подпись покрывает все
-/// передаваемые байты — подмена любого из них делает подпись невалидной.
+/// epoch + sender_peer_id + recipient + kem_ciphertext + wrapped_sender_key.
+/// Подпись покрывает все передаваемые поля — подмена любого из них делает
+/// подпись невалидной.
 fn sender_key_dist_material(
     group_id: &str,
     epoch: u32,
     sender_peer_id: &str,
+    recipient: &str,
+    kem_ciphertext: &[u8],
     wrapped_sender_key: &[u8],
 ) -> Vec<u8> {
-    let mut material = Vec::with_capacity(
-        SENDER_KEY_DIST_SIGN_PREFIX.len()
-            + group_id.len()
-            + std::mem::size_of::<u32>()
-            + sender_peer_id.len()
-            + wrapped_sender_key.len(),
-    );
+    let mut material = Vec::new();
     material.extend_from_slice(SENDER_KEY_DIST_SIGN_PREFIX);
-    material.extend_from_slice(group_id.as_bytes());
+    push_len_prefixed(&mut material, group_id.as_bytes());
     material.extend_from_slice(&epoch.to_le_bytes());
-    material.extend_from_slice(sender_peer_id.as_bytes());
-    material.extend_from_slice(wrapped_sender_key);
+    push_len_prefixed(&mut material, sender_peer_id.as_bytes());
+    push_len_prefixed(&mut material, recipient.as_bytes());
+    push_len_prefixed(&mut material, kem_ciphertext);
+    push_len_prefixed(&mut material, wrapped_sender_key);
     material
 }
 
@@ -368,11 +383,12 @@ fn sender_key_dist_material(
 /// ([`MessageType::SenderKeyDistribution`], этап 17, spec §23.10 п.3).
 ///
 /// Payload — JSON `{"group_id": .., "epoch": .., "sender_peer_id": ..,
-/// "wrapped_sender_key": base64, "sig_ed25519": base64, "sig_mldsa": base64}`.
-/// `wrapped_sender_key` — sender key, упакованный под общий ML-KEM секрет
-/// получателя. Двойная подпись (Ed25519 + ML-DSA) ставится по материалу
-/// [`sender_key_dist_material`] — аутентификация отправителя: получатель
-/// проверяет её по сохранённым ключам отправителя
+/// "kem_ciphertext": base64, "wrapped_sender_key": base64,
+/// "sig_ed25519": base64, "sig_mldsa": base64}`. `kem_ciphertext` —
+/// ML-KEM ciphertext под ключ получателя; `wrapped_sender_key` — sender key,
+/// упакованный под общий ML-KEM секрет получателя. Двойная подпись
+/// (Ed25519 + ML-DSA) ставится по материалу [`sender_key_dist_material`] —
+/// аутентификация отправителя: получатель проверяет её по сохранённым ключам
 /// ([`parse_sender_key_distribution`]). Приоритет высокий.
 ///
 /// # Errors
@@ -383,10 +399,17 @@ fn sender_key_dist_material(
 pub fn build_sender_key_distribution_message(
     input: SenderKeyDistributionInput,
 ) -> Result<Message, CryptoError> {
+    if input.sender != input.sender_peer_id
+        || input.kem_ciphertext.len() != crate::post_quantum::ML_KEM_CIPHERTEXT_LEN
+    {
+        return Err(CryptoError::KeyDerivation);
+    }
     let material = sender_key_dist_material(
         &input.group_id,
         input.epoch,
         &input.sender_peer_id,
+        &input.recipient,
+        &input.kem_ciphertext,
         &input.wrapped_sender_key,
     );
     let sk = SigningKey::from_bytes(
@@ -403,6 +426,7 @@ pub fn build_sender_key_distribution_message(
         "group_id": input.group_id,
         "epoch": input.epoch,
         "sender_peer_id": input.sender_peer_id,
+        "kem_ciphertext": STANDARD.encode(&input.kem_ciphertext),
         "wrapped_sender_key": STANDARD.encode(&input.wrapped_sender_key),
         "sig_ed25519": STANDARD.encode(&sig_classical),
         "sig_mldsa": STANDARD.encode(&sig_pq),
@@ -432,17 +456,38 @@ pub fn parse_sender_key_distribution(
     sender_ed25519_public: &[u8],
     sender_mldsa_public: &[u8],
 ) -> Option<SenderKeyDistributionData> {
+    if message.message_type != MessageType::SenderKeyDistribution {
+        return None;
+    }
     let json: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
     let group_id = json.get("group_id")?.as_str()?.to_string();
-    let epoch = json.get("epoch")?.as_u64()? as u32;
+    let epoch = u32::try_from(json.get("epoch")?.as_u64()?).ok()?;
     let sender_peer_id = json.get("sender_peer_id")?.as_str()?.to_string();
+    // Отправитель может рассылать только собственный sender key: иначе
+    // валидно подписанный пакет одного участника подменял бы ключ другого.
+    if message.sender != sender_peer_id {
+        return None;
+    }
+    let kem_ciphertext = STANDARD
+        .decode(json.get("kem_ciphertext")?.as_str()?)
+        .ok()?;
+    if kem_ciphertext.len() != crate::post_quantum::ML_KEM_CIPHERTEXT_LEN {
+        return None;
+    }
     let wrapped_sender_key = STANDARD
         .decode(json.get("wrapped_sender_key")?.as_str()?)
         .ok()?;
     let sig_classical = STANDARD.decode(json.get("sig_ed25519")?.as_str()?).ok()?;
     let sig_pq = STANDARD.decode(json.get("sig_mldsa")?.as_str()?).ok()?;
     // Проверка подписей по материалу: обе должны пройти (гибрид стойкости).
-    let material = sender_key_dist_material(&group_id, epoch, &sender_peer_id, &wrapped_sender_key);
+    let material = sender_key_dist_material(
+        &group_id,
+        epoch,
+        &sender_peer_id,
+        &message.recipient,
+        &kem_ciphertext,
+        &wrapped_sender_key,
+    );
     let vk = ed25519_dalek::VerifyingKey::try_from(sender_ed25519_public).ok()?;
     let sig = ed25519_dalek::Signature::try_from(sig_classical.as_slice()).ok()?;
     vk.verify_strict(&material, &sig).ok()?;
@@ -454,6 +499,7 @@ pub fn parse_sender_key_distribution(
         group_id,
         epoch,
         sender_peer_id,
+        kem_ciphertext,
         wrapped_sender_key,
     })
 }
@@ -767,6 +813,119 @@ mod tests {
             br#"{"group_id":"group-1","epoch":5}"#.to_vec(),
         );
         assert_eq!(parse_epoch_secret(&msg, &[], &[]), None);
+    }
+
+    // --- SenderKeyDistribution (этап 17) ---
+
+    fn sender_key_dist_input(
+        kp: &crate::identity::IdentityKeyPair,
+    ) -> SenderKeyDistributionInput {
+        SenderKeyDistributionInput {
+            id: "sk-1".into(),
+            sender: "alice".into(),
+            recipient: "bob".into(),
+            group_id: "group-1".into(),
+            epoch: 7,
+            sender_peer_id: "alice".into(),
+            kem_ciphertext: vec![0xBBu8; 1088],
+            wrapped_sender_key: vec![0xAAu8; 60],
+            signing_key: kp.secret_signing_key.clone(),
+            signing_key_pq: kp.secret_signing_key_pq.clone(),
+        }
+    }
+
+    #[test]
+    fn build_parse_sender_key_distribution_roundtrip() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let input = sender_key_dist_input(&kp);
+        let msg = build_sender_key_distribution_message(input.clone()).expect("build");
+        assert_eq!(msg.message_type, MessageType::SenderKeyDistribution);
+        assert_eq!(msg.priority, Priority::High);
+        let parsed =
+            parse_sender_key_distribution(&msg, &kp.public_signing_key, &kp.public_signing_key_pq)
+                .expect("parse");
+        assert_eq!(parsed.group_id, "group-1");
+        assert_eq!(parsed.epoch, 7);
+        assert_eq!(parsed.sender_peer_id, "alice");
+        assert_eq!(parsed.kem_ciphertext, input.kem_ciphertext);
+        assert_eq!(parsed.wrapped_sender_key, input.wrapped_sender_key);
+    }
+
+    #[test]
+    fn sender_key_distribution_binds_sender_recipient_and_wire_type() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp))
+            .expect("build");
+        let mut wrong_sender = msg.clone();
+        wrong_sender.sender = "mallory".into();
+        assert!(parse_sender_key_distribution(
+            &wrong_sender,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+        let mut wrong_recipient = msg.clone();
+        wrong_recipient.recipient = "mallory".into();
+        assert!(parse_sender_key_distribution(
+            &wrong_recipient,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+        let mut wrong_type = msg;
+        wrong_type.message_type = MessageType::Text;
+        assert!(parse_sender_key_distribution(
+            &wrong_type,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn sender_key_distribution_rejects_bad_ciphertext_or_epoch() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let mut input = sender_key_dist_input(&kp);
+        input.kem_ciphertext = vec![0xBBu8; 1087];
+        assert!(build_sender_key_distribution_message(input).is_err());
+
+        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp))
+            .expect("build");
+        let mut json: serde_json::Value = serde_json::from_slice(&msg.payload).expect("json");
+        json["epoch"] = serde_json::json!(u64::from(u32::MAX) + 1);
+        let mut too_large = msg;
+        too_large.payload = serde_json::to_vec(&json).expect("encode json");
+        assert!(parse_sender_key_distribution(
+            &too_large,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn sender_key_distribution_wrong_key_or_tampered_payload_is_none() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let other = crate::identity::generate_identity_keypair().expect("other");
+        let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp))
+            .expect("build");
+        assert!(parse_sender_key_distribution(
+            &msg,
+            &other.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+        let mut tampered = msg;
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&tampered.payload).expect("json");
+        json["epoch"] = serde_json::json!(8);
+        tampered.payload = serde_json::to_vec(&json).expect("encode json");
+        assert!(parse_sender_key_distribution(
+            &tampered,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
     }
 
     // --- DagSync (этап 16, анти-entropy) ---

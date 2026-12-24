@@ -368,7 +368,7 @@ fn topo_sort(events: &[DagEvent]) -> Option<Vec<DagEvent>> {
                         // Вставляем с сохранением порядка (lamport, event_id).
                         let pos = queue
                             .iter()
-                            .position(|&(kid2, l2)| (kl, kid2) < (l2, kid2))
+                            .position(|&(queued_id, l2)| (kl, kid) < (l2, queued_id))
                             .unwrap_or(queue.len());
                         queue.insert(pos, (kid, kl));
                     }
@@ -435,10 +435,11 @@ impl DagStore {
             ],
         )?;
         if changed > 0 {
-            for parent in &event.parents {
+            for (position, parent) in event.parents.iter().enumerate() {
                 conn.execute(
-                    "INSERT OR IGNORE INTO dag_edges (child_id, parent_id) VALUES (?1, ?2)",
-                    params![event.event_id, parent],
+                    "INSERT OR IGNORE INTO dag_edges (child_id, parent_id, position)
+                     VALUES (?1, ?2, ?3)",
+                    params![event.event_id, parent, position as i64],
                 )?;
             }
         }
@@ -557,10 +558,32 @@ impl DagStore {
             "CREATE TABLE IF NOT EXISTS dag_edges (
                 child_id TEXT NOT NULL,
                 parent_id TEXT NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (child_id, parent_id)
              )",
             [],
         )?;
+        // Миграция БД этапа 16: в старых таблицах не было порядка родителей.
+        // Без него подпись события (она покрывает порядок parents) может не
+        // сойтись после чтения из БД. Старые строки получают position=0.
+        let mut has_position = false;
+        {
+            let mut stmt = conn.prepare("PRAGMA table_info(dag_edges)")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            for row in rows {
+                if row? == "position" {
+                    has_position = true;
+                    break;
+                }
+            }
+        }
+        if !has_position {
+            conn.execute(
+                "ALTER TABLE dag_edges
+                 ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         Ok(())
     }
 }
@@ -577,13 +600,23 @@ fn get_event(conn: &Connection, event_id: &str) -> Result<Option<DagEvent>, DagE
         return Ok(None);
     };
     let mut ev = read_event(event)?;
-    // Рёбра: предки события.
-    let mut edge_stmt = conn.prepare("SELECT parent_id FROM dag_edges WHERE child_id = ?1")?;
-    let mut edge_rows = edge_stmt.query(params![ev.event_id])?;
-    while let Some(edge) = edge_rows.next()? {
-        ev.parents.push(edge.get(0)?);
-    }
+    ev.parents = read_parents(conn, &ev.event_id)?;
     Ok(Some(ev))
+}
+
+/// Читает родителей события в исходном порядке (он входит в event_id и
+/// подпись, поэтому сортировать parents при чтении нельзя).
+fn read_parents(conn: &Connection, event_id: &str) -> Result<Vec<String>, DagError> {
+    let mut stmt = conn.prepare(
+        "SELECT parent_id FROM dag_edges WHERE child_id = ?1
+         ORDER BY position ASC, rowid ASC",
+    )?;
+    let rows = stmt.query_map(params![event_id], |row| row.get::<_, String>(0))?;
+    let mut parents = Vec::new();
+    for row in rows {
+        parents.push(row?);
+    }
+    Ok(parents)
 }
 
 /// Читает событие из строки запроса (без рёбер).
@@ -643,6 +676,11 @@ fn list_events(conn: &Connection, group_id: Option<&str>) -> Result<Vec<DagEvent
                 out.push(row?);
             }
         }
+    }
+    // list_events читает только строки dag_events; родителей нужно добрать
+    // из dag_edges, иначе topological_order теряет все причинные связи.
+    for event in &mut out {
+        event.parents = read_parents(conn, &event.event_id)?;
     }
     Ok(out)
 }
@@ -828,12 +866,13 @@ mod tests {
         let store = store();
         let kp = generate_identity_keypair().expect("keypair");
         let parent =
-            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("build parent");
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 10, vec![]))
+                .expect("build parent");
         let child = build_dag_event(input(
             &kp,
             "g1",
             DagEventKind::Leave,
-            2,
+            1,
             vec![parent.event_id.clone()],
         ))
         .expect("build child");
@@ -848,6 +887,59 @@ mod tests {
         // Родитель раньше потомка.
         assert_eq!(order[0].event_id, parent.event_id);
         assert_eq!(order[1].event_id, child.event_id);
+    }
+
+    #[test]
+    fn listed_events_restore_ordered_parents() {
+        let store = store();
+        let kp = generate_identity_keypair().expect("keypair");
+        let first =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 1, vec![])).expect("first");
+        let second =
+            build_dag_event(input(&kp, "g1", DagEventKind::Join, 2, vec![])).expect("second");
+        // Намеренно нелексикографический порядок родителей.
+        let parents = vec![second.event_id.clone(), first.event_id.clone()];
+        let child = build_dag_event(input(&kp, "g1", DagEventKind::Leave, 3, parents.clone()))
+            .expect("child");
+        store.insert(&first).expect("insert first");
+        store.insert(&second).expect("insert second");
+        store.insert(&child).expect("insert child");
+
+        let listed = store.events_for_group("g1").expect("list");
+        let listed_child = listed
+            .iter()
+            .find(|event| event.event_id == child.event_id)
+            .expect("child in list");
+        assert_eq!(listed_child.parents, parents);
+        assert!(verify_dag_event(
+            listed_child,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        ));
+    }
+
+    #[test]
+    fn topo_order_uses_event_id_tiebreak_after_unlocking_child() {
+        let event = |id: &str, lamport: u64, parents: Vec<String>| DagEvent {
+            event_id: id.to_owned(),
+            group_id: "g1".to_owned(),
+            kind: DagEventKind::Join,
+            author: "alice".to_owned(),
+            lamport,
+            parents,
+            payload: Vec::new(),
+            sig_ed25519: Vec::new(),
+            sig_mldsa: Vec::new(),
+        };
+        // a и b готовы сразу; после a освобождается c с тем же lamport.
+        let events = vec![
+            event("c", 1, vec!["a".to_owned()]),
+            event("b", 1, Vec::new()),
+            event("a", 1, Vec::new()),
+        ];
+        let order = topo_sort(&events).expect("acyclic");
+        let ids: Vec<&str> = order.iter().map(|item| item.event_id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "c", "b"]);
     }
 
     #[test]
