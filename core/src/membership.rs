@@ -230,8 +230,14 @@ impl MembershipLog {
         let initial = self.load_state(group_id)?;
         let mut members: HashSet<PeerId> = initial.members.into_iter().collect();
         let mut applied: HashSet<String> = initial.applied_events.into_iter().collect();
+        let known_ids: HashSet<String> = events.iter().map(|e| e.event_id.clone()).collect();
+        let membership_ids: HashSet<String> = events
+            .iter()
+            .filter(|e| is_membership_kind(e.kind))
+            .map(|e| e.event_id.clone())
+            .collect();
 
-        for event in events {
+        for event in &events {
             // Пропускаем уже применённые (идемпотентность).
             if applied.contains(&event.event_id) {
                 continue;
@@ -244,6 +250,17 @@ impl MembershipLog {
             let Ok(payload) = decode_membership_payload(&event.payload) else {
                 continue;
             };
+            // Причинность: membership-событие нельзя применять, пока не
+            // применён его membership-предок, и нельзя трактовать событие с
+            // ещё не полученными родителями. Иначе leave потомка мог бы
+            // примениться раньше join родителя и state() разошёлся бы с DAG.
+            let blocked_by_parent = event.parents.iter().any(|parent| {
+                !known_ids.contains(parent)
+                    || (membership_ids.contains(parent) && !applied.contains(parent))
+            });
+            if blocked_by_parent {
+                continue;
+            }
             // Голос первого участника (self-Join) закладывает состав с нуля:
             // без этого кворум при пустом составе был бы недостижим. Подпись
             // события уже проверена до вставки в DagStore.
@@ -624,5 +641,41 @@ mod tests {
         let after_reload = log.state("g1").expect("reload");
         assert_eq!(after_reload.members, after_apply.members);
         assert!(!after_reload.members.contains(&"bob".to_owned()));
+    }
+
+    #[test]
+    fn child_of_pending_membership_event_waits_for_parent() {
+        let log = open_log();
+        let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
+        let join = make_event(&dag, "g1", DagEventKind::Join, "alice", "bob", 2, 1);
+        // Bob ещё не принят, но его Leave уже набрал голос alice и ссылается
+        // на pending Join. Применять Leave до Join нельзя: state() позже
+        // воспроизведёт J→L и получит другой состав.
+        let leave = build_dag_event(DagEventInput {
+            group_id: "g1".to_owned(),
+            kind: DagEventKind::Leave,
+            author: "bob".to_owned(),
+            lamport: 3,
+            parents: vec![join.event_id.clone()],
+            payload: membership_payload_for("bob").expect("payload"),
+            signing_key: signing_key(2),
+            signing_key_pq: pq_seed(2),
+        })
+        .expect("leave");
+        dag.insert(&leave).expect("insert leave");
+        log.vote_approve(&leave.event_id, "alice").expect("vote");
+        let blocked = log.apply_pending("g1").expect("apply blocked");
+        assert_eq!(blocked.members, vec!["alice".to_owned()]);
+        assert!(!blocked.applied_events.contains(&leave.event_id));
+        assert_eq!(log.state("g1").expect("state"), blocked);
+
+        log.vote_approve(&join.event_id, "alice").expect("vote");
+        let applied = log.apply_pending("g1").expect("apply both");
+        // J применяется, затем L (оба в причинном порядке) удаляет bob.
+        assert_eq!(applied.members, vec!["alice".to_owned()]);
+        assert!(applied.applied_events.contains(&join.event_id));
+        assert!(applied.applied_events.contains(&leave.event_id));
+        assert_eq!(log.state("g1").expect("state"), applied);
     }
 }

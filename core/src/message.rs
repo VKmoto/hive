@@ -929,7 +929,10 @@ mod tests {
 
         let msg = build_sender_key_distribution_message(sender_key_dist_input(&kp)).expect("build");
         let mut json: serde_json::Value = serde_json::from_slice(&msg.payload).expect("json");
-        json["epoch"] = serde_json::json!(u64::from(u32::MAX) + 1);
+        // u32::MAX + 8 при старом `as u32` превращалось обратно в 7, поэтому
+        // подпись исходного пакета оставалась валидной. Новый parser обязан
+        // отклонить epoch до проверки подписи, а не молча обрезать число.
+        json["epoch"] = serde_json::json!(u64::from(u32::MAX) + 8);
         let mut too_large = msg;
         too_large.payload = serde_json::to_vec(&json).expect("encode json");
         assert!(parse_sender_key_distribution(
@@ -957,6 +960,49 @@ mod tests {
         tampered.payload = serde_json::to_vec(&json).expect("encode json");
         assert!(parse_sender_key_distribution(
             &tampered,
+            &kp.public_signing_key,
+            &kp.public_signing_key_pq
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn sender_key_distribution_signed_short_ciphertext_is_rejected() {
+        let kp = crate::identity::generate_identity_keypair().expect("keypair");
+        let short_ciphertext = vec![0xBBu8; 32];
+        let wrapped = vec![0xAAu8; 60];
+        // Собираем пакет в обход builder, чтобы подписи были валидны, а
+        // ciphertext — заведомо неверной длины. Parser обязан отказать.
+        let material = sender_key_dist_material(
+            "group-1",
+            7,
+            "alice",
+            "bob",
+            &short_ciphertext,
+            &wrapped,
+        );
+        let signing_key =
+            SigningKey::from_bytes(kp.secret_signing_key.as_slice().try_into().expect("seed"));
+        let sig_classical = signing_key.sign(&material).to_bytes();
+        let sig_pq = ml_dsa_sign(&kp.secret_signing_key_pq, &material).expect("ml-dsa sign");
+        let payload = serde_json::json!({
+            "group_id": "group-1",
+            "epoch": 7,
+            "sender_peer_id": "alice",
+            "kem_ciphertext": STANDARD.encode(&short_ciphertext),
+            "wrapped_sender_key": STANDARD.encode(&wrapped),
+            "sig_ed25519": STANDARD.encode(sig_classical),
+            "sig_mldsa": STANDARD.encode(sig_pq),
+        });
+        let msg = Message::new(
+            "sk-1".into(),
+            "alice".into(),
+            "bob".into(),
+            MessageType::SenderKeyDistribution,
+            serde_json::to_vec(&payload).expect("payload"),
+        );
+        assert!(parse_sender_key_distribution(
+            &msg,
             &kp.public_signing_key,
             &kp.public_signing_key_pq
         )
