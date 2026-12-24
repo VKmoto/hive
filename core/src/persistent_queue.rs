@@ -19,7 +19,23 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::message::Message;
 use crate::queue::{DropEvent, DropReason, QueueLimits};
-use crate::types::{limits, PeerId};
+use crate::types::{limits, MessageType, PeerId};
+
+/// Человеческий контент, который нельзя вытеснять служебными/
+/// автоматическими сообщениями при переполнении очереди. Реакции и ACK
+/// сюда не входят: это пользовательские действия, но не гарантируемые
+/// сообщения переписки.
+fn is_user_content(message_type: &MessageType) -> bool {
+    matches!(
+        message_type,
+        MessageType::Text
+            | MessageType::Voice
+            | MessageType::Photo
+            | MessageType::File
+            | MessageType::ShortVideo
+            | MessageType::Direct
+    )
+}
 
 /// Ошибка персистентной очереди. Реализует `std::error::Error` и
 /// `uniffi::Error` (требование uniffi 0.33: ручной Display + Error).
@@ -95,8 +111,8 @@ impl PersistentOutbox {
         conn.execute(
             "INSERT INTO outbox (
                 id, sender, recipient, message_type, priority, payload,
-                size_bytes, forwarded_from, queued_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                size_bytes, forwarded_from, queued_at, is_user_content
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 message.id,
                 message.sender,
@@ -107,6 +123,11 @@ impl PersistentOutbox {
                 message.size_bytes as i64,
                 forwarded,
                 now_secs() as i64,
+                if is_user_content(&message.message_type) {
+                    1_i64
+                } else {
+                    0_i64
+                },
             ],
         )?;
         self.enforce(&conn)
@@ -283,7 +304,8 @@ impl PersistentOutbox {
                 forwarded_from TEXT,
                 queued_at INTEGER NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
-                next_attempt_at INTEGER NOT NULL DEFAULT 0
+                next_attempt_at INTEGER NOT NULL DEFAULT 0,
+                is_user_content INTEGER NOT NULL DEFAULT 0
              )",
             [],
         )?;
@@ -291,6 +313,7 @@ impl PersistentOutbox {
         for column in [
             "attempt_count INTEGER NOT NULL DEFAULT 0",
             "next_attempt_at INTEGER NOT NULL DEFAULT 0",
+            "is_user_content INTEGER NOT NULL DEFAULT 0",
         ] {
             let name = column.split_whitespace().next().unwrap_or_default();
             let exists: bool = conn
@@ -374,7 +397,10 @@ impl PersistentOutbox {
         if bytes > max_bytes {
             let mut total = bytes;
             let mut stmt = conn
-                .prepare("SELECT id, recipient, size_bytes FROM outbox ORDER BY queued_at ASC")?;
+                .prepare(
+                    "SELECT id, recipient, size_bytes FROM outbox
+                     ORDER BY is_user_content ASC, queued_at ASC",
+                )?;
             let rows = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -428,7 +454,10 @@ impl PersistentOutbox {
         events: &mut Vec<DropEvent>,
     ) -> Result<(), QueueStoreError> {
         let mut stmt =
-            conn.prepare("SELECT id, recipient FROM outbox ORDER BY queued_at ASC LIMIT ?1")?;
+            conn.prepare(
+                "SELECT id, recipient FROM outbox
+                 ORDER BY is_user_content ASC, queued_at ASC LIMIT ?1",
+            )?;
         let rows: Vec<(String, String)> = stmt
             .query_map(params![n], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -456,7 +485,8 @@ impl PersistentOutbox {
     ) -> Result<(), QueueStoreError> {
         let mut stmt = conn.prepare(
             "SELECT id, recipient FROM outbox
-             WHERE recipient = ?1 ORDER BY queued_at ASC LIMIT ?2",
+             WHERE recipient = ?1
+             ORDER BY is_user_content ASC, queued_at ASC LIMIT ?2",
         )?;
         let rows: Vec<(String, String)> = stmt
             .query_map(params![recipient, n], |r| {
@@ -582,6 +612,58 @@ mod tests {
                 .expect("push");
         }
         assert!(outbox.len().expect("len") <= 500);
+    }
+
+    fn service(id: &str, recipient: &str, bytes: usize) -> Message {
+        let mut message = text(id, recipient, bytes);
+        message.message_type = MessageType::DagSync;
+        message
+    }
+
+    #[test]
+    fn service_messages_are_dropped_before_human_messages_on_count_limit() {
+        let outbox = persistent();
+        let limits = QueueLimits {
+            max_messages: 3,
+            max_bytes: 10_000,
+            max_per_recipient: 100,
+        };
+        outbox.set_limits(limits).expect("set limits");
+        outbox.push(&service("s-old", "bob", 1)).expect("push service");
+        outbox.push(&text("h1", "bob", 1)).expect("push h1");
+        outbox.push(&text("h2", "bob", 1)).expect("push h2");
+        // Служебное стоит первым и вытесняется ради нового человеческого.
+        let dropped = outbox.push(&text("h3", "bob", 1)).expect("push h3");
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "s-old");
+        assert_eq!(outbox.len().expect("len"), 3);
+        // Новое служебное при полной очереди людей удаляется само, не людей.
+        let dropped = outbox.push(&service("s-new", "bob", 1)).expect("push service");
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "s-new");
+        assert!(outbox.remove_sent("h1").expect("h1 stays"));
+        assert!(outbox.remove_sent("h2").expect("h2 stays"));
+        assert!(outbox.remove_sent("h3").expect("h3 stays"));
+    }
+
+    #[test]
+    fn service_messages_are_dropped_before_human_messages_on_byte_limit() {
+        let outbox = persistent();
+        let limits = QueueLimits {
+            max_messages: 100,
+            max_bytes: 20,
+            max_per_recipient: 100,
+        };
+        outbox.set_limits(limits).expect("set limits");
+        outbox.push(&text("h1", "bob", 10)).expect("push h1");
+        outbox.push(&service("s-old", "bob", 10)).expect("push service");
+        let dropped = outbox.push(&text("h2", "bob", 10)).expect("push h2");
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].message_id, "s-old");
+        assert_eq!(outbox.total_bytes().expect("bytes"), 20);
+        assert_eq!(outbox.len().expect("len"), 2);
+        assert!(outbox.remove_sent("h1").expect("h1 stays"));
+        assert!(outbox.remove_sent("h2").expect("h2 stays"));
     }
 
     #[test]
