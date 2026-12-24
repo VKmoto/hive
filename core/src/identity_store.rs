@@ -746,10 +746,12 @@ mod tests {
     #[test]
     fn group_peer_keys_are_isolated_per_group() {
         let store = IdentityStore::open(":memory:").expect("open");
+        let mut expected = peer_keys();
+        expected.peer_id = "peer-1".to_owned();
         store
             .save_group_peer_public_keys("g1", "peer-1", peer_keys())
             .expect("save g1");
-        let mut other = peer_keys();
+        let mut other = expected.clone();
         other.x25519_public = vec![9u8; 32];
         store
             .save_group_peer_public_keys("g2", "peer-1", other.clone())
@@ -758,7 +760,7 @@ mod tests {
             store
                 .get_group_peer_public_keys("g1", "peer-1")
                 .expect("g1"),
-            Some(peer_keys())
+            Some(expected)
         );
         assert_eq!(
             store
