@@ -19,7 +19,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import java.io.IOException
-import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -98,10 +97,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
         /** Порт серверного приёма входящих. */
         private const val SERVER_PORT = 8888
-
-        /** Максимальный размер payload одного кадра: видео spec §4.3 —
-         *  до 50 МБ, берём запас до 64 МБ. */
-        private const val MAX_PAYLOAD = 64 * 1024 * 1024
 
         /** Интервал повторного discovery, если группа не сформирована (мс). */
         private const val DISCOVERY_RETRY_MS = 10_000L
@@ -464,14 +459,13 @@ class WifiDirectTransport(private val context: Context) : Transport {
         try {
             val input = socket.getInputStream()
             while (running && !Thread.currentThread().isInterrupted) {
-                val len = readLength(input) ?: break
-                if (len <= 0 || len > MAX_PAYLOAD) {
-                    Log.w(TAG, "Invalid frame length: $len; dropping connection")
+                val data = try {
+                    WifiDirectFraming.readFrame(input) ?: break
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Invalid frame header: ${e.message}; dropping connection")
                     break
-                }
-                val data = ByteArray(len)
-                if (!readFully(input, data)) {
-                    Log.w(TAG, "Truncated frame; dropping connection")
+                } catch (e: IOException) {
+                    Log.w(TAG, "Truncated frame: ${e.message}; dropping connection")
                     break
                 }
                 onMessageReceived?.invoke(data)
@@ -487,27 +481,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
             } catch (_: IOException) {
             }
         }
-    }
-
-    /** Читает 4-байтовую длину кадра (int LE, беззнаковая) или null при EOF. */
-    private fun readLength(input: InputStream): Int? {
-        val lenBytes = ByteArray(4)
-        if (!readFully(input, lenBytes)) return null
-        return (lenBytes[0].toInt() and 0xFF) or
-            ((lenBytes[1].toInt() and 0xFF) shl 8) or
-            ((lenBytes[2].toInt() and 0xFF) shl 16) or
-            ((lenBytes[3].toInt() and 0xFF) shl 24)
-    }
-
-    /** Читает ровно [buffer.size] байт или возвращает false при EOF. */
-    private fun readFully(input: InputStream, buffer: ByteArray): Boolean {
-        var offset = 0
-        while (offset < buffer.size) {
-            val read = input.read(buffer, offset, buffer.size - offset)
-            if (read <= 0) return false
-            offset += read
-        }
-        return true
     }
 
     // ------------------------------------------------------------------
@@ -530,17 +503,14 @@ class WifiDirectTransport(private val context: Context) : Transport {
             onError(Exception("Empty payload"))
             return
         }
-        if (data.size > MAX_PAYLOAD) {
-            onError(Exception("Payload too large: ${data.size} > $MAX_PAYLOAD"))
+        if (data.size > WifiDirectFraming.MAX_PAYLOAD) {
+            onError(
+                Exception("Payload too large: ${data.size} > ${WifiDirectFraming.MAX_PAYLOAD}")
+            )
             return
         }
         // Копия буфера: вызывающий код может переиспользовать массив.
-        val frame = ByteArray(4 + data.size)
-        frame[0] = (data.size and 0xFF).toByte()
-        frame[1] = ((data.size shr 8) and 0xFF).toByte()
-        frame[2] = ((data.size shr 16) and 0xFF).toByte()
-        frame[3] = ((data.size shr 24) and 0xFF).toByte()
-        System.arraycopy(data, 0, frame, 4, data.size)
+        val frame = WifiDirectFraming.encode(data)
 
         Thread {
             val sockets = snapshotSockets()
