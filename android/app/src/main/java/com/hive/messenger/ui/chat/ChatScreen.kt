@@ -214,6 +214,12 @@ class ChatState(
     /** DM-адрес устройства — X25519 public key в hex, независим от группы. */
     val selfDmAddress: String = identityKeyPair?.let { dmAddress(it.publicKey) } ?: ""
 
+    /** Один транспортный send в полёте: исключает повторное извлечение того
+     *  же сообщения из общей очереди разными вызовами drain. */
+    private val transportSendInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val transportCallbackHandler =
+        android.os.Handler(android.os.Looper.getMainLooper())
+
     /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
      *  ленту. Устанавливается MainActivity; null, если DM-UI не активен. */
     var dmListener: ((dmId: String, sender: String) -> Unit)? = null
@@ -995,48 +1001,47 @@ class ChatState(
      *  bulk → Wi-Fi Direct (фолбэк → BLE). Если ни один транспорт недоступен —
      *  сообщение остаётся в очереди (store-and-forward, не теряется). */
     fun drain() {
-        val bleTransport = transport
-        val wifiTransportRef = wifiTransport
-        // Маршрутизация по доступным транспортам (spec §4.2, §4.3).
-        val availability = TransportAvailability(
-            ble = bleTransport?.isRunning() == true,
-            wifiDirect = wifiTransportRef?.isRunning() == true,
-            wifiAware = false,
-            gateway = false,
-        )
-        while (true) {
-            // Peek: смотрим, что следующее в очереди, не удаляя.
+        if (!transportSendInFlight.compareAndSet(false, true)) return
+        var callbackOwnsFlag = false
+        try {
+            val bleTransport = transport
+            val wifiTransportRef = wifiTransport
+            // Маршрутизация по доступным транспортам (spec §4.2, §4.3).
+            val availability = TransportAvailability(
+                ble = bleTransport?.isRunning() == true,
+                wifiDirect = wifiTransportRef?.isRunning() == true,
+                wifiAware = false,
+                gateway = false,
+            )
+            // Peek: запись остаётся в SQLite до onSuccess транспорта. В полёте
+            // только один send, иначе параллельный drain отправил бы дубль.
             val message = try {
                 outbox.nextToSend() ?: return
             } catch (_: Exception) {
                 return
             }
             val route = route(message, availability)
-            // Выбор транспорта с фолбэком: high → BLE (фолбэк Wi-Fi Direct),
-            // bulk → Wi-Fi Direct (фолбэк BLE). Если оба недоступны — выходим,
-            // сообщение остаётся в очереди (store-and-forward).
             val target = when (route) {
                 is Route.Ble -> {
                     if (bleTransport != null && bleTransport.isRunning()) {
                         bleTransport
                     } else if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
-                        wifiTransportRef // фолбэк: high через Wi-Fi Direct
+                        wifiTransportRef
                     } else {
-                        return // нет транспорта — сообщение в очереди
+                        return
                     }
                 }
                 is Route.WifiDirect -> {
                     if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
                         wifiTransportRef
                     } else if (bleTransport != null && bleTransport.isRunning()) {
-                        bleTransport // фолбэк: bulk через BLE
+                        bleTransport
                     } else {
-                        return // нет транспорта — сообщение в очереди
+                        return
                     }
                 }
                 is Route.Relay -> {
-                    // TODO: relay через gateway (этап 3). Пока — Wi-Fi Direct
-                    // или выходим, если недоступен.
+                    // Релей/gateway — следующий этап плана; пока fallback Wi-Fi.
                     if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
                         wifiTransportRef
                     } else {
@@ -1044,25 +1049,42 @@ class ChatState(
                     }
                 }
                 is Route.VideoBlocked -> {
-                    // Видео заблокировано: нет Wi-Fi Direct и gateway.
-                    // Показываем диалог отмены; сообщение остаётся в очереди.
                     videoBlocked = true
                     return
                 }
             }
-            // Маршрут найден и транспорт доступен — удаляем из очереди и отправляем.
-            try {
-                outbox.popNext() // удаляем то, что только что прочитали (peek)
+            val encoded = try {
+                encodeMessage(message)
             } catch (_: Exception) {
                 return
             }
+            callbackOwnsFlag = true
             try {
-                target.send(encodeMessage(message), {}, { _ -> })
+                target.send(
+                    encoded,
+                    onSuccess = {
+                        try {
+                            outbox.removeSent(message.id)
+                        } catch (_: Exception) {
+                            // Запись останется в очереди; дедуп получателя
+                            // защищает от дубля после сбоя БД.
+                        } finally {
+                            transportSendInFlight.set(false)
+                            // Callback BLE может быть синхронным: следующий send
+                            // планируем на main loop, без рекурсии по очереди.
+                            transportCallbackHandler.post { drain() }
+                        }
+                    },
+                    onError = { _ ->
+                        // Не удаляем: сообщение остаётся в персистентной очереди.
+                        transportSendInFlight.set(false)
+                    },
+                )
             } catch (_: Exception) {
-                // Ошибка отправки — сообщение потеряно из очереди (в этапе 3
-                // это допустимо; offline-очередь при ошибке — этап 3, релей).
-                continue
+                callbackOwnsFlag = false
             }
+        } finally {
+            if (!callbackOwnsFlag) transportSendInFlight.set(false)
         }
     }
 

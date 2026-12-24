@@ -130,6 +130,16 @@ impl PersistentOutbox {
         Ok(Some(message))
     }
 
+    /// Удаляет сообщение после успешного завершения передачи транспортом.
+    /// В отличие от [`PersistentOutbox::pop_next`] не удаляет запись до
+    /// подтверждения: ошибка/обрыв оставляет сообщение в персистентной
+    /// очереди для повторной попытки. Возвращает true, если запись была.
+    pub fn remove_sent(&self, message_id: &str) -> Result<bool, QueueStoreError> {
+        let conn = self.lock()?;
+        let removed = conn.execute("DELETE FROM outbox WHERE id = ?1", params![message_id])?;
+        Ok(removed > 0)
+    }
+
     /// Количество сообщений в очереди.
     pub fn len(&self) -> Result<u64, QueueStoreError> {
         let conn = self.lock()?;
@@ -428,6 +438,23 @@ mod tests {
         let msg = outbox.pop_next().expect("pop").expect("some");
         assert_eq!(msg.id, "m1");
         assert_eq!(outbox.len().expect("len"), 0);
+    }
+
+    #[test]
+    fn remove_sent_keeps_unconfirmed_message_and_deletes_only_after_success() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        // peek не удаляет: при ошибке транспорта сообщение остаётся.
+        let first = outbox.next_to_send().expect("peek").expect("some");
+        let again = outbox.next_to_send().expect("peek again").expect("some");
+        assert_eq!(first.id, "m1");
+        assert_eq!(again.id, "m1");
+        assert_eq!(outbox.len().expect("len"), 1);
+        // Успешная передача удаляет именно подтверждённое сообщение.
+        assert!(outbox.remove_sent("m1").expect("remove"));
+        assert!(outbox.next_to_send().expect("peek empty").is_none());
+        assert_eq!(outbox.len().expect("len"), 0);
+        assert!(!outbox.remove_sent("m1").expect("remove missing"));
     }
 
     #[test]
