@@ -408,16 +408,52 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
 - `wss_retry_delay_ms` задаёт прямой WSS-backoff 15→30→60→120→300→900→
   1800→3600 с и ±20% jitter; без известной сессии возвращает None —
   сообщение должно парковаться без расхода попытки.
-- **Пока не реализовано:** реальный WSS-клиент/TLS, сервер-релей, Route::Wss
-  и `TransportAvailability.internet`, персистентные попытки отдельно по
-  маршрутам, presence получателя, детекция тихого троттлинга, динамический
-  список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил, что
-  `gateway` сейчас жёстко false, а `Relay` — недостижимая ветка для видео;
-  `persistent_queue` хранит только глобальный attempt_count сообщения.
-- CI на `989ec91` зелёный: Rust fmt/clippy/tests (включая новые тесты
+- Добавлены аддитивные `Route::Wss` и `TransportAvailability.internet_wss`.
+  High-контент (текст/голос) идёт через WSS только при отсутствии BLE и
+  Wi‑Fi Direct; видео через WSS пока не отправляется (нужен chunking).
+  В Android `internetWss` пока false: реального WSS-транспорта ещё нет.
+- `PersistentOutbox` получил таблицу `route_attempts` с независимым
+  WSS-attempt_count/next_attempt_at, jitter-backoff через
+  `wss_retry_delay_ms`, `clear_route_attempts` и каскадным удалением при
+  удалении outbox-записи. Глобальный mesh-backoff не расходуется WSS-ошибкой;
+  интеграция с `drain` будет после появления WSS-клиента.
+- Согласно spec §5.3 и §24 интернет-доставка не сводится к одному серверу:
+  предусмотрены совместимый mailbox-релей (Nostr-релей или аналог) и
+  GRM-rendezvous-профили: пул Nostr-релеев (подписанные события/NIP-59),
+  DHT-rendezvous на BitTorrent DHT/libp2p namespace и шифрованные dead drops
+  (email/IPFS/pastebin) с TTL; выбор механизма — по секрету группы и эпохе.
+  Текущий срез строит базовый WSS-канал к собственному релею
+  (`aikeybot.ru`, wildcard-поддомены) и не должен исключать эти механизмы:
+  транспортный интерфейс и список релеев будут расширяемыми, а mesh остаётся
+  независимым от интернета. Nostr/DHT/dead drops — отдельные последующие
+  срезы этапа 6+.
+- **Пока не реализовано:** реальный WSS-клиент/TLS, сервер-релей, выбор
+  WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
+  динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
+  что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
+- CI на `ed6c3b1` зелёный: Rust fmt/clippy/tests (включая новые тесты
   `internet.rs`), supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
+
+### 5.6 Первый запуск на устройстве и исправление UniFFI
+
+- На Infinix X6837 (Android 13, XOS) первый debug APK падал при старте:
+  `UniFFI zero-copy &[u8] requires a direct ByteBuffer` в
+  `DirectMessageStore.open`.
+- Причина — 57 вызовов `ByteBuffer.wrap` в Kotlin (heap buffer) для
+  UniFFI-параметров `&[u8]`. Добавлен `directByteBuffer`, который создаёт
+  `allocateDirect`, копирует байты и делает flip; заменены все 57 вызовов
+  (ключи, подписи, DM, голос, membership, DAG). Это не только startup-фикс:
+  без него упали бы последующие FFI-операции с байтами.
+- `ed6c3b1` полностью зелёный в CI. После удаления старой установки (новая
+  debug-подпись не совпала с прежней) APK установлен на Infinix, activity
+  открылась и осталась foreground, crash buffer пуст, виден экран чатов.
+  Проверен только запуск UI, не BLE/Wi‑Fi Direct и не доставка.
+- На устройстве диагностика показала `addLocalService failed: 0` и
+  `DNS-SD discovery failed: 0` для Wi‑Fi Direct; это отдельный следующий
+  дефект. На снимке экрана кнопка «Создать группу» переносится по буквам —
+  требуется адаптивная вёрстка заголовка чатов.
 
 ## 6. Открытые вопросы
 
