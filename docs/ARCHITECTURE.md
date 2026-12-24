@@ -412,9 +412,14 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   задержка 50–500 мс перед отправкой уже готового padded-кадра. Android
   `WssTransport` применяет её в отдельном daemon-scheduler; `onSuccess`
   приходит в main только после фактической передачи кадра в OkHttp.
-  Это первая мера traffic shaping, а не полная DPI-маскировка: браузерный
-  TLS-отпечаток, рандомизированный keepalive, ротация релеев и детекция
-  тихого троттлинга ещё не реализованы.
+  `wss_keepalive_interval_ms(sample)` задаёт случайный интервал прикладного
+  heartbeat 20–45 с вместо фиксированного ping. OkHttp ping отключён;
+  Android шлёт padded `ping` с 16-байтным nonce, relay отвечает padded
+  `pong` с тем же nonce. Если pong не пришёл за 15 с, сессия считается
+  затруднённой/троттлинг-подобной, отменяется и больше не `isRunning`.
+  Серверный integration-тест проверяет ping/pong. Это меры traffic shaping
+  и грубой детекции тихого обрыва, а не полная DPI-маскировка: браузерный
+  TLS-отпечаток и ротация нескольких релеев ещё не реализованы.
 - Добавлены аддитивные `Route::Wss` и `TransportAvailability.internet_wss`.
   High-контент (текст/голос) идёт через WSS только при отсутствии BLE и
   Wi‑Fi Direct; видео через WSS пока не отправляется (нужен chunking).
@@ -485,7 +490,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `5e2c8f5` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+- CI на `5901b0d` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
   supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
