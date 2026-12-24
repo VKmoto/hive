@@ -412,7 +412,8 @@ mod tests {
             .expect("prune bob"));
         assert!(reg.has_required_peers("m1").expect("still required"));
         // carol прочитала — оставшееся требование закрывается.
-        reg.record_ack("m1", "carol", AckKind::Read).expect("ack carol");
+        reg.record_ack("m1", "carol", AckKind::Read)
+            .expect("ack carol");
         assert!(reg.all_required_delivered("m1").expect("delivered"));
         // Для следующего сообщения все получатели ушли — снимаем требование.
         reg.set_required_peers("m2", vec!["bob".into(), "carol".into()])
