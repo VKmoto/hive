@@ -5,7 +5,7 @@
 //! интернет-трафик. Он не расшифровывает Roy-сообщения: видит только
 //! непрозрачные topic и непрозрачные payload'ы.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -232,10 +232,17 @@ impl UploadState {
             return Err("upload nonce already used");
         }
         let cutoff = now.saturating_sub(UPLOAD_WINDOW_SECONDS);
-        while self.global_uploads.front().is_some_and(|value| *value <= cutoff) {
+        while self
+            .global_uploads
+            .front()
+            .is_some_and(|value| *value <= cutoff)
+        {
             self.global_uploads.pop_front();
         }
-        let device_queue = self.device_uploads.entry(device_id.to_string()).or_default();
+        let device_queue = self
+            .device_uploads
+            .entry(device_id.to_string())
+            .or_default();
         while device_queue.front().is_some_and(|value| *value <= cutoff) {
             device_queue.pop_front();
         }
@@ -431,10 +438,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<(String, Vec<u8>), 
             return Err("request too large".to_string());
         }
         if buffer.len() >= total {
-            return Ok((
-                head,
-                buffer[body_start..total].to_vec(),
-            ));
+            return Ok((head, buffer[body_start..total].to_vec()));
         }
     }
 }
@@ -978,7 +982,12 @@ mod tests {
         );
         // Через час окно очищается.
         assert!(state
-            .allow("device-a", "after-window", now + UPLOAD_WINDOW_SECONDS + 1, now + UPLOAD_WINDOW_SECONDS + 1)
+            .allow(
+                "device-a",
+                "after-window",
+                now + UPLOAD_WINDOW_SECONDS + 1,
+                now + UPLOAD_WINDOW_SECONDS + 1
+            )
             .is_ok());
     }
 
