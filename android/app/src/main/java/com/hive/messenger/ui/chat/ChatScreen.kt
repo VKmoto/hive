@@ -472,6 +472,17 @@ class ChatState(
      *  прыжков. */
     private fun relayAuthenticated(message: Message) {
         if (message.sender == selfPeerId || !shouldRelayMessage(message)) return
+        enqueueRelay(message)
+    }
+
+    /** Opaque relay self-authenticated control: пересылаем только после успешной
+     *  проверки/сохранения получателем. */
+    private fun relayOpaque(message: Message) {
+        if (message.sender == selfPeerId) return
+        enqueueRelay(message)
+    }
+
+    private fun enqueueRelay(message: Message) {
         try {
             val dropped = outbox.push(message)
             if (dropped.isNotEmpty()) {
@@ -1402,8 +1413,9 @@ class ChatState(
         if (raw.messageType == MessageType.PUBLIC_KEY_EXCHANGE) {
             if (alreadySeen(raw.id)) return
             DiagLog.i("RoyChat", "public key exchange received")
-            handlePublicKeyExchange(raw)
+            val accepted = handlePublicKeyExchange(raw)
             rememberSeen(raw.id)
+            if (accepted) relayOpaque(raw)
             return
         }
         // SenderKeyDistribution защищён ML-KEM и подписью; обработка до
@@ -1413,6 +1425,12 @@ class ChatState(
             if (handleSenderKeyDistribution(raw)) {
                 DiagLog.i("RoyChat", "sender key distribution accepted id=${raw.id.take(8)}")
                 rememberSeen(raw.id)
+            } else if (raw.recipient != selfPeerId &&
+                verifySenderKeyDistributionForRelay(raw)
+            ) {
+                DiagLog.i("RoyChat", "sender key distribution relay id=${raw.id.take(8)}")
+                rememberSeen(raw.id)
+                relayOpaque(raw)
             }
             return
         }
@@ -1632,23 +1650,23 @@ class ChatState(
     /** Обрабатывает self-signed обмен публичными ключами X25519/ML-KEM/
      *  Ed25519/ML-DSA: проверяет привязку к group-scoped peer_id, сохраняет
      *  group и DM ключи, затем отдаёт свой sender key действующим участникам. */
-    private fun handlePublicKeyExchange(message: Message) {
-        val store = identityStore ?: return
+    private fun handlePublicKeyExchange(message: Message): Boolean {
+        val store = identityStore ?: return false
         val parsed = try {
             parsePublicKeyExchange(java.nio.ByteBuffer.wrap(message.payload))
         } catch (_: Exception) {
             null
-        } ?: return
+        } ?: return false
         val keys = parsed.publicKeys
-        if (keys.x25519Public.size != 32) return
+        if (keys.x25519Public.size != 32) return false
         // Привязка ключа к group-scoped peer_id: нельзя сохранить ключи
         // одного устройства под чужим автором сообщения.
         val expectedPeerId = try {
             deriveGroupPeerId(chatId, java.nio.ByteBuffer.wrap(keys.x25519Public))
         } catch (_: Exception) {
-            return
+            return false
         }
-        if (expectedPeerId != message.sender) return
+        if (expectedPeerId != message.sender) return false
         val dmAddr = dmAddress(keys.x25519Public)
         val fullKeys = PeerPublicKeys(
             peerId = message.sender,
@@ -1664,15 +1682,17 @@ class ChatState(
             ed25519Public = keys.ed25519Public,
             mldsaPublic = keys.mldsaPublic,
         )
-        try {
+        return try {
             store.saveGroupPeerPublicKeys(chatId, message.sender, fullKeys)
             store.saveDmPeerPublicKeys(dmKeys)
             if (message.sender in members.value) {
                 currentEpoch()?.let { ensureOwnSenderKey(it) }
             }
+            true
         } catch (_: Exception) {
             // Ошибка сохранения: ключ не сохранён; DM с этим участником
             // не будет зашифрован (ECDH невозможен без ключа партнёра).
+            false
         }
     }
 
@@ -1717,6 +1737,32 @@ class ChatState(
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** Промежуточный узел не может распаковать sender key (он зашит под
+     *  ML-KEM получателя), но может проверить подпись отправителя, группу,
+     *  epoch и активность участников перед multi-hop relay. */
+    private fun verifySenderKeyDistributionForRelay(message: Message): Boolean {
+        if (message.sender == selfPeerId || message.sender !in members.value) return false
+        if (message.recipient !in members.value) return false
+        val epoch = currentEpoch() ?: return false
+        val senderKeys = try {
+            identityStore?.getGroupPeerPublicKeys(chatId, message.sender)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val parsed = try {
+            parseSenderKeyDistribution(
+                message,
+                java.nio.ByteBuffer.wrap(senderKeys.ed25519Public),
+                java.nio.ByteBuffer.wrap(senderKeys.mldsaPublic),
+            )
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        return parsed.groupId == chatId &&
+            parsed.senderPeerId == message.sender &&
+            parsed.epoch == epoch
     }
 
     /** Отправляет полный публичный набор ключей всем участникам группы
