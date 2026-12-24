@@ -397,8 +397,11 @@ pub fn encrypt_sender_message(
         return Err(SenderKeysError::InvalidKeyLength);
     }
 
-    let encrypted =
-        encrypt_with_sender_key(&input.plaintext, &input.context.message_id, &input.sender_key)?;
+    let encrypted = encrypt_with_sender_key(
+        &input.plaintext,
+        &input.context.message_id,
+        &input.sender_key,
+    )?;
 
     let material = sender_message_material(&input.context, &encrypted);
     let sk = SigningKey::from_bytes(
@@ -902,10 +905,7 @@ mod tests {
         let mut input = decrypt_input(&f, &packet);
         input.ed25519_public = other.public_signing_key;
         let result = decrypt_sender_message(input);
-        assert_eq!(
-            result,
-            Err(SenderKeysError::Crypto("sender signature invalid".into()))
-        );
+        assert_eq!(result, Err(SenderKeysError::Crypto("sender signature invalid".into())));
     }
 
     #[test]
@@ -916,10 +916,7 @@ mod tests {
         let mut input = decrypt_input(&f, &packet);
         input.mldsa_public = other.public_signing_key_pq;
         let result = decrypt_sender_message(input);
-        assert_eq!(
-            result,
-            Err(SenderKeysError::Crypto("sender signature invalid".into()))
-        );
+        assert_eq!(result, Err(SenderKeysError::Crypto("sender signature invalid".into())));
     }
 
     #[test]
@@ -931,10 +928,7 @@ mod tests {
         let last = packet.len() - 1;
         packet[last] ^= 0x01;
         let result = decrypt_sender_message(decrypt_input(&f, &packet));
-        assert_eq!(
-            result,
-            Err(SenderKeysError::Crypto("sender signature invalid".into()))
-        );
+        assert_eq!(result, Err(SenderKeysError::Crypto("sender signature invalid".into())));
     }
 
     #[test]
