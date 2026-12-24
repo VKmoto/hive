@@ -91,8 +91,28 @@ class BleTransport(private val context: Context) : Transport {
     companion object {
         private const val TAG = "RoyBle"
         private const val DEFAULT_MTU = 23
+        /** Одно окно сканирования; затем пауза, чтобы не жечь батарею. */
+        private const val SCAN_TIMEOUT_MS = 10_000L
+        private const val SCAN_PAUSE_MS = 5_000L
         private val CCCD_UUID: java.util.UUID =
             java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    }
+
+    private val scanRestartRunnable = Runnable {
+        if (running && !connected && !connecting) startClientScan(adapter)
+    }
+
+    private val scanTimeoutRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (!running || connected) return
+            if (connecting) {
+                // Ждём завершения connectGatt; проверяем состояние раз в секунду.
+                mainHandler.postDelayed(this, 1_000L)
+            } else {
+                stopClientScan(adapter)
+                mainHandler.postDelayed(scanRestartRunnable, SCAN_PAUSE_MS)
+            }
+        }
     }
 
     override fun start(onSuccess: () -> Unit, onError: (Exception) -> Unit) {
@@ -215,6 +235,8 @@ class BleTransport(private val context: Context) : Transport {
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build()
             scanner.startScan(null, settings, scanCallback)
+            mainHandler.removeCallbacks(scanTimeoutRunnable)
+            mainHandler.postDelayed(scanTimeoutRunnable, SCAN_TIMEOUT_MS)
         } catch (e: SecurityException) {
             failStartAsync(e)
         } catch (_: Exception) {
@@ -246,6 +268,8 @@ class BleTransport(private val context: Context) : Transport {
                     }
                 }
                 if (!shouldConnect) return
+                mainHandler.removeCallbacks(scanTimeoutRunnable)
+                mainHandler.removeCallbacks(scanRestartRunnable)
                 stopClientScan(adapter)
                 connectToDevice(device)
             }
@@ -690,6 +714,8 @@ class BleTransport(private val context: Context) : Transport {
     @SuppressLint("MissingPermission")
     override fun stop() {
         running = false
+        mainHandler.removeCallbacks(scanTimeoutRunnable)
+        mainHandler.removeCallbacks(scanRestartRunnable)
         stopClientScan(adapter)
         try {
             advertiseCallback?.let { leAdvertiser?.stopAdvertising(it) }
