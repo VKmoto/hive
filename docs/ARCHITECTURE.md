@@ -408,6 +408,13 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
 - `wss_retry_delay_ms` задаёт прямой WSS-backoff 15→30→60→120→300→900→
   1800→3600 с и ±20% jitter; без известной сессии возвращает None —
   сообщение должно парковаться без расхода попытки.
+- Для DPI-профиля §14.4 добавлен `wss_send_jitter_ms(sample)`: равномерная
+  задержка 50–500 мс перед отправкой уже готового padded-кадра. Android
+  `WssTransport` применяет её в отдельном daemon-scheduler; `onSuccess`
+  приходит в main только после фактической передачи кадра в OkHttp.
+  Это первая мера traffic shaping, а не полная DPI-маскировка: браузерный
+  TLS-отпечаток, рандомизированный keepalive, ротация релеев и детекция
+  тихого троттлинга ещё не реализованы.
 - Добавлены аддитивные `Route::Wss` и `TransportAvailability.internet_wss`.
   High-контент (текст/голос) идёт через WSS только при отсутствии BLE и
   Wi‑Fi Direct; видео через WSS пока не отправляется (нужен chunking).
@@ -478,7 +485,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `1761277` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
+- CI на `5e2c8f5` зелёный: Rust core и отдельный Rust relay (fmt/clippy/tests),
   supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
