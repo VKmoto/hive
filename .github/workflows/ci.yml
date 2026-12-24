@@ -101,6 +101,26 @@ jobs:
           tool: cargo-deny
       - run: cargo deny check
 
+  supply-chain-relay:
+    name: Supply chain relay (audit + deny)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate Cargo.lock
+        run: cargo generate-lockfile
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny check
+
   android:
     name: Android debug APK
     runs-on: ubuntu-latest
