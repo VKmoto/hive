@@ -598,7 +598,11 @@ pub fn parse_dag_sync(message: &Message) -> Option<DagSyncData> {
     let requested_event_ids = json
         .get("requested_event_ids")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     Some(DagSyncData {
         group_id,
