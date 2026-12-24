@@ -59,6 +59,9 @@ pub enum DagEventKind {
     Rotate,
     /// Ротация по расписанию (GRM, этап 25).
     Schedule,
+    /// Голос за/против membership-предложения (этап 17): автор события —
+    /// голосующий; payload — [`crate::membership::MembershipVotePayload`].
+    Vote,
 }
 
 impl DagEventKind {
@@ -71,6 +74,7 @@ impl DagEventKind {
             Self::Remove => 2,
             Self::Rotate => 3,
             Self::Schedule => 4,
+            Self::Vote => 5,
         }
     }
 
@@ -82,6 +86,7 @@ impl DagEventKind {
             2 => Some(Self::Remove),
             3 => Some(Self::Rotate),
             4 => Some(Self::Schedule),
+            5 => Some(Self::Vote),
             _ => None,
         }
     }
@@ -742,6 +747,15 @@ mod tests {
             &kp.public_signing_key,
             &other.public_signing_key_pq
         ));
+    }
+
+    #[test]
+    fn vote_kind_has_stable_appended_code() {
+        assert_eq!(DagEventKind::Vote.as_u8(), 5);
+        assert_eq!(DagEventKind::from_u8(5), Some(DagEventKind::Vote));
+        // Старые коды не сдвинулись при добавлении варианта в конец.
+        assert_eq!(DagEventKind::Join.as_u8(), 0);
+        assert_eq!(DagEventKind::Schedule.as_u8(), 4);
     }
 
     #[test]

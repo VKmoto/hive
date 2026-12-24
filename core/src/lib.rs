@@ -59,8 +59,9 @@ pub use identity::{
 pub use identity_store::{IdentityBlobs, IdentityStore, IdentityStoreError, PeerPublicKeys};
 pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
 pub use membership::{
-    decode_membership_payload, encode_membership_payload, membership_payload_for, MembershipError,
-    MembershipLog, MembershipPayload, MembershipState,
+    decode_membership_payload, decode_membership_vote_payload, encode_membership_payload,
+    encode_membership_vote_payload, membership_payload_for, membership_vote_payload_for,
+    MembershipError, MembershipLog, MembershipPayload, MembershipState, MembershipVotePayload,
 };
 pub use message::{
     build_dag_sync_message, build_delivery_ack_message, build_direct_message,
