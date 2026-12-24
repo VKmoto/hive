@@ -1187,14 +1187,17 @@ class ChatState(
             // Peek: запись остаётся в SQLite до onSuccess транспорта. В полёте
             // только один send, иначе параллельный drain отправил бы дубль.
             val message = try {
-                outbox.nextToSend()
+                outbox.nextToSendForAvailability(
+                    (System.currentTimeMillis() / 1000).toULong(),
+                    availability,
+                )
             } catch (_: Exception) {
                 return
             }
             if (message == null) {
                 val now = System.currentTimeMillis() / 1000
                 val next = try {
-                    outbox.nextRetryAt(now.toULong())
+                    outbox.nextRetryAtForAvailability(now.toULong(), availability)
                 } catch (_: Exception) {
                     null
                 }

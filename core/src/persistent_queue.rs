@@ -20,6 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::message::Message;
 use crate::queue::{DropEvent, DropReason, QueueLimits};
+use crate::routing::{route, Route, TransportAvailability};
 use crate::types::{limits, MessageType, PeerId};
 
 /// Человеческий контент, который нельзя вытеснять служебными/
@@ -148,6 +149,61 @@ impl PersistentOutbox {
     pub fn next_to_send_at(&self, now_unix: u64) -> Result<Option<Message>, QueueStoreError> {
         let conn = self.lock()?;
         self.query_first(&conn, now_unix)
+    }
+
+    /// Выбирает следующее сообщение с учётом доступных маршрутов и их
+    /// независимых сроков. Сообщение, для которого сейчас есть только
+    /// отложенный WSS-маршрут, пропускается без сброса/расхода попытки; если
+    /// доступен mesh-маршрут, его глобальный срок проверяется отдельно.
+    pub fn next_to_send_for_availability(
+        &self,
+        now_unix: u64,
+        availability: &TransportAvailability,
+    ) -> Result<Option<Message>, QueueStoreError> {
+        let conn = self.lock()?;
+        for (message, next_attempt_at) in self.all_messages_with_due(&conn)? {
+            if next_attempt_at > now_unix as i64 {
+                continue;
+            }
+            let Some(selected) = available_route(&message, availability) else {
+                continue;
+            };
+            if selected == AttemptRoute::Wss
+                && wss_next_attempt(&conn, &message.id)?.unwrap_or(0) > now_unix as i64
+            {
+                continue;
+            }
+            return Ok(Some(message));
+        }
+        Ok(None)
+    }
+
+    /// Минимальный будущий срок пробуждения среди сообщений, у которых сейчас
+    /// есть доступный маршрут. Учитывает и глобальный, и WSS-срок; сообщения
+    /// без маршрута паркуются и не создают таймеров.
+    pub fn next_retry_at_for_availability(
+        &self,
+        now_unix: u64,
+        availability: &TransportAvailability,
+    ) -> Result<Option<u64>, QueueStoreError> {
+        let conn = self.lock()?;
+        let mut earliest: Option<u64> = None;
+        for (message, next_attempt_at) in self.all_messages_with_due(&conn)? {
+            let Some(selected) = available_route(&message, availability) else {
+                continue;
+            };
+            let mut due = next_attempt_at.max(0) as u64;
+            if selected == AttemptRoute::Wss {
+                if let Some(wss_next) = wss_next_attempt(&conn, &message.id)? {
+                    due = due.max(wss_next.max(0) as u64);
+                }
+            }
+            let wake = due.max(now_unix);
+            if wake > now_unix {
+                earliest = Some(earliest.map_or(wake, |current| current.min(wake)));
+            }
+        }
+        Ok(earliest)
     }
 
     /// Забирает следующее сообщение для передачи и удаляет его из очереди.
@@ -510,6 +566,66 @@ impl PersistentOutbox {
         }))
     }
 
+    /// Все сообщения в порядке приоритета/постановки вместе с их общим
+    /// next_attempt_at. Используется только route-aware планировщиком.
+    fn all_messages_with_due(
+        &self,
+        conn: &Connection,
+    ) -> Result<Vec<(Message, i64)>, QueueStoreError> {
+        let mut stmt = conn.prepare(
+            "SELECT id, sender, recipient, message_type, priority, payload,
+                    size_bytes, forwarded_from, next_attempt_at
+             FROM outbox
+             ORDER BY CASE WHEN priority = '\"High\"' THEN 0 ELSE 1 END, queued_at",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let message_type_str: String = row.get(3)?;
+            let priority_str: String = row.get(4)?;
+            let forwarded_json: Option<String> = row.get(7)?;
+            Ok((
+                message_type_str,
+                priority_str,
+                forwarded_json,
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Vec<u8>>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, i64>(8)?,
+            ))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (
+                message_type_str,
+                priority_str,
+                forwarded_json,
+                id,
+                sender,
+                recipient,
+                payload,
+                size_bytes,
+                next_attempt_at,
+            ) = row?;
+            result.push((
+                Message {
+                    id,
+                    sender,
+                    recipient,
+                    message_type: serde_json::from_str(&message_type_str)?,
+                    priority: serde_json::from_str(&priority_str)?,
+                    payload,
+                    size_bytes: size_bytes.max(0) as u64,
+                    forwarded_from: forwarded_json
+                        .map(|value| serde_json::from_str(&value))
+                        .transpose()?,
+                },
+                next_attempt_at,
+            ));
+        }
+        Ok(result)
+    }
+
     /// Приводит очередь к допустимому состоянию (лимиты раздела 5.1):
     /// удаляет самые старые сообщения сверх лимитов, возвращая события.
     fn enforce(&self, conn: &Connection) -> Result<Vec<DropEvent>, QueueStoreError> {
@@ -649,6 +765,41 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AttemptRoute {
+    Ble,
+    WifiDirect,
+    Wss,
+    Gateway,
+}
+
+fn wss_next_attempt(
+    conn: &Connection,
+    message_id: &str,
+) -> Result<Option<i64>, QueueStoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT next_attempt_at FROM route_attempts
+             WHERE message_id = ?1 AND route = 'wss'",
+            params![message_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn available_route(
+    message: &Message,
+    availability: &TransportAvailability,
+) -> Option<AttemptRoute> {
+    match route(message, availability) {
+        Route::Ble if availability.ble => Some(AttemptRoute::Ble),
+        Route::WifiDirect if availability.wifi_direct => Some(AttemptRoute::WifiDirect),
+        Route::Wss if availability.internet_wss => Some(AttemptRoute::Wss),
+        Route::Relay if availability.gateway => Some(AttemptRoute::Gateway),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -936,5 +1087,52 @@ mod tests {
         assert_eq!(outbox.route_attempt_count("m2", "wss").expect("count"), 1);
         assert!(outbox.remove_sent("m2").expect("remove"));
         assert_eq!(outbox.route_attempt_count("m2", "wss").expect("count"), 0);
+    }
+
+    #[test]
+    fn route_aware_scheduler_parks_wss_and_prefers_available_mesh() {
+        let outbox = persistent();
+        outbox.push(&text("m3", "bob", 3)).expect("push");
+        let delay = outbox.record_wss_failure("m3", 10_000).expect("wss fail");
+        let due = 10_000 + delay;
+        let wss_only = TransportAvailability {
+            internet_wss: true,
+            ..Default::default()
+        };
+        assert!(outbox
+            .next_to_send_for_availability(10_001, &wss_only)
+            .expect("peek")
+            .is_none());
+        assert_eq!(
+            outbox
+                .next_retry_at_for_availability(10_001, &wss_only)
+                .expect("wake"),
+            Some(due)
+        );
+        assert!(outbox
+            .next_to_send_for_availability(due, &wss_only)
+            .expect("due")
+            .is_some());
+        // BLE появился раньше WSS-срока и обходит WSS-задержку.
+        let ble_and_wss = TransportAvailability {
+            ble: true,
+            internet_wss: true,
+            ..Default::default()
+        };
+        assert!(outbox
+            .next_to_send_for_availability(10_001, &ble_and_wss)
+            .expect("ble")
+            .is_some());
+        // Без маршрута сообщение parked и не создаёт таймеров.
+        assert!(outbox
+            .next_to_send_for_availability(10_001, &TransportAvailability::default())
+            .expect("parked")
+            .is_none());
+        assert_eq!(
+            outbox
+                .next_retry_at_for_availability(10_001, &TransportAvailability::default())
+                .expect("no wake"),
+            None
+        );
     }
 }
