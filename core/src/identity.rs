@@ -671,12 +671,10 @@ mod tests {
         let classical = derive_shared_secret(&alice.secret_key, &bob.public_key).expect("ecdh");
         let pq = vec![0x5au8; KEY_LEN];
 
-        let key_ab =
-            derive_dm_key_hybrid_pair(&classical, &pq, &alice.public_key, &bob.public_key)
-                .expect("key ab");
-        let key_ba =
-            derive_dm_key_hybrid_pair(&classical, &pq, &bob.public_key, &alice.public_key)
-                .expect("key ba");
+        let key_ab = derive_dm_key_hybrid_pair(&classical, &pq, &alice.public_key, &bob.public_key)
+            .expect("key ab");
+        let key_ba = derive_dm_key_hybrid_pair(&classical, &pq, &bob.public_key, &alice.public_key)
+            .expect("key ba");
         assert_eq!(key_ab, key_ba);
         assert_eq!(key_ab.len(), KEY_LEN);
 
