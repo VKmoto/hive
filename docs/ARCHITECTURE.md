@@ -417,6 +417,13 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   `wss_retry_delay_ms`, `clear_route_attempts` и каскадным удалением при
   удалении outbox-записи. Глобальный mesh-backoff не расходуется WSS-ошибкой;
   интеграция с `drain` будет после появления WSS-клиента.
+- Для будущего релея добавлен challenge-response: устройство подписывает
+  Ed25519+ML‑DSA материал `roy-relay-auth-v1 || len(host) LE16 || host ||
+  server_nonce` (nonce 16–64 байта); сервер проверяет обе подписи по
+  публичным ключам. `relay_topic_id` выводит 128-битный URL-safe topic из
+  SHA‑256 с доменным разделением; релей не видит исходный group_id, а
+  участники одной группы получают одинаковый topic. Проверено Rust-тестами:
+  чужой host/nonce/ключ и испорченная подпись отклоняются.
 - Согласно spec §5.3 и §24 интернет-доставка не сводится к одному серверу:
   предусмотрены совместимый mailbox-релей (Nostr-релей или аналог) и
   GRM-rendezvous-профили: пул Nostr-релеев (подписанные события/NIP-59),
@@ -431,7 +438,7 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WSS-маршрута в `drain`, presence получателя, детекция тихого троттлинга,
   динамический список релеев и fallback-цепочка §14. Аудит Qwen4 подтвердил,
   что `gateway` сейчас жёстко false; `drain` при Route::Wss паркует сообщение.
-- CI на `ed6c3b1` зелёный: Rust fmt/clippy/tests (включая новые тесты
+- CI на `5456037` зелёный: Rust fmt/clippy/tests (включая новые тесты
   `internet.rs`), supply chain, Android unit tests, debug и signed release.
   Живой интернет-канал требует реального релея с валидным публичным
   сертификатом; самоподписанный сертификат или insecure fallback запрещены.
