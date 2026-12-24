@@ -397,11 +397,8 @@ pub fn encrypt_sender_message(
         return Err(SenderKeysError::InvalidKeyLength);
     }
 
-    let encrypted = encrypt_with_sender_key(
-        &input.plaintext,
-        &input.context.message_id,
-        &input.sender_key,
-    )?;
+    let encrypted =
+        encrypt_with_sender_key(&input.plaintext, &input.context.message_id, &input.sender_key)?;
 
     let material = sender_message_material(&input.context, &encrypted);
     let sk = SigningKey::from_bytes(
@@ -473,7 +470,8 @@ pub fn decrypt_sender_message(
             .as_slice()
             .try_into()
             .map_err(|_| SenderKeysError::Crypto("invalid ed25519 public key".into()))?,
-    );
+    )
+    .map_err(|_| SenderKeysError::Crypto("invalid ed25519 public key".into()))?;
     let ed_sig = ed25519_dalek::Signature::try_from(sig_ed)
         .map_err(|_| SenderKeysError::Crypto("invalid ed25519 signature".into()))?;
     vk.verify_strict(&material, &ed_sig)
@@ -876,10 +874,7 @@ mod tests {
                 context: ctx,
                 ..decrypt_input(&f, &packet)
             };
-            assert!(
-                decrypt_sender_message(input).is_err(),
-                "tampered {field} must fail"
-            );
+            assert!(decrypt_sender_message(input).is_err(), "tampered {field} must fail");
         }
         // Подмена epoch.
         let mut ctx = f.context.clone();
