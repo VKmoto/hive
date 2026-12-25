@@ -26,8 +26,10 @@ private val DarkColorScheme = darkColorScheme(
     onSecondary = Color(0xFF243441),
     secondaryContainer = Color(0xFF263A4B),
     onSecondaryContainer = Color(0xFFD9E8F5),
-    tertiary = Color(0xFF78D5A5),
-    onTertiary = Color(0xFF00391F),
+    tertiary = Color(0xFF72DDF2),
+    onTertiary = Color(0xFF003640),
+    tertiaryContainer = Color(0xFF164C5B),
+    onTertiaryContainer = Color(0xFFB8EBF7),
     background = Color(0xFF0C151E),
     onBackground = Color(0xFFE6EDF3),
     surface = Color(0xFF101C27),
@@ -57,8 +59,10 @@ private val LightColorScheme = lightColorScheme(
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFDDE8F3),
     onSecondaryContainer = Color(0xFF1B2833),
-    tertiary = Color(0xFF2C7D56),
+    tertiary = Color(0xFF0C7489),
     onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFB8EBF7),
+    onTertiaryContainer = Color(0xFF003640),
     background = Color(0xFFF4F7FA),
     onBackground = Color(0xFF13212D),
     surface = Color(0xFFFFFFFF),
@@ -124,12 +128,18 @@ private val RoyTypography = Typography(
         lineHeight = 16.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
+        // Метаданные (время, статусы, счётчики) — моноширинный сигнал
+        // лёгкого шифропанка; основной текст остаётся системным sans.
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
+        letterSpacing = 0.15.sp,
     ),
 )
+
+/** Яркий cyan только для технических меток поверх тёмной фотографии. */
+val RoySignalCyan = Color(0xFF8CEBFF)
 
 // Токены отступов (docs/DESIGN.md, раздел 4): кратность 4dp.
 object RoySpacing {

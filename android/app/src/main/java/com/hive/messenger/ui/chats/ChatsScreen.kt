@@ -2,6 +2,7 @@ package com.hive.messenger.ui.chats
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,12 +59,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.Storage
+import com.hive.messenger.ui.theme.RoySignalCyan
 
 /**
  * Элемент единого списка чатов (DESIGN.md §5: «группы + личные диалоги»).
@@ -279,11 +284,17 @@ private fun ChatsTopBar(
                 .padding(start = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.chats_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.chats_signal_overline),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+                Text(
+                    text = stringResource(R.string.chats_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            }
             IconButton(onClick = onToggleSearch) {
                 Icon(
                     imageVector = if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
@@ -355,13 +366,57 @@ private fun EmptyChats(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0x4D0B1622),
-                            Color(0xB30B1622),
-                            Color(0xF20B1622),
+                            Color(0x4D051721),
+                            Color(0xBF061522),
+                            Color(0xF506121A),
                         ),
                     ),
                 ),
         )
+        // Едва заметная техническая сетка поверх фотографии: отсылка к
+        // терминалу/шифрованной сети, не перекрывающая окна и текст.
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 34.dp.toPx()
+            val lineColor = RoySignalCyan.copy(alpha = 0.055f)
+            var x = step / 2f
+            while (x < size.width) {
+                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                x += step
+            }
+            var y = step / 2f
+            while (y < size.height) {
+                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                y += step
+            }
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.welcome_signal_label),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                color = RoySignalCyan,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(RoySignalCyan),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.welcome_transport_label),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                    color = Color.White.copy(alpha = 0.86f),
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -370,6 +425,20 @@ private fun EmptyChats(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Bottom,
         ) {
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(2.dp)
+                    .background(RoySignalCyan),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.welcome_kicker),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.25.sp),
+                color = RoySignalCyan,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.chats_empty_title),
                 style = MaterialTheme.typography.titleLarge,
@@ -410,7 +479,7 @@ private fun EmptyChats(
                     .heightIn(min = 52.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.64f)),
+                border = BorderStroke(1.dp, RoySignalCyan.copy(alpha = 0.64f)),
             ) {
                 Icon(Icons.Filled.QrCodeScanner, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -422,7 +491,10 @@ private fun EmptyChats(
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = stringResource(R.string.chats_welcome_photo_credit),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.SansSerif,
+                    letterSpacing = 0.sp,
+                ),
                 color = Color.White.copy(alpha = 0.80f),
                 textAlign = TextAlign.Center,
             )

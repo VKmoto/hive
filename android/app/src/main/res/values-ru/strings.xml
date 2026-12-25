@@ -10,7 +10,11 @@
     <string name="chats_empty_hint">Чатов пока нет</string>
     <string name="chats_empty_title">Добро пожаловать в Рой</string>
     <string name="chats_empty_description">Создайте группу или присоединитесь к ней по QR-коду.</string>
-    <string name="chats_welcome_photo_credit">Фото: «Дом на Куприна» — Юрий Д.К., CC BY 4.0, Wikimedia Commons; обрезано.</string>
+    <string name="chats_welcome_photo_credit">Фото: «Looking upward at the Yick Cheong Building, 13 June 2019» — Benh LIEU SONG, CC BY-SA 4.0, Wikimedia Commons; обрезано и тонировано.</string>
+    <string name="welcome_signal_label">ROY // SECURE MESH</string>
+    <string name="welcome_transport_label">WSS // TLS</string>
+    <string name="welcome_kicker">ЛОКАЛЬНО // ШИФРОВАНИЕ</string>
+    <string name="chats_signal_overline">ROY // SECURE MESH</string>
     <string name="chats_search">Поиск чатов</string>
     <string name="chats_close_search">Закрыть поиск</string>
     <string name="chats_clear_search">Очистить поиск</string>
