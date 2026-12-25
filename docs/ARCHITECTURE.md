@@ -663,6 +663,13 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   пересылку пользовательского зашифрованного TEXT через relay с Android на
   другой внешний WSS‑клиент; DELIVERY_ACK/второй Android всё ещё не проверены.
   Пробник: `tools/probes/device_topic_subscriber.js`.
+- **Входящий WSS на Android:** тот же внешний Node‑клиент с `--reflect`
+  получил Android‑TEXT `bytes=3532`, опубликовал этот зашифрованный payload
+  обратно в topic и получил `REFLECT_PUBLISHED delivered=1`. Android‑устройство
+  записало `RoyWss: message received bytes=3532`, после расшифровки —
+  `RoyChat: own echo ignored`. Это подтверждает доставку внешнего relay‑кадра
+  до Android и обработку loopback; это собственное эхо, а не валидное
+  сообщение второго участника, поэтому DELIVERY_ACK ещё не проверен.
 - Время в UI форматируется в локальной зоне устройства, а хранится/передаётся
   как Unix epoch seconds (UTC‑момент); разные TZ устройств и relay не меняют
   порядок/ACK. Исправлены старые UTC‑CHMM и зависший `SENDING` после WSS

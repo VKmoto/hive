@@ -6,6 +6,7 @@ const crypto = require("crypto");
 const host = "relay.aikeybot.ru";
 const url = `wss://${host}/roy`;
 const groupId = process.argv[2];
+const reflect = process.argv.includes("--reflect");
 if (!groupId) {
   console.error("usage: node device_topic_subscriber.js <groupId>");
   process.exit(2);
@@ -100,10 +101,29 @@ function unpad(frame) {
       if (decoded.topic !== topic) return;
       const payload = Buffer.from(decoded.payload, "base64");
       console.log("MESSAGE_RECEIVED topic=" + topic + " bytes=" + payload.length);
-      console.log("PAYLOAD_B64=" + decoded.payload);
+      if (!reflect) {
+        console.log("PAYLOAD_B64=" + decoded.payload);
+      }
+      if (reflect) {
+        ws.send(new Uint8Array(pad(JSON.stringify({
+          type: "publish",
+          topic,
+          payload: decoded.payload,
+        }))));
+        stage = "reflect_published";
+        return;
+      }
       clearTimeout(timeout);
       stage = "done";
       ws.close(1000, "received");
+      setTimeout(() => process.exit(0), 120);
+      return;
+    }
+    if (stage === "reflect_published" && decoded.type === "published") {
+      console.log("REFLECT_PUBLISHED delivered=" + decoded.delivered);
+      clearTimeout(timeout);
+      stage = "done";
+      ws.close(1000, "reflected");
       setTimeout(() => process.exit(0), 120);
       return;
     }
