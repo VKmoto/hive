@@ -335,7 +335,8 @@ mod tests {
             .expect("sweep");
         assert_eq!(bytes, 0);
         assert_eq!(entries, 0);
-        assert!(mailbox.fetch(topic, 5_000 + MAILBOX_TTL_MILLIS + 2)
+        assert!(mailbox
+            .fetch(topic, 5_000 + MAILBOX_TTL_MILLIS + 2)
             .expect("fetch after sweep")
             .is_empty());
         let _ = fs::remove_dir_all(root);
