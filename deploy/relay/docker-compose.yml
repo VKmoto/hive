@@ -15,8 +15,11 @@ services:
       - "--behind-reverse-proxy"
       - "--upload-dir"
       - "/data/diagnostics"
+      - "--mailbox-dir"
+      - "/data/mailbox"
     volumes:
       - ./uploads:/data/diagnostics
+      - ./mailbox:/data/mailbox
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
@@ -28,6 +29,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
+
+mod mailbox;
+use mailbox::Mailbox;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TOPICS_PER_CONNECTION: usize = 256;
@@ -153,6 +157,14 @@ impl CommandBudget {
 #[derive(Default)]
 struct Hub {
     clients: HashMap<u64, Client>,
+    mailbox: Option<Arc<Mailbox>>,
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 struct Client {
@@ -388,7 +400,7 @@ fn handle_command(
     bytes: &[u8],
     connection_id: u64,
     hub: &Arc<Mutex<Hub>>,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, String> {
     let plain = unpad_internet_frame(bytes).map_err(|_| "invalid padded frame".to_string())?;
     let command: Command =
         serde_json::from_slice(&plain).map_err(|_| "invalid command JSON".to_string())?;
@@ -396,10 +408,33 @@ fn handle_command(
         "subscribe" => {
             let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
             validate_topic(&topic)?;
-            hub.lock()
+            let newly_subscribed = hub.lock()
                 .map_err(|_| "hub poisoned".to_string())?
                 .subscribe(connection_id, &topic)?;
-            Ok(Some(ack("subscribed", Some(&topic), None)?))
+            let mut frames = vec![ack("subscribed", Some(&topic), None)?];
+            if newly_subscribed {
+                let mailbox = hub
+                    .lock()
+                    .map_err(|_| "hub poisoned".to_string())?
+                    .mailbox
+                    .clone();
+                if let Some(mailbox) = mailbox {
+                    for raw in mailbox.fetch(&topic, now_millis())? {
+                        let payload = STANDARD.encode(raw);
+                        let forwarded = serde_json::to_vec(&ForwardedMessage {
+                            kind: "message",
+                            topic: &topic,
+                            payload: &payload,
+                        })
+                        .map_err(|_| "forward serialization failed".to_string())?;
+                        frames.push(
+                            pad_internet_frame(&forwarded)
+                                .map_err(|_| "forward padding failed".to_string())?,
+                        );
+                    }
+                }
+            }
+            Ok(frames)
         }
         "unsubscribe" => {
             let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
@@ -407,7 +442,7 @@ fn handle_command(
             hub.lock()
                 .map_err(|_| "hub poisoned".to_string())?
                 .unsubscribe(connection_id, &topic);
-            Ok(Some(ack("unsubscribed", Some(&topic), None)?))
+            Ok(vec![ack("unsubscribed", Some(&topic), None)?])
         }
         "publish" => {
             let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
@@ -418,6 +453,14 @@ fn handle_command(
             let raw = b64decode(&payload)?;
             if raw.is_empty() || raw.len() > 196_608 {
                 return Err("relay payload size out of bounds".to_string());
+            }
+            let mailbox = hub
+                .lock()
+                .map_err(|_| "hub poisoned".to_string())?
+                .mailbox
+                .clone();
+            if let Some(mailbox) = mailbox {
+                mailbox.put(&topic, &raw, now_millis())?;
             }
             let forwarded = serde_json::to_vec(&ForwardedMessage {
                 kind: "message",
@@ -432,7 +475,7 @@ fn handle_command(
                 &topic,
                 frame,
             );
-            Ok(Some(ack("published", Some(&topic), Some(delivered))?))
+            Ok(vec![ack("published", Some(&topic), Some(delivered))?])
         }
         "ping" => {
             let nonce = command.nonce.ok_or_else(|| "nonce missing".to_string())?;
@@ -447,9 +490,7 @@ fn handle_command(
                 "nonce": nonce,
             }))
             .map_err(|_| "pong serialization failed".to_string())?;
-            Ok(Some(
-                pad_internet_frame(&pong).map_err(|_| "pong padding failed".to_string())?,
-            ))
+            Ok(vec![pad_internet_frame(&pong).map_err(|_| "pong padding failed".to_string())?])
         }
         _ => Err("unknown command".to_string()),
     }
@@ -780,12 +821,18 @@ async fn handle_connection(
                             break;
                         }
                         match handle_command(&bytes, connection_id, &hub) {
-                            Ok(Some(frame)) => {
-                                if write.send(Message::Binary(frame.into())).await.is_err() {
+                            Ok(frames) => {
+                                let mut write_failed = false;
+                                for frame in frames {
+                                    if write.send(Message::Binary(frame.into())).await.is_err() {
+                                        write_failed = true;
+                                        break;
+                                    }
+                                }
+                                if write_failed {
                                     break;
                                 }
                             }
-                            Ok(None) => {}
                             Err(reason) => {
                                 if let Some(frame) = error_frame(&reason) {
                                     let _ = write.send(Message::Binary(frame.into())).await;
@@ -827,12 +874,13 @@ fn listen_address(value: &str, behind_reverse_proxy: bool) -> Result<SocketAddr,
     Ok(parsed)
 }
 
-fn parse_args() -> Result<(String, SocketAddr, PathBuf), String> {
+fn parse_args() -> Result<(String, SocketAddr, PathBuf, PathBuf), String> {
     let mut args = env::args().skip(1);
     let mut host: Option<String> = None;
     let mut listen = "127.0.0.1:8787".to_string();
     let mut behind_reverse_proxy = false;
     let mut upload_dir = PathBuf::from("/data/diagnostics");
+    let mut mailbox_dir = PathBuf::from("/data/mailbox");
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--host" => host = args.next(),
@@ -848,17 +896,23 @@ fn parse_args() -> Result<(String, SocketAddr, PathBuf), String> {
                         .ok_or_else(|| "--upload-dir requires a path".to_string())?,
                 )
             }
+            "--mailbox-dir" => {
+                mailbox_dir = PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| "--mailbox-dir requires a path".to_string())?,
+                )
+            }
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
     let host = host.ok_or_else(|| "--host <public-relay-hostname> is required".to_string())?;
     let listen = listen_address(&listen, behind_reverse_proxy)?;
-    Ok((host, listen, upload_dir))
+    Ok((host, listen, upload_dir, mailbox_dir))
 }
 
 #[tokio::main]
 async fn main() {
-    let (host, listen, upload_dir) = match parse_args() {
+    let (host, listen, upload_dir, mailbox_dir) = match parse_args() {
         Ok(value) => value,
         Err(reason) => {
             eprintln!("roy-relay: {reason}");
@@ -877,7 +931,17 @@ async fn main() {
     };
     println!("roy-relay listening on {listen} for public host {host}");
     let host = Arc::new(host);
-    let hub = Arc::new(Mutex::new(Hub::default()));
+    let mailbox = match Mailbox::open(mailbox_dir.clone()) {
+        Ok(mailbox) => Some(Arc::new(mailbox)),
+        Err(error) => {
+            eprintln!("roy-relay: mailbox dir {mailbox_dir:?} not ready: {error}");
+            None
+        }
+    };
+    let hub = Arc::new(Mutex::new(Hub {
+        mailbox,
+        ..Hub::default()
+    }));
     let next_id = Arc::new(AtomicU64::new(1));
     let uploads = Arc::new(Mutex::new(UploadState::default()));
     let upload_dir = Arc::new(upload_dir);
@@ -1254,5 +1318,60 @@ mod tests {
         assert_eq!(fs::read_to_string(stored[0].path()).expect("log"), log);
         server.await.expect("server task");
         let _ = fs::remove_dir_all(upload_dir.as_ref());
+    }
+
+    #[test]
+    fn published_blob_is_replayed_to_new_subscriber() {
+        use crate::mailbox::Mailbox;
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("roy-mailbox-replay-{unique}"));
+        let mailbox = Arc::new(Mailbox::open(dir.clone()).expect("mailbox"));
+        let hub = Arc::new(Mutex::new(Hub {
+            mailbox: Some(Arc::clone(&mailbox)),
+            ..Hub::default()
+        }));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hub.lock().expect("hub").add_client(1, tx);
+        let topic = "AAAAAAAAAAAAAAAAAAAAAA";
+        let opaque = vec![1_u8, 2, 3, 4];
+        let payload = STANDARD.encode(&opaque);
+        let publish = pad_internet_frame(
+            serde_json::to_string(&serde_json::json!({
+                "type": "publish", "topic": topic, "payload": payload,
+            }))
+            .expect("json")
+            .as_bytes(),
+        )
+        .expect("pad publish");
+        let published = handle_command(&publish, 1, &hub).expect("publish");
+        let ack: serde_json::Value =
+            serde_json::from_slice(&unpad_internet_frame(&published[0]).expect("unpad ack"))
+                .expect("ack json");
+        assert_eq!(ack["type"], "published");
+        assert_eq!(ack["delivered"], 0);
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hub.lock().expect("hub").add_client(2, tx);
+        let subscribe = pad_internet_frame(
+            serde_json::to_string(&serde_json::json!({
+                "type": "subscribe", "topic": topic,
+            }))
+            .expect("json")
+            .as_bytes(),
+        )
+        .expect("pad subscribe");
+        let frames = handle_command(&subscribe, 2, &hub).expect("subscribe");
+        assert_eq!(frames.len(), 2, "ack + replayed blob");
+        let replayed: serde_json::Value =
+            serde_json::from_slice(&unpad_internet_frame(&frames[1]).expect("unpad replay"))
+                .expect("forward json");
+        assert_eq!(replayed["type"], "message");
+        assert_eq!(replayed["topic"], topic);
+        assert_eq!(replayed["payload"], payload);
+        let _ = fs::remove_dir_all(dir);
     }
 }
