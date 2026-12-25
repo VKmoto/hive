@@ -99,3 +99,9 @@ Infinix X6837 A; копия для второго телефона лежит в
   развёрнут на VPS, телефон отключён; gateway-роль и автоматический маршрут
   Relay/mailbox, отчёт истечения TTL от relay, репликация mailbox, courier,
   клиентский аудит chunked handoff — ещё не реализованы.
+- Позже в этапе 6: chunked `published` ack агрегируются FIFO-батчем по всем
+  chunks и привязываются к `message.id`; mailbox handoff включён и для
+  chunked. Живая аутентифицированная WSS-сессия автоматически выставляет
+  `gateway=true`; `Route.Relay` (видео без Wi-Fi Direct) идёт через тот же
+  защищённый chunked WSS/mailbox, ручного тумблера нет. Остаётся
+  TTL-отчёт relay, репликация/courier и production/device-приёмка.
