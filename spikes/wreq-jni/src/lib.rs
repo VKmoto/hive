@@ -170,3 +170,45 @@ fn response_string(env: &mut JNIEnv, value: String) -> jstring {
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())
 }
+
+/// Kotlin: `WreqNative.fingerprint()`. Возвращает компактную строку с
+/// фактически отправленными JA4/Peetprint и User-Agent для диагностики.
+#[no_mangle]
+pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_fingerprint(
+    mut env: JNIEnv,
+    _this: JObject,
+) -> jstring {
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("build tokio runtime")
+        .and_then(|runtime| {
+            runtime.block_on(async {
+                let client = wreq::Client::builder()
+                    .emulation(Emulation::Chrome149)
+                    .build()
+                    .context("build fingerprint client")?;
+                let response = client
+                    .get("https://tls.peet.ws/api/all")
+                    .send()
+                    .await
+                    .context("fingerprint request")?;
+                if !response.status().is_success() {
+                    bail!("fingerprint HTTP status {}", response.status());
+                }
+                let body = response.text().await.context("fingerprint body")?;
+                let value: Value =
+                    serde_json::from_str(&body).context("fingerprint response JSON")?;
+                let tls = &value["tls"];
+                Ok(format!(
+                    "HTTP={} JA4={} PEETPRINT={} UA={}",
+                    value["http_version"], tls["ja4"], tls["peetprint_hash"], value["user_agent"]
+                ))
+            })
+        });
+    let response = match result {
+        Ok(value) => value,
+        Err(error) => format!("ERR: {error:#}"),
+    };
+    response_string(&mut env, response)
+}

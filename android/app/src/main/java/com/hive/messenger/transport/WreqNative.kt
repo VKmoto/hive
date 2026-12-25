@@ -15,4 +15,7 @@ object WreqNative {
 
     /** Блокирующий probe; вызывать только из фонового потока. */
     external fun probe(host: String): String
+
+    /** Блокирующее измерение TLS-отпечатка; только фоновый поток. */
+    external fun fingerprint(): String
 }
