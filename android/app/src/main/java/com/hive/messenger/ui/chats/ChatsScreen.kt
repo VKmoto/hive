@@ -1,29 +1,47 @@
 package com.hive.messenger.ui.chats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -110,12 +132,13 @@ fun rememberChatsState(
 }
 
 /**
- * Экран списка чатов в стиле Telegram (DESIGN.md §5): круглые аватары
- * 56dp с цветом по id, название, время последнего сообщения, счётчик
- * сообщений. Клик по групповому чату открывает
+ * Экран списка чатов в духе Telegram (docs/DESIGN_RESEARCH.md): компактная
+ * шапка, поиск, плоские строки с круглым аватаром, FAB «новое действие» и
+ * содержательное пустое состояние. Клик по групповому чату открывает
  * [com.hive.messenger.ui.chat.ChatScreen]; клик по DM-партнёру открывает
  * [com.hive.messenger.ui.dm.DmScreen].
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(
     state: ChatsState,
@@ -126,104 +149,391 @@ fun ChatsScreen(
     onOpenSettings: () -> Unit,
 ) {
     val items = state.items.value
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.chats_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        Icons.Filled.Settings,
-                        contentDescription = stringResource(R.string.settings_title),
-                    )
-                }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var showActions by remember { mutableStateOf(false) }
+    val normalizedQuery = query.trim()
+    val filteredItems = remember(items, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) {
+            items
+        } else {
+            items.filter { item ->
+                itemTitle(item).contains(normalizedQuery, ignoreCase = true)
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onJoinGroup,
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            ChatsTopBar(
+                searchOpen = searchOpen,
+                query = query,
+                onQueryChange = { query = it },
+                onToggleSearch = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) query = ""
+                },
+                onOpenSettings = onOpenSettings,
+            )
+
+            when {
+                items.isEmpty() -> EmptyChats(
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = stringResource(R.string.join_group_button),
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Button(
-                    onClick = onCreateGroup,
+                    onCreateGroup = onCreateGroup,
+                    onJoinGroup = onJoinGroup,
+                )
+
+                filteredItems.isEmpty() -> EmptySearch(
                     modifier = Modifier.weight(1f),
+                    onClear = { query = "" },
+                )
+
+                else -> LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 88.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.create_group_button),
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    items(
+                        items = filteredItems,
+                        key = { item ->
+                            when (item) {
+                                is ChatItem.GroupChat -> "group:${item.chatId}"
+                                is ChatItem.DmPeer -> "dm:${item.peerId}"
+                            }
+                        },
+                    ) { item ->
+                        when (item) {
+                            is ChatItem.GroupChat -> ChatRow(
+                                title = item.chatId,
+                                messageCount = item.messageCount,
+                                lastMessageAt = item.lastMessageAt,
+                                onClick = { onOpenChat(item.chatId) },
+                            )
+                            is ChatItem.DmPeer -> ChatRow(
+                                title = item.peerId,
+                                messageCount = item.messageCount,
+                                lastMessageAt = item.lastMessageAt,
+                                onClick = { onOpenDm(item.peerId) },
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        if (items.isEmpty()) {
-            Column(
+        if (items.isNotEmpty()) {
+            FloatingActionButton(
+                onClick = { showActions = true },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = CircleShape,
             ) {
-                Text(
-                    text = stringResource(R.string.chats_empty_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.chats_new_action),
                 )
             }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                items(items, key = { item ->
-                    when (item) {
-                        is ChatItem.GroupChat -> "group:${item.chatId}"
-                        is ChatItem.DmPeer -> "dm:${item.peerId}"
-                    }
-                }) { item ->
-                    when (item) {
-                        is ChatItem.GroupChat -> ChatRow(
-                            title = item.chatId,
-                            messageCount = item.messageCount,
-                            lastMessageAt = item.lastMessageAt,
-                            onClick = { onOpenChat(item.chatId) },
-                        )
-                        is ChatItem.DmPeer -> ChatRow(
-                            title = item.peerId,
-                            messageCount = item.messageCount,
-                            lastMessageAt = item.lastMessageAt,
-                            onClick = { onOpenDm(item.peerId) },
-                        )
-                    }
-                }
+        }
+
+        if (showActions) {
+            ModalBottomSheet(onDismissRequest = { showActions = false }) {
+                NewChatActions(
+                    onCreateGroup = {
+                        showActions = false
+                        onCreateGroup()
+                    },
+                    onJoinGroup = {
+                        showActions = false
+                        onJoinGroup()
+                    },
+                    onDismiss = { showActions = false },
+                )
             }
         }
     }
 }
 
+@Composable
+private fun ChatsTopBar(
+    searchOpen: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onToggleSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(start = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.chats_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onToggleSearch) {
+                Icon(
+                    imageVector = if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                    contentDescription = stringResource(
+                        if (searchOpen) R.string.chats_close_search else R.string.chats_search,
+                    ),
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(R.string.settings_title),
+                )
+            }
+        }
+        if (searchOpen) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                placeholder = { Text(stringResource(R.string.chats_search_placeholder)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                    )
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.chats_clear_search),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyChats(
+    modifier: Modifier,
+    onCreateGroup: () -> Unit,
+    onJoinGroup: () -> Unit,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.welcome_city),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Тёмный scrim поверх фотографии: белый текст читается и в light, и в
+        // dark теме, а нижняя часть плавно переходит в поверхность приложения.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0x4D0B1622),
+                            Color(0xB30B1622),
+                            Color(0xF20B1622),
+                        ),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(horizontal = 32.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            Text(
+                text = stringResource(R.string.chats_empty_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.chats_empty_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.88f),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onCreateGroup,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Icon(Icons.Filled.GroupAdd, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.create_group_button),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onJoinGroup,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.64f)),
+            ) {
+                Icon(Icons.Filled.QrCodeScanner, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.join_group_button),
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = stringResource(R.string.chats_welcome_photo_credit),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.80f),
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptySearch(modifier: Modifier, onClear: () -> Unit) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.chats_no_results_title),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.chats_no_results_description),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = onClear) {
+            Text(stringResource(R.string.chats_clear_search))
+        }
+    }
+}
+
+@Composable
+private fun NewChatActions(
+    onCreateGroup: () -> Unit,
+    onJoinGroup: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(bottom = 12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.chats_new_sheet_title),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        )
+        NewChatAction(
+            icon = Icons.Filled.GroupAdd,
+            label = stringResource(R.string.create_group_button),
+            onClick = onCreateGroup,
+        )
+        NewChatAction(
+            icon = Icons.Filled.QrCodeScanner,
+            label = stringResource(R.string.join_group_button),
+            onClick = onJoinGroup,
+        )
+        TextButton(
+            onClick = onDismiss,
+            modifier = Modifier
+                .align(Alignment.End)
+                .padding(end = 16.dp),
+        ) {
+            Text(stringResource(R.string.chats_cancel))
+        }
+    }
+}
+
+@Composable
+private fun NewChatAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+}
+
 /**
- * Строка чата в стиле Telegram: круглый аватар 56dp (цвет по id) +
- * название + время последнего сообщения + счётчик сообщений. Разделитель
- * между строками вместо карточек.
+ * Строка чата в духе Telegram: круглый аватар 52dp (цвет по id), название и
+ * время в первой строке, краткая сводка во второй. Разделитель начинается
+ * после аватара, а не от края экрана.
  */
 @Composable
 private fun ChatRow(
@@ -236,74 +546,86 @@ private fun ChatRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 72.dp)
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Круглый аватар 56dp с цветом по id (детерминированный цвет).
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(52.dp)
                     .clip(CircleShape)
                     .background(avatarColor(title)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = title.take(1).uppercase(),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.chat_message_count, messageCount.toInt()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = formatTime(lastMessageAt),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.chat_message_count, messageCount.toInt()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         HorizontalDivider(
-            modifier = Modifier.padding(start = 84.dp),
+            modifier = Modifier.padding(start = 80.dp),
             thickness = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant,
         )
     }
 }
 
+private fun itemTitle(item: ChatItem): String = when (item) {
+    is ChatItem.GroupChat -> item.chatId
+    is ChatItem.DmPeer -> item.peerId
+}
+
 /**
- * Детерминированный цвет аватара по идентификатору (Telegram-стиль):
- * один и тот же чат всегда один и тот же цвет. Палитра из 8 Telegram-цветов.
+ * Детерминированный цвет аватара по идентификатору: один и тот же чат всегда
+ * один и тот же цвет. Палитра затемнена, чтобы белая буква имела достаточный
+ * контраст; это не копия фирменных ассетов Telegram.
  */
 private fun avatarColor(id: String): Color {
     val palette = listOf(
-        Color(0xFFE17076), // красный
-        Color(0xFFEE7AA2), // розовый
-        Color(0xFFF5A65B), // оранжевый
-        Color(0xFF7BC862), // зелёный
-        Color(0xFF6CC5D6), // голубой
-        Color(0xFF768ED6), // синий
-        Color(0xFFA695E7), // фиолетовый
-        Color(0xFFEFC75D), // жёлтый
+        Color(0xFFB64C57),
+        Color(0xFFAE4B7A),
+        Color(0xFFB36A24),
+        Color(0xFF3F7C45),
+        Color(0xFF2D7488),
+        Color(0xFF4764A8),
+        Color(0xFF6A58AA),
+        Color(0xFF8B6B1B),
     )
     val index = (id.hashCode().toLong() and 0x7FFF) % palette.size
     return palette[index.toInt()]
