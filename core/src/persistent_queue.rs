@@ -941,7 +941,10 @@ mod tests {
             .mark_handed_to_mailbox("m1", expires)
             .expect("handed to mailbox");
         assert_eq!(outbox.mailbox_expires_at("m1").expect("expiry"), expires);
-        assert!(outbox.next_to_send_at(expires - 1).expect("waiting").is_none());
+        assert!(outbox
+            .next_to_send_at(expires - 1)
+            .expect("waiting")
+            .is_none());
         assert!(outbox.next_to_send_at(expires).expect("expired").is_some());
         assert_eq!(outbox.mailbox_expires_at("missing").expect("missing"), 0);
     }
