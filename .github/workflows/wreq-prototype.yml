@@ -31,6 +31,9 @@ jobs:
   android-probe:
     name: wreq Android arm64 cross-build
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: spikes/wreq-prototype
     steps:
       - uses: actions/checkout@v7
       - name: Setup NDK
@@ -50,10 +53,10 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a -p 26 build --manifest-path spikes/wreq-prototype/Cargo.toml --release --bin wreq-prototype
+          cargo ndk -t arm64-v8a -p 26 build --release --bin wreq-prototype
       - name: Verify Android binary
         run: |
-          BIN=spikes/wreq-prototype/target/aarch64-linux-android/release/wreq-prototype
+          BIN=target/aarch64-linux-android/release/wreq-prototype
           test -f "$BIN"
           file "$BIN"
           ls -lh "$BIN"
