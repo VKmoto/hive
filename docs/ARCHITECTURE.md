@@ -613,6 +613,54 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   интернет-доставку через relay на боевом домене; Android-клиент в этом
   тесте не участвовал.
 
+### 5.8 Фактическая проверка Android на Infinix X6837 (2026-12-25)
+
+- После чистой установки обнаружены и исправлены реальные device‑дефекты:
+  1. `Cipher.getInstance("AES/GCM/NoPadding", "AndroidKeyStore")` на Infinix
+     бросал `NoSuchAlgorithmException`: AndroidKeyStore даёт неизвлекаемый
+     ключ, но Cipher реализует системный JCE. Переход на провайдер по
+     умолчанию (fix `ddb3618`) создал identity. До этого `identityKeyPair`
+     был null, поэтому WSS не стартовал и кнопка отправки диагностики была
+     скрыта (она намеренно требует ключ подписи).
+  2. Четыре независимых LaunchedEffect одновременно запрашивали
+     BLE/Wi‑Fi/микрофон/камеру; Android отклонял часть запросов
+     (`Can request only one set of permissions at a time`). Теперь один
+     `RequestMultiplePermissions`, а камера дозапрашивается по нажатию
+     «Войти по QR» (fix `31ea734`/`b7a6bf7`). Нажатие открывает экран
+     «Наведите камеру на QR‑код», Camera2 переходит в `OPEN`.
+  3. Wi‑Fi Direct DNS‑SD после выдачи разрешений показывает
+     `Local Roy service advertised`, `service request added`,
+     `discovery started` (с `_roy` и читаемыми reason names). Раньше при
+     невыданных разрешениях был generic `ERROR=0`; это не доказывает
+     соединение с другим устройством.
+- **WSS Android на устройстве:** после исправления identity журнал
+  `roy-diagnostics.log` показал: `RoyWss connecting host=relay.aikeybot.ru
+  port=443`, `TLS/WebSocket established`, `auth sent`, `authenticated`,
+  `subscribe sent`, `subscription acknowledged`, `publish queued bytes=16384
+  jitter=…`, `transport accepted`, `publish acknowledged`, затем
+  `heartbeat sent`/`heartbeat acknowledged`. Это реальный OkHttp TLS с
+  системным CA, challenge Ed25519+ML-DSA, padded кадры и relay на публичном
+  домене. Не проверена доставка именно между двумя Android‑устройствами
+  с ACK‑подтверждением (два внешних Node‑клиента проверены ранее).
+- **Диагностика с Android:** кнопка «Отправить диагностику» появилась после
+  создания identity; нажатие показало `Отправлено, ID: 35b3a2bd409b…`.
+  На сервере найден файл `log-…-35b3a2bd409b….log` размером 2083 байта,
+  mode `600`, UID 10001. После проверки тестовый файл удалён.
+- **Ручной выбор транспорта (commit `4d9c6ba`):** в Chats/Chat/DM добавлен
+  селектор AUTO/MESH/INTERNET с живыми точками: Mesh = BLE или Wi‑Fi Direct
+  `isRunning()`, Internet = WSS `started && authenticated`. Выбор хранится
+  в SharedPreferences (`transport_mode`, default AUTO) и маскирует
+  недоступные маршруты в ChatState: MESH исключает WSS, INTERNET исключает
+  mesh. Проверено на устройстве: после перезапуска с сохранённым MESH WSS
+  подключился/auth прошёл, но исходящее не публиковалось; нажатие INTERNET
+  сразу дало `drain → send transport=wss → publish acknowledged`. После
+  проверки устройство возвращено в AUTO. Это реальное управление
+  маршрутизацией, а не декоративный индикатор.
+- Визуальная итерация: `199a2c6`/`13f99bc`/`4d9c6ba` — фон Monster Building
+  (Yick Cheong, Hong Kong), холодный градиент, тонкая cyan‑сетка, mono
+  метаданные и подписи. Фото/атрибуция в `docs/ASSET_CREDITS.md`.
+  Скриншоты: `roy-artifacts/device-roy-4d9c6ba-transport.png` и др.
+
 ## 6. Открытые вопросы
 
 - ~~Связка ядро ↔ клиент: uniffi (UDL) + cargo-ndk, генерация Kotlin-биндингов в CI — подход по spec §2.2; требует настройки Gradle/CI.~~ **Решено**: uniffi proc-macros + rust-android-gradle, генерация биндингов при сборке (см. §2.1).
