@@ -81,6 +81,7 @@ class WssTransport(
     private var pendingPingNonce: String? = null
 
     private var onMessageReceived: ((ByteArray) -> Unit)? = null
+    private var onPublishAcknowledged: ((Boolean) -> Unit)? = null
     private var onStartSuccess: (() -> Unit)? = null
     private var onStartError: ((Exception) -> Unit)? = null
     private val desiredTopics = linkedSetOf<String>()
@@ -88,6 +89,10 @@ class WssTransport(
 
     override fun setOnMessageReceived(handler: (ByteArray) -> Unit) {
         onMessageReceived = handler
+    }
+
+    override fun setOnPublishAcknowledged(handler: ((Boolean) -> Unit)?) {
+        onPublishAcknowledged = handler
     }
 
     /** Topics текущего открытого чата и личного DM-адреса этого устройства. */
@@ -507,7 +512,15 @@ class WssTransport(
                     }
                 }
                 "subscribed", "unsubscribed" -> DiagLog.d(TAG, "subscription acknowledged")
-                "published" -> DiagLog.d(TAG, "publish acknowledged")
+                "published" -> {
+                    val mailboxStored = obj.optBoolean("mailbox", false)
+                    DiagLog.d(
+                        TAG,
+                        if (mailboxStored) "publish acknowledged; mailbox accepted"
+                        else "publish acknowledged",
+                    )
+                    mainHandler.post { onPublishAcknowledged?.invoke(mailboxStored) }
+                }
                 "pong" -> {
                     val nonce = obj.optString("nonce")
                     if (nonce.isNotEmpty() && nonce == pendingPingNonce) {

@@ -180,6 +180,7 @@ import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
 import com.hive.messenger.transport.TransportMode
 import com.hive.messenger.transport.effectiveAvailability
+import com.hive.messenger.transport.MAX_WSS_PUBLISH_PAYLOAD_BYTES
 import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
@@ -256,6 +257,33 @@ class ChatState(
     private val transportRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val transportCallbackHandler =
         android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile
+    private var awaitingWssMailboxId: String? = null
+
+    init {
+        wssTransport?.setOnPublishAcknowledged { mailboxStored ->
+            onWssPublishAcknowledged(mailboxStored)
+        }
+    }
+
+    private fun onWssPublishAcknowledged(mailboxStored: Boolean) {
+        val id = awaitingWssMailboxId ?: return
+        awaitingWssMailboxId = null
+        if (!mailboxStored) return
+        val now = System.currentTimeMillis() / 1000
+        val expires = now + 72 * 60 * 60
+        try {
+            outbox.markHandedToMailbox(id, expires.toULong())
+        } catch (_: Exception) {
+            return
+        }
+        transportCallbackHandler.removeCallbacksAndMessages(null)
+        transportRetryScheduled.set(false)
+        transportSendInFlight.set(false)
+        awaitingWssMailboxId = null
+        DiagLog.i("RoyChat", "handed_to_mailbox id=${id.take(8)} ttl=72h")
+        scheduleTransportRetry((expires - now).toLong())
+    }
 
     private fun scheduleTransportRetry(delaySeconds: Long) {
         if (delaySeconds <= 0 || !transportRetryScheduled.compareAndSet(false, true)) return
@@ -1263,6 +1291,29 @@ class ChatState(
                 }
                 return
             }
+            val mailboxExpiresAt = try {
+                outbox.mailboxExpiresAt(message.id)
+            } catch (_: Exception) {
+                0uL
+            }
+            if (mailboxExpiresAt > 0uL) {
+                val now = System.currentTimeMillis() / 1000
+                if (now.toULong() < mailboxExpiresAt) {
+                    DiagLog.d("RoyChat", "mailbox wait id=${message.id.take(8)}")
+                    scheduleTransportRetry(
+                        (mailboxExpiresAt - now.toULong()).toLong().coerceAtLeast(1L)
+                    )
+                    return
+                }
+                try {
+                    outbox.removeSent(message.id)
+                } catch (_: Exception) {
+                }
+                markUndelivered(message.id)
+                DiagLog.w("RoyChat", "mailbox expired undelivered id=${message.id.take(8)}")
+                transportCallbackHandler.post { drain() }
+                return
+            }
             DiagLog.d(
                 "RoyChat",
                 "drain id=${message.id.take(8)} type=${message.messageType} " +
@@ -1334,6 +1385,14 @@ class ChatState(
                 "send id=${message.id.take(8)} type=${message.messageType} " +
                     "transport=${target.id} ackRequired=$awaitingAck bytes=${encoded.size}",
             )
+            awaitingWssMailboxId = if (
+                target.id == "wss" && awaitingAck &&
+                encoded.size <= MAX_WSS_PUBLISH_PAYLOAD_BYTES
+            ) {
+                message.id
+            } else {
+                null
+            }
             try {
                 target.send(
                     encoded,

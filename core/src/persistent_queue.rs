@@ -344,6 +344,34 @@ impl PersistentOutbox {
         Ok(delay)
     }
 
+    /// Relay подтвердил durable-принятие: больше не отправлять сообщение,
+    /// а ждать end-to-end ACK либо истечения срока mailbox.
+    pub fn mark_handed_to_mailbox(
+        &self,
+        message_id: &str,
+        expires_at_unix: u64,
+    ) -> Result<(), QueueStoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE outbox SET mailbox_expires_at = ?1, next_attempt_at = ?1 WHERE id = ?2",
+            params![expires_at_unix as i64, message_id],
+        )?;
+        Ok(())
+    }
+
+    /// 0 — сообщение не передавалось в mailbox; иначе Unix-время истечения.
+    pub fn mailbox_expires_at(&self, message_id: &str) -> Result<u64, QueueStoreError> {
+        let conn = self.lock()?;
+        let value: Option<i64> = conn
+            .query_row(
+                "SELECT mailbox_expires_at FROM outbox WHERE id = ?1",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.unwrap_or(0).max(0) as u64)
+    }
+
     /// Транспорт принял сообщение, но DeliveryAck ещё не получен: сохраняет
     /// отдельный, более мягкий экспоненциальный таймаут ожидания ACK —
     /// 5, 10, 20, 40, 80, 160, затем 300 секунд. Счётчик ожидания ACK
@@ -488,6 +516,7 @@ impl PersistentOutbox {
                 queued_at INTEGER NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 ack_attempts INTEGER NOT NULL DEFAULT 0,
+                mailbox_expires_at INTEGER NOT NULL DEFAULT 0,
                 next_attempt_at INTEGER NOT NULL DEFAULT 0,
                 is_user_content INTEGER NOT NULL DEFAULT 0
              )",
@@ -497,6 +526,7 @@ impl PersistentOutbox {
         for column in [
             "attempt_count INTEGER NOT NULL DEFAULT 0",
             "ack_attempts INTEGER NOT NULL DEFAULT 0",
+            "mailbox_expires_at INTEGER NOT NULL DEFAULT 0",
             "next_attempt_at INTEGER NOT NULL DEFAULT 0",
             "is_user_content INTEGER NOT NULL DEFAULT 0",
         ] {
@@ -900,6 +930,20 @@ mod tests {
         // Успешная доставка удаляет запись; таймаут после неё — no-op.
         assert!(outbox.remove_sent("m1").expect("remove"));
         assert_eq!(outbox.record_ack_timeout("m1", now).expect("gone"), 0);
+    }
+
+    #[test]
+    fn mailbox_handoff_waits_until_expiry_without_resubmit() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        let expires = 1_000_u64 + 72 * 60 * 60;
+        outbox
+            .mark_handed_to_mailbox("m1", expires)
+            .expect("handed to mailbox");
+        assert_eq!(outbox.mailbox_expires_at("m1").expect("expiry"), expires);
+        assert!(outbox.next_to_send_at(expires - 1).expect("waiting").is_none());
+        assert!(outbox.next_to_send_at(expires).expect("expired").is_some());
+        assert_eq!(outbox.mailbox_expires_at("missing").expect("missing"), 0);
     }
 
     #[test]
