@@ -14,6 +14,15 @@
     <string name="welcome_transport_label">WSS // TLS</string>
     <string name="welcome_kicker">ЛОКАЛЬНО // ШИФРОВАНИЕ</string>
     <string name="chats_signal_overline">ROY // SECURE MESH</string>
+    <string name="transport_mode_auto">АВТО</string>
+    <string name="transport_mode_mesh">MESH</string>
+    <string name="transport_mode_internet">ИНТЕРНЕТ</string>
+    <string name="transport_available">Транспорт доступен</string>
+    <string name="transport_unavailable">Нет доступного транспорта</string>
+    <string name="transport_mesh_available">Mesh доступен</string>
+    <string name="transport_mesh_unavailable">Mesh недоступен</string>
+    <string name="transport_internet_available">Интернет доступен</string>
+    <string name="transport_internet_unavailable">Интернет недоступен</string>
     <string name="chats_search">Поиск чатов</string>
     <string name="chats_close_search">Закрыть поиск</string>
     <string name="chats_clear_search">Очистить поиск</string>

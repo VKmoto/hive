@@ -67,6 +67,9 @@ import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.Storage
+import com.hive.messenger.transport.TransportMode
+import com.hive.messenger.transport.TransportStatus
+import com.hive.messenger.ui.components.TransportModeSelector
 import com.hive.messenger.ui.theme.RoySignalCyan
 
 /**
@@ -152,6 +155,9 @@ fun ChatsScreen(
     onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
     onOpenSettings: () -> Unit,
+    selectedTransport: TransportMode = TransportMode.AUTO,
+    transportStatus: TransportStatus = TransportStatus(false, false),
+    onSelectTransportMode: (TransportMode) -> Unit = {},
 ) {
     val items = state.items.value
     var searchOpen by remember { mutableStateOf(false) }
@@ -179,6 +185,11 @@ fun ChatsScreen(
                     if (!searchOpen) query = ""
                 },
                 onOpenSettings = onOpenSettings,
+            )
+            TransportModeSelector(
+                selected = selectedTransport,
+                status = transportStatus,
+                onSelect = onSelectTransportMode,
             )
 
             when {

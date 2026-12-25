@@ -82,6 +82,8 @@ import com.hive.messenger.transport.BleFraming
 import com.hive.messenger.transport.BleTransport
 import com.hive.messenger.transport.WifiDirectTransport
 import com.hive.messenger.transport.WssTransport
+import com.hive.messenger.transport.TransportMode
+import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.diagnostics.DiagnosticsLog
 import com.hive.messenger.diagnostics.DiagLog
 import com.hive.messenger.core.relayTopicId
@@ -133,6 +135,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RoyApp() {
     val context = LocalContext.current
+    val preferences = remember {
+        context.getSharedPreferences("roy_preferences", android.content.Context.MODE_PRIVATE)
+    }
+    var transportMode by remember {
+        mutableStateOf(
+            runCatching {
+                TransportMode.valueOf(
+                    preferences.getString("transport_mode", TransportMode.AUTO.name)
+                        ?: TransportMode.AUTO.name,
+                )
+            }.getOrDefault(TransportMode.AUTO),
+        )
+    }
     remember(context) {
         DiagnosticsLog.initialize(context)
         DiagLog.i("RoyApp", "UI initialized")
@@ -328,6 +343,16 @@ fun RoyApp() {
         val keys = identityKeyPair
         if (ROY_RELAY_URLS.isEmpty() || keys == null) null else WssTransport(ROY_RELAY_URLS, keys)
     }
+    val transportStatus = remember { mutableStateOf(TransportStatus(false, false)) }
+    LaunchedEffect(transport, wifiTransport, wssTransport) {
+        while (true) {
+            transportStatus.value = TransportStatus(
+                meshAvailable = transport.isRunning() || wifiTransport.isRunning(),
+                internetAvailable = wssTransport?.isRunning() == true,
+            )
+            kotlinx.coroutines.delay(500)
+        }
+    }
 
     val chatState = rememberChatState(
         storage, openChatId ?: "group-1", transport, wifiTransport, outbox, dedup,
@@ -344,6 +369,7 @@ fun RoyApp() {
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
         wssTransport = wssTransport,
+        transportModeProvider = { transportMode },
     )
     val createGroupState = rememberCreateGroupState(
         groupVault,
@@ -357,6 +383,17 @@ fun RoyApp() {
     )
     val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair)
     val settingsState = rememberSettingsState(outbox)
+    val selectTransportMode: (TransportMode) -> Unit = { mode ->
+        if (mode != transportMode) {
+            transportMode = mode
+            preferences.edit().putString("transport_mode", mode.name).apply()
+            DiagLog.i("RoyTransport", "manual mode=${mode.name}")
+            chatState.drain()
+        }
+    }
+    LaunchedEffect(transportMode) {
+        chatState.drain()
+    }
 
     // Связка DM: ChatState отправляет DM через ключ пары (sendDm), DmState
     // уведомляется о приёме и обновляет открытую ленту (onIncomingDm).
@@ -483,7 +520,12 @@ fun RoyApp() {
             LaunchedEffect(currentDmPeer) {
                 dmState.openPeer(currentDmPeer)
             }
-            DmScreen(state = dmState)
+            DmScreen(
+                state = dmState,
+                selectedTransport = transportMode,
+                transportStatus = transportStatus.value,
+                onSelectTransportMode = selectTransportMode,
+            )
         } else if (showJoinGroup) {
             Row(
                 modifier = Modifier
@@ -579,6 +621,9 @@ fun RoyApp() {
                     if (!cameraPermissionGranted) requestCameraForJoin()
                 },
                 onOpenSettings = { showSettings = true },
+                selectedTransport = transportMode,
+                transportStatus = transportStatus.value,
+                onSelectTransportMode = selectTransportMode,
             )
         } else {
             Row(
@@ -610,7 +655,12 @@ fun RoyApp() {
                     }
                 }
             }
-            ChatScreen(chatState)
+            ChatScreen(
+                state = chatState,
+                selectedTransport = transportMode,
+                transportStatus = transportStatus.value,
+                onSelectTransportMode = selectTransportMode,
+            )
         }
 
         Text(

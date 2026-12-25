@@ -14,6 +14,15 @@
     <string name="welcome_transport_label">WSS // TLS</string>
     <string name="welcome_kicker">LOCAL-FIRST // ENCRYPTED</string>
     <string name="chats_signal_overline">ROY // SECURE MESH</string>
+    <string name="transport_mode_auto">AUTO</string>
+    <string name="transport_mode_mesh">MESH</string>
+    <string name="transport_mode_internet">INTERNET</string>
+    <string name="transport_available">Transport available</string>
+    <string name="transport_unavailable">No transport available</string>
+    <string name="transport_mesh_available">Mesh available</string>
+    <string name="transport_mesh_unavailable">Mesh unavailable</string>
+    <string name="transport_internet_available">Internet available</string>
+    <string name="transport_internet_unavailable">Internet unavailable</string>
     <string name="chats_search">Search chats</string>
     <string name="chats_close_search">Close search</string>
     <string name="chats_clear_search">Clear search</string>

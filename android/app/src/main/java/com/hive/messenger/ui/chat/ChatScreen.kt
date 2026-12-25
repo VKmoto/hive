@@ -165,6 +165,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
+import com.hive.messenger.transport.TransportMode
+import com.hive.messenger.transport.TransportStatus
+import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
 
 /** Ожидающее membership-предложение для UI: подписанное событие DAG и
@@ -197,6 +200,7 @@ class ChatState(
     private val transport: Transport?,
     private val wifiTransport: Transport?,
     private val wssTransport: Transport?,
+    private val transportModeProvider: () -> TransportMode = { TransportMode.AUTO },
     private val outbox: PersistentOutbox,
     private val dedup: Dedup,
     private val micPermissionGranted: () -> Boolean = { true },
@@ -237,6 +241,23 @@ class ChatState(
             transportRetryScheduled.set(false)
             drain()
         }, delaySeconds * 1000L)
+    }
+
+    /**
+     * Реальная доступность с учётом ручной политики. В MESH WSS маскируется,
+     * в INTERNET маскируются BLE/Wi-Fi Direct; поэтому при недоступности
+     * выбранного транспорта запись остаётся в очереди и не уходит тайно через
+     * другой. AUTO сохраняет штатный приоритет route().
+     */
+    private fun availabilityForCurrentMode(): TransportAvailability {
+        val mode = transportModeProvider()
+        return TransportAvailability(
+            ble = mode != TransportMode.INTERNET && transport?.isRunning() == true,
+            wifiDirect = mode != TransportMode.INTERNET && wifiTransport?.isRunning() == true,
+            wifiAware = false,
+            gateway = false,
+            internetWss = mode != TransportMode.MESH && wssTransport?.isRunning() == true,
+        )
     }
 
     /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
@@ -1087,13 +1108,7 @@ class ChatState(
         // Маршрутизация по доступным транспортам (spec §4.3). Wi-Fi Direct
         // используется для bulk-видео; если нет Wi-Fi Direct и gateway —
         // видео блокируется и предлагается отмена.
-        val availability = TransportAvailability(
-            ble = transport?.isRunning() == true,
-            wifiDirect = wifiTransport?.isRunning() == true,
-            wifiAware = false,
-            gateway = false,
-            internetWss = wssTransport?.isRunning() == true,
-        )
+        val availability = availabilityForCurrentMode()
         val route = route(message, availability)
         if (route is Route.VideoBlocked) {
             videoBlocked = true
@@ -1179,14 +1194,8 @@ class ChatState(
         try {
             val bleTransport = transport
             val wifiTransportRef = wifiTransport
-            // Маршрутизация по доступным транспортам (spec §4.2, §4.3).
-            val availability = TransportAvailability(
-                ble = bleTransport?.isRunning() == true,
-                wifiDirect = wifiTransportRef?.isRunning() == true,
-                wifiAware = false,
-                gateway = false,
-                internetWss = wssTransport?.isRunning() == true,
-            )
+            // Маршрутизация по доступным транспортам с учётом MESH/INTERNET.
+            val availability = availabilityForCurrentMode()
             // Peek: запись остаётся в SQLite до onSuccess транспорта. В полёте
             // только один send, иначе параллельный drain отправил бы дубль.
             val message = try {
@@ -2600,6 +2609,7 @@ fun rememberChatState(
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
     wssTransport: Transport? = null,
+    transportModeProvider: () -> TransportMode = { TransportMode.AUTO },
 ): ChatState {
     return remember(storage, chatId, transport, wifiTransport, wssTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore) {
         ChatState(
@@ -2608,6 +2618,7 @@ fun rememberChatState(
             transport = transport,
             wifiTransport = wifiTransport,
             wssTransport = wssTransport,
+            transportModeProvider = transportModeProvider,
             outbox = outbox,
             dedup = dedup,
             micPermissionGranted = micPermissionGranted,
@@ -2634,7 +2645,12 @@ fun rememberChatState(
  * последнему сообщению при обновлении.
  */
 @Composable
-fun ChatScreen(state: ChatState) {
+fun ChatScreen(
+    state: ChatState,
+    selectedTransport: TransportMode = TransportMode.AUTO,
+    transportStatus: TransportStatus = TransportStatus(false, false),
+    onSelectTransportMode: (TransportMode) -> Unit = {},
+) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val messages = state.messages.value
@@ -2664,6 +2680,11 @@ fun ChatScreen(state: ChatState) {
             .fillMaxSize()
             .padding(bottom = 4.dp),
     ) {
+        TransportModeSelector(
+            selected = selectedTransport,
+            status = transportStatus,
+            onSelect = onSelectTransportMode,
+        )
         // Индикатор состава группы (этап 17, spec §23.10): количество
         // участников из membership-лога. Показывается только если состав
         // известен (не пуст) и есть больше одного участника.

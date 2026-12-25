@@ -41,6 +41,9 @@ import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessage
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.DeliveryStatus
+import com.hive.messenger.transport.TransportMode
+import com.hive.messenger.transport.TransportStatus
+import com.hive.messenger.ui.components.TransportModeSelector
 
 /**
  * Состояние экрана личных сообщений (DM, spec §7): диалог с партнёром,
@@ -165,9 +168,20 @@ fun rememberDmState(
  * партнёром: лента сообщений + поле ввода.
  */
 @Composable
-fun DmScreen(state: DmState) {
+fun DmScreen(
+    state: DmState,
+    selectedTransport: TransportMode = TransportMode.AUTO,
+    transportStatus: TransportStatus = TransportStatus(false, false),
+    onSelectTransportMode: (TransportMode) -> Unit = {},
+) {
     val peer = state.openPeerId ?: return
-    DmConversation(state = state, peerId = peer)
+    DmConversation(
+        state = state,
+        peerId = peer,
+        selectedTransport = selectedTransport,
+        transportStatus = transportStatus,
+        onSelectTransportMode = onSelectTransportMode,
+    )
 }
 
 /**
@@ -177,9 +191,17 @@ fun DmScreen(state: DmState) {
 private fun DmConversation(
     state: DmState,
     peerId: String,
+    selectedTransport: TransportMode,
+    transportStatus: TransportStatus,
+    onSelectTransportMode: (TransportMode) -> Unit,
 ) {
     val messages = state.messages.value
     Column(modifier = Modifier.fillMaxSize()) {
+        TransportModeSelector(
+            selected = selectedTransport,
+            status = transportStatus,
+            onSelect = onSelectTransportMode,
+        )
         Column(modifier = Modifier.weight(1f)) {
             if (messages.isEmpty()) {
                 Column(
