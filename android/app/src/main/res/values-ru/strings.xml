@@ -132,6 +132,9 @@
     <string name="reaction_viewed">Просмотрено</string>
     <string name="reaction_close">Закрыть</string>
     <string name="message_copy">Копировать текст</string>
+    <string name="photo_open_fullscreen">Открыть фото на весь экран</string>
+    <string name="photo_viewer_error">Не удалось открыть фото</string>
+    <string name="photo_remove">Убрать прикреплённое фото</string>
     <string name="message_copied">Скопировано в буфер обмена</string>
     <string name="emoji_picker_button">Выбрать эмодзи</string>
     <string name="emoji_picker_title">Эмодзи</string>

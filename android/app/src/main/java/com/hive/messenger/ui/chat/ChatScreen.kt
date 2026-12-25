@@ -13,6 +13,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -78,6 +80,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -1036,14 +1040,31 @@ class ChatState(
     /** Отправляет фото: ядро строит [MessageType.PHOTO] с приоритетом bulk
      *  (spec §4.2, §4.3) — маршрутизация Wi-Fi Direct/gateway/BLE в core.
      *  Возвращает false при пустом payload или ошибке ядра. */
-    fun sendPhoto(payload: ByteArray): Boolean {
+    fun sendPhoto(payload: ByteArray, caption: String = ""): Boolean {
         if (payload.isEmpty()) return false
         val message = try {
-            buildPhotoMessage(nextMessageId(), selfPeerId, chatId, payload)
+            buildPhotoMessage(
+                nextMessageId(),
+                selfPeerId,
+                chatId,
+                packPhotoPayload(payload, caption.trim()),
+            )
         } catch (_: Exception) {
             return false
         }
         return enqueue(message)
+    }
+
+    /** Несколько фото из одного выбора: каждое — отдельное сообщение,
+     *  подпись идёт только к первому. */
+    fun sendPhotos(payloads: List<ByteArray>, caption: String): Boolean {
+        if (payloads.isEmpty()) return false
+        val safeCaption = caption.trim().take(1000)
+        var accepted = false
+        payloads.forEachIndexed { index, payload ->
+            if (sendPhoto(payload, if (index == 0) safeCaption else "")) accepted = true
+        }
+        return accepted
     }
 
     /** Отправляет файл: ядро строит [MessageType.FILE] с приоритетом bulk
@@ -2700,6 +2721,7 @@ fun ChatScreen(
     var readPeersMessageId by remember { mutableStateOf<String?>(null) }
     // Состояние панели выбора реакции (spec §15.9): какое сообщение выбрано.
     var reactionTargetId by remember { mutableStateOf<String?>(null) }
+    var photoViewerMessageId by remember { mutableStateOf<String?>(null) }
 
     // Инициализация состава группы при открытии чата (этап 17): применяем
     // membership-события с кворумом и обновляем [ChatState.members].
@@ -2770,6 +2792,7 @@ fun ChatScreen(
                                     state.sendReaction(message.id, emoji)
                                 }
                             },
+                            onPhotoClick = { photoViewerMessageId = message.id },
                             onLongClick = {
                                 // Панель выбора реакции (spec §15.9) — для любого
                                 // сообщения (входящего и исходящего).
@@ -2843,6 +2866,15 @@ fun ChatScreen(
                 onDismiss = { reactionTargetId = null },
             )
         }
+        photoViewerMessageId?.let { messageId ->
+            val photo = messages.firstOrNull { it.id == messageId }
+            if (photo != null) {
+                PhotoViewerDialog(
+                    payload = photo.payload,
+                    onDismiss = { photoViewerMessageId = null },
+                )
+            }
+        }
 
         // Экран записи видео (spec §4.3): поверх чата при capturingVideo.
         if (state.capturingVideo) {
@@ -2893,7 +2925,7 @@ fun ChatScreen(
             onToggleRecording = {
                 if (state.recording) state.stopRecording() else state.startRecording()
             },
-            onSendPhoto = state::sendPhoto,
+            onSendPhotos = state::sendPhotos,
             onSendFile = state::sendFile,
             canCaptureVideo = state.canCaptureVideo,
             onSendVideo = state::startVideoCapture,
@@ -3168,6 +3200,42 @@ private fun ChatWallpaper() {
 }
 
 @Composable
+private fun PhotoViewerDialog(payload: ByteArray, onDismiss: () -> Unit) {
+    val bitmap = remember(payload) {
+        decodePhotoForViewer(unpackPhotoPayload(payload).image)
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable { onDismiss() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = stringResource(R.string.photo_open_fullscreen),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.photo_viewer_error),
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyChatHint() {
     Column(
         modifier = Modifier
@@ -3331,6 +3399,7 @@ private fun MessageBubble(
     reactions: Map<String, String> = emptyMap(),
     myReaction: String? = null,
     onToggleReaction: (String) -> Unit = {},
+    onPhotoClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
 ) {
     val isOutgoing = message.direction == Direction.OUT
@@ -3381,11 +3450,13 @@ private fun MessageBubble(
                         message,
                         isPhoto = true,
                         contentColor = contentColor,
+                        onPhotoClick = onPhotoClick,
                     )
                     MessageType.FILE -> MediaBubble(
                         message,
                         isPhoto = false,
                         contentColor = contentColor,
+                        onPhotoClick = {},
                     )
                     else -> Text(
                         text = message.payload.toString(Charsets.UTF_8),
@@ -3573,37 +3644,53 @@ private fun MediaBubble(
     message: StoredMessage,
     isPhoto: Boolean,
     contentColor: androidx.compose.ui.graphics.Color,
+    onPhotoClick: () -> Unit = {},
 ) {
     val sizeKb = message.payload.size / 1024
     if (isPhoto) {
-        // Декодируем thumbnail: небольшой размер, чтобы не грузить память.
-        val thumbnail = remember(message.id, message.payload) {
-            decodePhotoThumbnail(message.payload)
+        val photo = remember(message.id, message.payload) {
+            unpackPhotoPayload(message.payload)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Декодируем thumbnail: небольшой размер, чтобы не грузить память.
+        val thumbnail = remember(message.id, photo.image) {
+            decodePhotoThumbnail(photo.image)
+        }
+        Column {
             if (thumbnail != null) {
                 Image(
                     bitmap = thumbnail.asImageBitmap(),
-                    contentDescription = stringResource(R.string.attach_photo_button),
+                    contentDescription = stringResource(R.string.photo_open_fullscreen),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(120.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .width(220.dp)
+                        .height(160.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onPhotoClick() },
                 )
-                Spacer(modifier = Modifier.width(8.dp))
             } else {
-                Icon(
-                    Icons.Filled.Image,
-                    contentDescription = stringResource(R.string.attach_photo_button),
-                    tint = contentColor,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { onPhotoClick() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Image,
+                        contentDescription = stringResource(R.string.photo_open_fullscreen),
+                        tint = contentColor,
+                    )
+                }
             }
-            Text(
-                text = stringResource(R.string.photo_message_content, sizeKb),
-                style = MaterialTheme.typography.bodyLarge,
-                color = contentColor,
-            )
+            if (photo.caption.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = photo.caption,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = contentColor,
+                )
+            }
         }
     } else {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3637,6 +3724,24 @@ private fun decodePhotoThumbnail(payload: ByteArray): android.graphics.Bitmap? {
     while (maxSide / sampleSize > 256) {
         sampleSize *= 2
     }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inMutable = false
+    }
+    return try {
+        BitmapFactory.decodeByteArray(payload, 0, payload.size, decodeOpts)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun decodePhotoForViewer(payload: ByteArray): android.graphics.Bitmap? {
+    if (payload.isEmpty()) return null
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(payload, 0, payload.size, opts)
+    if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+    var sampleSize = 1
+    while (maxOf(opts.outWidth, opts.outHeight) / sampleSize > 2048) sampleSize *= 2
     val decodeOpts = BitmapFactory.Options().apply {
         inSampleSize = sampleSize
         inMutable = false
@@ -3715,7 +3820,7 @@ private fun MessageInput(
     recordingSeconds: Int,
     canRecord: Boolean,
     onToggleRecording: () -> Unit,
-    onSendPhoto: (ByteArray) -> Boolean,
+    onSendPhotos: (List<ByteArray>, String) -> Boolean,
     onSendFile: (ByteArray) -> Boolean,
     canCaptureVideo: Boolean,
     onSendVideo: () -> Unit,
@@ -3723,12 +3828,14 @@ private fun MessageInput(
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
-    // Выбор фото: Photo Picker (без разрешения READ_MEDIA_IMAGES, Android
-    // 13+; на старых версиях fallback через GetContent).
+    var pendingPhotos by remember { mutableStateOf<List<ByteArray>>(emptyList()) }
+
+    // Мультивыбор фото через Photo Picker без запроса доступа ко всей галерее.
     val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        uri?.let { onSendPhoto(readBytes(context, it)) }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(10),
+    ) { uris ->
+        val loaded = uris.map { readBytes(context, it) }.filter { it.isNotEmpty() }
+        pendingPhotos = (pendingPhotos + loaded).take(10)
     }
     // Выбор файла: SAF GetContent (без разрешения READ_EXTERNAL_STORAGE).
     val filePicker = rememberLauncherForActivityResult(
@@ -3738,11 +3845,30 @@ private fun MessageInput(
     }
     var attachMenuExpanded by remember { mutableStateOf(false) }
     var emojiPickerVisible by remember { mutableStateOf(false) }
+    val sendCurrent: () -> Unit = {
+        if (pendingPhotos.isNotEmpty()) {
+            if (onSendPhotos(pendingPhotos, value)) {
+                pendingPhotos = emptyList()
+                onValueChange("")
+            }
+        } else {
+            onSend()
+        }
+    }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+    if (pendingPhotos.isNotEmpty()) {
+        PendingPhotosRow(
+            photos = pendingPhotos,
+            onRemove = { index -> pendingPhotos = pendingPhotos.filterIndexed { i, _ -> i != index } },
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Одна кнопка вложения: фото, файл и видео выбираются из меню.
@@ -3839,7 +3965,7 @@ private fun MessageInput(
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    keyboardActions = KeyboardActions(onSend = { sendCurrent() }),
                 )
             }
         }
@@ -3866,10 +3992,10 @@ private fun MessageInput(
                 )
             }
 
-            value.isNotBlank() -> Button(
+            value.isNotBlank() || pendingPhotos.isNotEmpty() -> Button(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSend()
+                    sendCurrent()
                 },
                 shape = CircleShape,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
@@ -3897,6 +4023,7 @@ private fun MessageInput(
                 )
             }
         }
+    }
     }
     if (emojiPickerVisible) {
         EmojiPickerDialog(
@@ -3949,6 +4076,49 @@ private fun EmojiPickerDialog(
             }
         },
     )
+}
+
+@Composable
+private fun PendingPhotosRow(photos: List<ByteArray>, onRemove: (Int) -> Unit) {
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        itemsIndexed(photos) { index, photo ->
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                val thumb = remember(photo) { decodePhotoThumbnail(photo) }
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                IconButton(
+                    onClick = { onRemove(index) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(28.dp)
+                        .background(Color(0x99000000), CircleShape),
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.photo_remove),
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** Читает содержимое [uri] в байты (для выбранных фото/файлов). Пустой

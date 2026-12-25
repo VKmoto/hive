@@ -132,6 +132,9 @@
     <string name="reaction_viewed">Viewed by</string>
     <string name="reaction_close">Close</string>
     <string name="message_copy">Copy text</string>
+    <string name="photo_open_fullscreen">Open photo fullscreen</string>
+    <string name="photo_viewer_error">Unable to open photo</string>
+    <string name="photo_remove">Remove attached photo</string>
     <string name="message_copied">Copied to clipboard</string>
     <string name="emoji_picker_button">Choose emoji</string>
     <string name="emoji_picker_title">Emoji</string>
