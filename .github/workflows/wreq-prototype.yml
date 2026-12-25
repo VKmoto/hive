@@ -1,0 +1,59 @@
+name: wreq Android prototype
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "spikes/wreq-prototype/**"
+      - ".github/workflows/wreq-prototype.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-probe:
+    name: wreq host public WSS probe
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: spikes/wreq-prototype
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: BoringSSL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
+      - name: Run public relay probe with Chrome149 profile
+        run: cargo run --release
+
+  android-probe:
+    name: wreq Android arm64 cross-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install 'ndk;27.0.12077973' 'platforms;android-35'
+        shell: bash
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: BoringSSL/NDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
+          cargo install cargo-ndk --locked
+      - name: Cross-compile arm64 wreq WebSocket probe
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a -p 26 build --manifest-path spikes/wreq-prototype/Cargo.toml --release --bin wreq-prototype
+      - name: Verify Android binary
+        run: |
+          BIN=spikes/wreq-prototype/target/aarch64-linux-android/release/wreq-prototype
+          test -f "$BIN"
+          file "$BIN"
+          ls -lh "$BIN"
