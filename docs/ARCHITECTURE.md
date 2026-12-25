@@ -698,8 +698,15 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   на прокручиваемую строку; внизу отдельные «Создать группу» и «Войти по QR».
   Экран создания возвращается назад в список. Проверено на Infinix:
   пустой список → создать `SavedListProbe` → вернуться → группа в списке →
-  тап открыл существующий чат без повторного пароля. Скриншот
-  `roy-artifacts/device-roy-8069e70-open-group-saved-list.png`. CI зелёный.
+тап открыл существующий чат без повторного пароля. Скриншот
+`roy-artifacts/device-roy-8069e70-open-group-saved-list.png`. CI зелёный.
+- **JNI wreq прототип (`2481f61`):** `libroy_wreq_jni.so` загружен в процесс
+  Roy из debug‑приватного filesDir; logcat
+  `nativeloader ... Load ... libroy_wreq_jni.so ... ok`, затем
+  `RoyWreq native JNI probe: WREQ_AUTH_OK WREQ_PONG_OK WREQ_SUBSCRIBED
+  WREQ_PUBLISHED_OK WREQ_PROBE_COMPLETE`. Штатный транспорт остаётся OkHttp;
+  это экспериментальный debug‑trigger, не APK‑интеграция. Подробности —
+  `docs/TLS_FINGERPRINT_RESEARCH.md` §9.
 
 ## 6. Открытые вопросы
 

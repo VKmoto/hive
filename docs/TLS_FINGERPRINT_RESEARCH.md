@@ -227,3 +227,31 @@ Roy и padded WebSocket‑протокол. Это ещё standalone ARM64 ELF, 
 бинарники JNI/UniFFI библиотекой, проверить strip/ABI и сравнить с
 захватом настоящего Chrome 149. Заявлять завершённую DPI‑маскировку пока
 нельзя.
+
+## 9. JNI‑прототип внутри процесса Android (2026-12-25)
+
+Добавлен отдельный `spikes/wreq-jni` (cdylib) с JNI‑символом
+`Java_com_hive_messenger_transport_WreqNative_probe`, Kotlin‑обёртка
+`WreqNative.probe(host)` и debug‑триггер MainActivity
+`--ez roy_wreq_probe true`. Штатный OkHttp/WssTransport не изменён; вызов
+идёт только при debug extra.
+
+CI собрал `libroy_wreq_jni.so` 15.3 MB (arm64, release) и `libc++_shared.so`
+1.8 MB. На Infinix APK `2481f61` установлен, библиотеки через `run-as`
+положены в `/data/user/0/com.hive.messenger/files`. Logcat процесса Roy:
+
+```text
+nativeloader: Load /data/user/0/com.hive.messenger/files/libroy_wreq_jni.so ...
+  using class loader ns ... ok
+I/RoyWreq: native JNI probe:
+  WREQ_AUTH_OK WREQ_PONG_OK WREQ_SUBSCRIBED WREQ_PUBLISHED_OK WREQ_PROBE_COMPLETE
+```
+
+То есть Kotlin → JNI → Rust wreq/BoringSSL → WebSocket → публичный relay
+работает в процессе Android‑приложения. Это ещё НЕ production‑интеграция:
+библиотека не упакована в APK, загружается из writable app files (Android
+предупреждает `Attempt to load writable file ... will throw on a future
+Android version`), probe не заменяет `WssTransport`, нет JNI‑API для
+потокового send/receive/reconnect, нет всех ABI. Следующий шаг — упаковать
+cdylib в `jniLibs/nativeLibraryDir`, оформить полноценный engine и перевести
+Transport на него после измерения/сравнения fingerprint.
