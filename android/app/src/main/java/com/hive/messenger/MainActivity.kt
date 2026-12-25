@@ -36,6 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.hive.messenger.ui.theme.RoyTheme
 import com.hive.messenger.core.Dedup
 import com.hive.messenger.core.DeliveryRegistry
@@ -103,6 +106,7 @@ private val ROY_RELAY_URLS: List<String> = listOf("wss://relay.aikeybot.ru/roy")
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureImmersiveNavigation()
 
         // Smoke test: load the Rust core library and call a simple method.
         // If this fails, the app will crash on startup with a clear error.
@@ -122,6 +126,29 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Скрывает только системную navigation bar, оставляя статус-бар и вырез
+     * в обычном layout. Панель навигации возвращается свайпом от нижнего
+     * края и снова скрывается; прозрачный цвет не даёт белой полосы.
+     */
+    private fun configureImmersiveNavigation() {
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            window.isNavigationBarContrastEnforced = false
+        }
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.navigationBars())
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) configureImmersiveNavigation()
     }
 }
 
