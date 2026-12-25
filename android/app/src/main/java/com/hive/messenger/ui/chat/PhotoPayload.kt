@@ -32,7 +32,7 @@ fun unpackPhotoPayload(payload: ByteArray): PhotoPayload {
     }
     val captionLength = ByteBuffer.wrap(payload, CAPTION_MAGIC.size, 4).int
     val start = CAPTION_MAGIC.size + 4
-    if (captionLength <= 0 || captionLength > MAX_CAPTION_BYTES ||
+    if (captionLength < 0 || captionLength > MAX_CAPTION_BYTES ||
         start + captionLength > payload.size
     ) {
         return PhotoPayload(ByteArray(0), "")
