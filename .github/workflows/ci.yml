@@ -24,6 +24,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+      - name: BoringSSL build dependencies for wreq JNI prototype
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
+          cargo install cargo-ndk --locked
+      - name: Build and package arm64 wreq JNI prototype
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          (cd spikes/wreq-jni && cargo ndk -t arm64-v8a --platform 26 build --release)
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp spikes/wreq-jni/target/aarch64-linux-android/release/libroy_wreq_jni.so \
+            android/app/src/main/jniLibs/arm64-v8a/libroy_wreq_jni.so
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+            android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
       - name: cargo fmt
         run: cargo fmt --check
       - name: cargo clippy
@@ -166,6 +181,8 @@ jobs:
           unzip -l "$APK" | grep -q "lib/armeabi-v7a/libroy_core.so" || { echo "::error::Missing armeabi-v7a/libroy_core.so"; exit 1; }
           unzip -l "$APK" | grep -q "lib/x86/libroy_core.so" || { echo "::error::Missing x86/libroy_core.so"; exit 1; }
           unzip -l "$APK" | grep -q "lib/x86_64/libroy_core.so" || { echo "::error::Missing x86_64/libroy_core.so"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libroy_wreq_jni.so" || { echo "::error::Missing arm64-v8a/libroy_wreq_jni.so"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libc++_shared.so" || { echo "::error::Missing arm64-v8a/libc++_shared.so"; exit 1; }
           echo "All 4 ABIs verified in APK"
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
