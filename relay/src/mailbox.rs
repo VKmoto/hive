@@ -182,6 +182,15 @@ impl Mailbox {
         }
         Ok(result)
     }
+
+    /// Удаляет истёкшие блобы по всем topic, даже если к ним не обращались.
+    pub fn prune_expired(&self, now_ms: u64) -> Result<(u64, usize), String> {
+        let _guard = self
+            .access
+            .lock()
+            .map_err(|_| "mailbox lock poisoned".to_string())?;
+        self.global_usage(now_ms)
+    }
 }
 
 #[cfg(test)]
@@ -312,6 +321,23 @@ mod tests {
                 .len(),
             1
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn background_sweep_expires_idle_topic() {
+        let root = temp_dir("sweep");
+        let mailbox = Mailbox::open(root.clone()).expect("mailbox");
+        let topic = "HHHHHHHHHHHHHHHHHHHHHH";
+        mailbox.put(topic, b"idle", 5_000).expect("put idle");
+        let (bytes, entries) = mailbox
+            .prune_expired(5_000 + MAILBOX_TTL_MILLIS + 1)
+            .expect("sweep");
+        assert_eq!(bytes, 0);
+        assert_eq!(entries, 0);
+        assert!(mailbox.fetch(topic, 5_000 + MAILBOX_TTL_MILLIS + 2)
+            .expect("fetch after sweep")
+            .is_empty());
         let _ = fs::remove_dir_all(root);
     }
 }

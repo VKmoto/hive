@@ -958,9 +958,20 @@ async fn main() {
         }
     };
     let hub = Arc::new(Mutex::new(Hub {
-        mailbox,
+        mailbox: mailbox.clone(),
         ..Hub::default()
     }));
+    if let Some(mailbox) = mailbox {
+        tokio::spawn(async move {
+            let mut sweeper = tokio::time::interval(Duration::from_secs(60 * 60));
+            loop {
+                sweeper.tick().await;
+                if let Err(error) = mailbox.prune_expired(now_millis()) {
+                    eprintln!("roy-relay: mailbox sweep failed: {error}");
+                }
+            }
+        });
+    }
     let next_id = Arc::new(AtomicU64::new(1));
     let uploads = Arc::new(Mutex::new(UploadState::default()));
     let upload_dir = Arc::new(upload_dir);
