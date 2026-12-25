@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -163,14 +165,18 @@ private fun TransportSegment(
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.drawBehind {
+                    if (selected) {
+                        val y = size.height + 3.dp.toPx()
+                        drawLine(
+                            color = contentColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 2.dp.toPx(),
+                        )
+                    }
+                },
             )
         }
-        Spacer(modifier = Modifier.height(3.dp))
-        Box(
-            modifier = Modifier
-                .width(22.dp)
-                .height(2.dp)
-                .background(if (selected) contentColor else Color.Transparent),
-        )
     }
 }
