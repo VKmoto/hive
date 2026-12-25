@@ -1351,29 +1351,49 @@ class ChatState(
                     }
                 },
                     onError = { error ->
-                        // Не удаляем: сообщение остаётся в персистентной очереди
-                        // с сохранённой экспоненциальной задержкой следующей попытки.
-                        val now = System.currentTimeMillis() / 1000
-                        val delaySeconds = try {
-                            if (target.id == "wss") {
-                                outbox.recordWssFailure(message.id, now.toULong())
-                            } else {
-                                outbox.recordSendFailure(message.id, now.toULong())
+                        if (error is com.hive.messenger.transport.PermanentSendException) {
+                            // Ошибка не исчезнет от повтора (например, payload
+                            // больше лимита relay). Убираем из очереди и
+                            // явно показываем FAILED вместо вечного SENT.
+                            try {
+                                outbox.removeSent(message.id)
+                            } catch (_: Exception) {
                             }
-                        } catch (_: Exception) {
-                            0uL
-                        }
-                        transportCallbackHandler.removeCallbacksAndMessages(null)
-                        transportRetryScheduled.set(false)
-                        transportSendInFlight.set(false)
-                        DiagLog.w(
-                            "RoyChat",
-                            "transport failed id=${message.id.take(8)} " +
-                                "delay=${delaySeconds}s: ${error.message ?: error.javaClass.simpleName}",
-                        )
-                        if (delaySeconds > 0uL) {
-                            updateLocalDeliveryStatus(message.id, DeliveryStatus.QUEUED)
-                            scheduleTransportRetry(delaySeconds.toLong())
+                            markUndelivered(message.id)
+                            transportCallbackHandler.removeCallbacksAndMessages(null)
+                            transportRetryScheduled.set(false)
+                            transportSendInFlight.set(false)
+                            DiagLog.w(
+                                "RoyChat",
+                                "transport permanently failed id=${message.id.take(8)}: " +
+                                    (error.message ?: error.javaClass.simpleName),
+                            )
+                            transportCallbackHandler.post { drain() }
+                        } else {
+                            // Не удаляем: сообщение остаётся в персистентной очереди
+                            // с сохранённой экспоненциальной задержкой следующей попытки.
+                            val now = System.currentTimeMillis() / 1000
+                            val delaySeconds = try {
+                                if (target.id == "wss") {
+                                    outbox.recordWssFailure(message.id, now.toULong())
+                                } else {
+                                    outbox.recordSendFailure(message.id, now.toULong())
+                                }
+                            } catch (_: Exception) {
+                                0uL
+                            }
+                            transportCallbackHandler.removeCallbacksAndMessages(null)
+                            transportRetryScheduled.set(false)
+                            transportSendInFlight.set(false)
+                            DiagLog.w(
+                                "RoyChat",
+                                "transport failed id=${message.id.take(8)} " +
+                                    "delay=${delaySeconds}s: ${error.message ?: error.javaClass.simpleName}",
+                            )
+                            if (delaySeconds > 0uL) {
+                                updateLocalDeliveryStatus(message.id, DeliveryStatus.QUEUED)
+                                scheduleTransportRetry(delaySeconds.toLong())
+                            }
                         }
                     },
                 )

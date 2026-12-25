@@ -19,11 +19,13 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Настоящий WSS-клиент релея Roy (этап 5).
@@ -35,6 +37,13 @@ import java.util.concurrent.TimeUnit
  * proof. Полезная нагрузка уже зашифрована Roy-ядром и дополнительно
  * упакована в padded-кадры.
  */
+class PermanentSendException(message: String) : Exception(message)
+
+internal const val MAX_RELAY_PAYLOAD_BYTES = 196_608
+
+internal fun isRelayPayloadSizeValid(size: Int): Boolean =
+    size in 1..MAX_RELAY_PAYLOAD_BYTES
+
 class WssTransport(
     relayUrls: List<String>,
     private val keyPair: IdentityKeyPair,
@@ -45,7 +54,10 @@ class WssTransport(
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val random = SecureRandom()
-    private val sendScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+    private var sendScheduler = newSendScheduler()
+    private val pendingSends = java.util.concurrent.ConcurrentHashMap.newKeySet<PendingSend>()
+
+    private fun newSendScheduler() = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "RoyWssSend").apply { isDaemon = true }
     }
     private val endpoints = try {
@@ -106,6 +118,9 @@ class WssTransport(
         onStartSuccess = onSuccess
         onStartError = onError
         started = true
+        // stop() завершает executor; повторный start после ручного
+        // переключения транспорта обязан иметь живой планировщик.
+        if (sendScheduler.isShutdown) sendScheduler = newSendScheduler()
         currentEndpointIndex = 0
         reconnectAttempts = 0
         openCurrentEndpoint()
@@ -135,6 +150,13 @@ class WssTransport(
         val current = socket
         socket = null
         sendScheduler.shutdownNow()
+        // shutdownNow() выбрасывает отложенный jitter-кадр. Без callback
+        // ChatState навсегда оставил бы transportSendInFlight=true и перестал
+        // бы дренировать outbox. Завершаем каждую такую отправку ошибкой;
+        // once-флаг не даст двойного callback, если задача уже выполнялась.
+        pendingSends.toList().forEach {
+            it.fail(Exception("WSS stopped before queued send"))
+        }
         try {
             current?.close(1000, "stop")
             current?.cancel()
@@ -265,6 +287,13 @@ class WssTransport(
             onError(Exception("WSS topic derivation failed"))
             return
         }
+        if (!isRelayPayloadSizeValid(data.size)) {
+            // Повтор не поможет: relay отклонит тот же размер. Отдаём
+            // постоянную ошибку, чтобы ChatState пометил сообщение FAILED,
+            // а не показывал SENT и не ретраил его до истечения TTL.
+            onError(PermanentSendException("WSS payload size out of bounds"))
+            return
+        }
         val payload = Base64.encodeToString(data, Base64.NO_WRAP)
         val plain = JSONObject()
             .put("type", "publish")
@@ -279,16 +308,56 @@ class WssTransport(
             return
         }
         val jitterMs = wssSendJitterMs(random.nextInt().toUInt()).toLong()
-        sendScheduler.schedule({
-            if (!isRunning() || socket !== current) {
-                mainHandler.post { onError(Exception("WSS session closed before send")) }
-            } else if (current.send(frame.toByteString())) {
-                DiagLog.i(TAG, "publish queued bytes=${frame.size} jitter=${jitterMs}ms")
-                mainHandler.post { onSuccess() }
-            } else {
-                mainHandler.post { onError(Exception("WSS socket closed")) }
+        val pending = PendingSend(
+            webSocket = current,
+            frame = frame.toByteString(),
+            jitterMs = jitterMs,
+            onSuccess = onSuccess,
+            onError = onError,
+        )
+        pendingSends.add(pending)
+        try {
+            sendScheduler.schedule(pending, jitterMs, TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            pending.fail(Exception("WSS send scheduler stopped"))
+        }
+    }
+
+    private inner class PendingSend(
+        private val webSocket: WebSocket,
+        private val frame: ByteString,
+        private val jitterMs: Long,
+        private val onSuccess: () -> Unit,
+        private val onError: (Exception) -> Unit,
+    ) : Runnable {
+        private val settled = AtomicBoolean(false)
+
+        override fun run() {
+            try {
+                if (settled.get()) return
+                if (!isRunning() || socket !== webSocket) {
+                    fail(Exception("WSS session closed before send"))
+                } else if (webSocket.send(frame)) {
+                    if (settled.compareAndSet(false, true)) {
+                        DiagLog.i(TAG, "publish queued bytes=${frame.size} jitter=${jitterMs}ms")
+                        mainHandler.post(onSuccess)
+                    }
+                } else {
+                    fail(Exception("WSS socket closed"))
+                }
+            } catch (e: Exception) {
+                fail(Exception("WSS send failed: ${e.javaClass.simpleName}"))
+            } finally {
+                pendingSends.remove(this)
             }
-        }, jitterMs, TimeUnit.MILLISECONDS)
+        }
+
+        fun fail(error: Exception) {
+            if (settled.compareAndSet(false, true)) {
+                pendingSends.remove(this)
+                mainHandler.post { onError(error) }
+            }
+        }
     }
 
     private val listener = object : WebSocketListener() {
