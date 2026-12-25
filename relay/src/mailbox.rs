@@ -270,7 +270,8 @@ mod tests {
         }
         let stored = threads
             .into_iter()
-            .filter(|thread| thread.join().expect("thread"))
+            .map(|thread| thread.join().expect("thread"))
+            .filter(|stored| *stored)
             .count();
         assert_eq!(stored, 1);
         assert_eq!(mailbox.fetch(topic, 101).expect("fetch").len(), 1);
