@@ -77,3 +77,25 @@ Infinix X6837 A; копия для второго телефона лежит в
 4. Безопасность и эксплуатация: сравнение TLS/WSS handshake с Chrome149,
    убрать debug-only JNI-триггеры, проверить батарею/сеть/память при
    длительной передаче, обновить README и финальные отчёты.
+
+## Этап 6 (§11.1 п.6, этап 3) — начат 2026-12-26
+- Relay: `relay/src/mailbox.rs` — файловый durable mailbox только с
+  непрозрачными шифрованными блобами; SHA-256 дедупликация, атомарная
+  temp→fsync→rename запись, TTL 72 часа, лимиты 256 МиБ / 4096 записей на
+  topic, payload ≤196 608 Б. `publish` сохраняет блоб; новый `subscribe`
+  после ack получает накопленные сообщения. `published` ack сообщает
+  `mailbox:true/false`. Volume `./mailbox:/data/mailbox` в compose.
+- Клиент: SQLite outbox получил `mailbox_expires_at` и методы
+  `mark_handed_to_mailbox` / `mailbox_expires_at`; `WssTransport` передаёт
+  `mailbox:true` в `ChatState`. Для одиночных сообщений после подтверждения
+  relay отправка ждёт 72 часа без повторного submit, затем становится
+  `undelivered`. Для chunked-сообщений handoff пока НЕ включён (ack приходят
+  по частям) — остаётся следующим пунктом.
+- Тесты relay: roundtrip/reopen, дедупликация и порядок, TTL, интеграционный
+  `publish → новый subscriber получает replay`, поле `mailbox=true`.
+- Тесты core: mailbox handoff ждёт до expiry и не выбирается для resubmit.
+- CI на `a0e00c1`: все jobs success, включая Android debug/release.
+- НЕ проверено на устройстве/в production: новый relay с mailbox не
+  развёрнут на VPS, телефон отключён; gateway-роль и автоматический маршрут
+  Relay/mailbox, отчёт истечения TTL от relay, репликация mailbox, courier,
+  клиентский аудит chunked handoff — ещё не реализованы.
