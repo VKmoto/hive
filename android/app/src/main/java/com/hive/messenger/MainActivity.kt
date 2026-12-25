@@ -187,7 +187,14 @@ fun RoyApp() {
     val identityKeyPair = remember {
         try {
             loadOrCreateIdentityKeyPair(identityStore)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val frames = e.stackTrace.take(4).joinToString(" <- ") { frame ->
+                "${frame.className.substringAfterLast('.')}.${frame.methodName}:${frame.lineNumber}"
+            }
+            DiagLog.e(
+                "RoyIdentity",
+                "load/create failed ${e.javaClass.name}: ${e.message}; $frames",
+            )
             null
         }
     }
