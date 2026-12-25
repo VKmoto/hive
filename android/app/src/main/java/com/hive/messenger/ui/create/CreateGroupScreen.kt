@@ -12,8 +12,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,6 +57,19 @@ enum class CreateGroupError {
     MissingFields,
     Failed,
 }
+
+@Composable
+private fun groupFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    cursorColor = MaterialTheme.colorScheme.primary,
+)
 
 /**
  * Состояние экрана создания группы (этап 1, spec §11).
@@ -175,6 +190,7 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
             label = { Text(stringResource(R.string.group_name_hint)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            colors = groupFieldColors(),
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -186,6 +202,7 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            colors = groupFieldColors(),
         )
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -196,6 +213,14 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
                 state.createdGroupId?.let(onCreated)
             },
             enabled = state.groupName.isNotBlank() && state.password.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.90f),
+            ),
         ) {
             Text(stringResource(R.string.create_group_confirm))
         }

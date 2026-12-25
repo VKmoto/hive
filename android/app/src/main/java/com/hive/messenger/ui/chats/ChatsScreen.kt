@@ -461,6 +461,13 @@ private fun EmptyChats(
     onCreateGroup: (() -> Unit)? = null,
     groupsEmpty: Boolean = false,
 ) {
+    val accent = if (groupsEmpty) MaterialTheme.colorScheme.primary else RoySignalCyan
+    val mainText = if (groupsEmpty) MaterialTheme.colorScheme.onSurface else Color.White
+    val secondaryText = if (groupsEmpty) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Color.White.copy(alpha = 0.88f)
+    }
     Box(
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -476,13 +483,13 @@ private fun EmptyChats(
                 modifier = Modifier
                     .width(36.dp)
                     .height(2.dp)
-                    .background(RoySignalCyan),
+                    .background(accent),
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.welcome_kicker),
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.25.sp),
-                color = RoySignalCyan,
+                color = accent,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -491,7 +498,7 @@ private fun EmptyChats(
                     if (groupsEmpty) R.string.open_groups_empty_title else R.string.chats_empty_title
                 ),
                 style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
+                color = mainText,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -500,7 +507,7 @@ private fun EmptyChats(
                     if (groupsEmpty) R.string.open_groups_empty_description else R.string.chats_empty_description
                 ),
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.88f),
+                color = secondaryText,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(24.dp))
@@ -531,8 +538,13 @@ private fun EmptyChats(
                     .fillMaxWidth()
                     .heightIn(min = 52.dp),
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = BorderStroke(1.dp, RoySignalCyan.copy(alpha = 0.64f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = if (groupsEmpty) MaterialTheme.colorScheme.primary else Color.White,
+                ),
+                border = BorderStroke(
+                    if (groupsEmpty) 1.5.dp else 1.dp,
+                    if (groupsEmpty) MaterialTheme.colorScheme.primary else RoySignalCyan.copy(alpha = 0.64f),
+                ),
             ) {
                 Icon(Icons.Filled.QrCodeScanner, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -548,7 +560,11 @@ private fun EmptyChats(
                     fontFamily = FontFamily.SansSerif,
                     letterSpacing = 0.sp,
                 ),
-                color = Color.White.copy(alpha = 0.80f),
+                color = if (groupsEmpty) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    Color.White.copy(alpha = 0.80f)
+                },
                 textAlign = TextAlign.Center,
             )
         }
