@@ -21,6 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/wreq-prototype
       - name: BoringSSL build dependencies
         run: |
           sudo apt-get update
@@ -44,6 +47,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/wreq-prototype
       - name: BoringSSL/NDK build dependencies
         run: |
           sudo apt-get update
@@ -53,7 +59,7 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a -p 26 build --release --bin wreq-prototype
+          cargo ndk -t arm64-v8a --platform 26 build --release --bin wreq-prototype
       - name: Verify Android binary
         run: |
           BIN=target/aarch64-linux-android/release/wreq-prototype
