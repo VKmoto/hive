@@ -654,6 +654,15 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   в UI появился исходящий пузырь. Это подтверждает путь compose → outbox →
   шифрование → WSS relay для пользовательского текста. Доставка второму
   Android‑устройству и DELIVERY_ACK остаются отдельной проверкой.
+- **Пересылка TEXT с Android внешнему клиенту:** внешний Node 26 на Windows
+  подписался на topic `Vh3-XTbTDkfMgJgv6lRbzw`, вычисленный из group id
+  `RoyWssProbe`. После отправки второго текста с Infinix устройство записало
+  `send type=TEXT transport=wss bytes=3536 → publish acknowledged`, а внешний
+  подписчик — `MESSAGE_RECEIVED topic=… bytes=3536`. Payload остался
+  зашифрованным (ключей группы у Node нет). Это подтверждает реальную
+  пересылку пользовательского зашифрованного TEXT через relay с Android на
+  другой внешний WSS‑клиент; DELIVERY_ACK/второй Android всё ещё не проверены.
+  Пробник: `tools/probes/device_topic_subscriber.js`.
 - Время в UI форматируется в локальной зоне устройства, а хранится/передаётся
   как Unix epoch seconds (UTC‑момент); разные TZ устройств и relay не меняют
   порядок/ACK. Исправлены старые UTC‑CHMM и зависший `SENDING` после WSS
