@@ -121,9 +121,58 @@ jobs:
           tool: cargo-deny
       - run: cargo deny check
 
+  wreq-native:
+    name: wreq JNI all Android ABIs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install 'ndk;27.0.12077973' 'platforms;android-35'
+        shell: bash
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/wreq-jni
+      - name: BoringSSL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
+          cargo install cargo-ndk --locked
+      - name: Build wreq JNI cdylib for all ABIs
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          (cd spikes/wreq-jni && cargo ndk \
+            -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 \
+            --platform 26 build --release)
+      - name: Stage native libraries
+        run: |
+          declare -A RUST_TRIPLE=( [arm64-v8a]=aarch64-linux-android [armeabi-v7a]=armv7-linux-androideabi [x86]=i686-linux-android [x86_64]=x86_64-linux-android )
+          declare -A NDK_LIBDIR=( [arm64-v8a]=aarch64-linux-android [armeabi-v7a]=arm-linux-androideabi [x86]=i686-linux-android [x86_64]=x86_64-linux-android )
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            target="${RUST_TRIPLE[$abi]}"
+            dest="staging/wreq-jni/$abi"
+            mkdir -p "$dest"
+            cp "spikes/wreq-jni/target/$target/release/libroy_wreq_jni.so" "$dest/"
+            cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${NDK_LIBDIR[$abi]}/libc++_shared.so" "$dest/"
+            file "$dest/libroy_wreq_jni.so"
+            ls -lh "$dest"
+          done
+      - name: Upload wreq JNI libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: wreq-jni-all-abis
+          path: staging/wreq-jni
+          if-no-files-found: error
+
   android:
     name: Android debug APK
     runs-on: ubuntu-latest
+    needs: wreq-native
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -146,21 +195,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-      - name: BoringSSL build dependencies for wreq JNI prototype
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
-          cargo install cargo-ndk --locked
-      - name: Build and package arm64 wreq JNI prototype
-        run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
-          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          (cd spikes/wreq-jni && cargo ndk -t arm64-v8a --platform 26 build --release)
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          cp spikes/wreq-jni/target/aarch64-linux-android/release/libroy_wreq_jni.so \
-            android/app/src/main/jniLibs/arm64-v8a/libroy_wreq_jni.so
-          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
-            android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+      - uses: actions/download-artifact@v7
+        with:
+          name: wreq-jni-all-abis
+          path: android/app/src/main/jniLibs
       # Gradle устанавливается action'ом — wrapper в репозитории не требуется.
       - uses: gradle/actions/setup-gradle@v6
         with:
@@ -181,8 +219,10 @@ jobs:
           unzip -l "$APK" | grep -q "lib/armeabi-v7a/libroy_core.so" || { echo "::error::Missing armeabi-v7a/libroy_core.so"; exit 1; }
           unzip -l "$APK" | grep -q "lib/x86/libroy_core.so" || { echo "::error::Missing x86/libroy_core.so"; exit 1; }
           unzip -l "$APK" | grep -q "lib/x86_64/libroy_core.so" || { echo "::error::Missing x86_64/libroy_core.so"; exit 1; }
-          unzip -l "$APK" | grep -q "lib/arm64-v8a/libroy_wreq_jni.so" || { echo "::error::Missing arm64-v8a/libroy_wreq_jni.so"; exit 1; }
-          unzip -l "$APK" | grep -q "lib/arm64-v8a/libc++_shared.so" || { echo "::error::Missing arm64-v8a/libc++_shared.so"; exit 1; }
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            unzip -l "$APK" | grep -q "lib/$abi/libroy_wreq_jni.so" || { echo "::error::Missing $abi/libroy_wreq_jni.so"; exit 1; }
+            unzip -l "$APK" | grep -q "lib/$abi/libc++_shared.so" || { echo "::error::Missing $abi/libc++_shared.so"; exit 1; }
+          done
           echo "All 4 ABIs verified in APK"
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
@@ -193,6 +233,7 @@ jobs:
   android-release:
     name: Android release APK (signed)
     runs-on: ubuntu-latest
+    needs: wreq-native
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v7
@@ -213,6 +254,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+      - uses: actions/download-artifact@v7
+        with:
+          name: wreq-jni-all-abis
+          path: android/app/src/main/jniLibs
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
