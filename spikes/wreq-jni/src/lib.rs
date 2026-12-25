@@ -2,6 +2,9 @@
 //! Android. Не заменяет рабочий OkHttp-транспорт и вызывается только из
 //! debug-триггера для проверки интеграции.
 
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -10,8 +13,8 @@ use base64::engine::general_purpose::STANDARD;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, Stream, StreamExt};
 use jni::JNIEnv;
-use jni::objects::{JObject, JString};
-use jni::sys::jstring;
+use jni::objects::{JByteArray, JObject, JString};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use serde_json::{Value, json};
 use wreq::ws::WebSocket;
 use wreq::ws::message::Message;
@@ -169,6 +172,297 @@ fn response_string(env: &mut JNIEnv, value: String) -> jstring {
     env.new_string(value)
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------
+// Потоковый WebSocket-движок для WssTransport. Kotlin владеет протоколом
+// (auth, ping, subscribe/publish) и reconnect-политикой; native даёт
+// Chrome149/TLS socket с неблокирующими командами и событием через poll().
+// ---------------------------------------------------------------------------
+
+enum SocketCommand {
+    Text(String),
+    Binary(Vec<u8>),
+    Close(u16, String),
+}
+
+enum SocketEvent {
+    Open,
+    Text(String),
+    Binary(Vec<u8>),
+    Closed(u16, String),
+    Error(String),
+}
+
+fn encode_event(event: SocketEvent) -> Vec<u8> {
+    let mut out = Vec::new();
+    match event {
+        SocketEvent::Open => out.push(1),
+        SocketEvent::Text(text) => {
+            out.push(2);
+            out.extend_from_slice(text.as_bytes());
+        }
+        SocketEvent::Binary(bytes) => {
+            out.push(3);
+            out.extend_from_slice(&bytes);
+        }
+        SocketEvent::Closed(code, reason) => {
+            out.push(4);
+            out.extend_from_slice(&code.to_le_bytes());
+            out.extend_from_slice(reason.as_bytes());
+        }
+        SocketEvent::Error(message) => {
+            out.push(5);
+            out.extend_from_slice(message.as_bytes());
+        }
+    }
+    out
+}
+
+struct NativeSocket {
+    commands: tokio::sync::mpsc::UnboundedSender<SocketCommand>,
+    events: Mutex<VecDeque<Vec<u8>>>,
+    wake: Condvar,
+    finished: AtomicBool,
+}
+
+impl NativeSocket {
+    fn emit(&self, event: SocketEvent) {
+        if let Ok(mut queue) = self.events.lock() {
+            queue.push_back(encode_event(event));
+            self.wake.notify_all();
+        }
+    }
+
+    fn finish(&self, event: SocketEvent) {
+        self.emit(event);
+        self.finished.store(true, Ordering::Release);
+        self.wake.notify_all();
+    }
+
+    /// `None` — timeout; после Closed/Error и опустошения очереди — sentinel 0.
+    fn poll(&self, timeout: Duration) -> Option<Vec<u8>> {
+        let mut queue = self.events.lock().ok()?;
+        loop {
+            if let Some(event) = queue.pop_front() {
+                return Some(event);
+            }
+            if self.finished.load(Ordering::Acquire) {
+                return Some(vec![0]);
+            }
+            let (guard, wait) = self.wake.wait_timeout(queue, timeout).ok()?;
+            queue = guard;
+            if wait.timed_out() && queue.is_empty() {
+                return None;
+            }
+        }
+    }
+}
+
+static SCHEMA_ID: AtomicU64 = AtomicU64::new(1);
+static SOCKETS: OnceLock<Mutex<HashMap<u64, Arc<NativeSocket>>>> = OnceLock::new();
+static SOCKET_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+fn sockets() -> &'static Mutex<HashMap<u64, Arc<NativeSocket>>> {
+    SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn socket_runtime() -> Result<&'static tokio::runtime::Runtime> {
+    if let Some(runtime) = SOCKET_RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .thread_name("roy-wreq")
+        .build()
+        .context("build shared tokio runtime")?;
+    let _ = SOCKET_RUNTIME.set(runtime);
+    SOCKET_RUNTIME.get().context("shared runtime unavailable")
+}
+
+/// Kotlin: `WreqNative.openSocket(url: String): Long`; 0 — ошибка запуска.
+#[no_mangle]
+pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_openSocket(
+    mut env: JNIEnv,
+    _this: JObject,
+    url: JString,
+) -> jlong {
+    let url: String = match env.get_string(&url) {
+        Ok(value) => value.into(),
+        Err(_) => return 0,
+    };
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let id = SCHEMA_ID.fetch_add(1, Ordering::Relaxed);
+    let socket = Arc::new(NativeSocket {
+        commands: tx,
+        events: Mutex::new(VecDeque::new()),
+        wake: Condvar::new(),
+        finished: AtomicBool::new(false),
+    });
+    if let Ok(mut map) = sockets().lock() {
+        map.insert(id, Arc::clone(&socket));
+    } else {
+        return 0;
+    }
+    let runtime = match socket_runtime() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            socket.finish(SocketEvent::Error(error.to_string()));
+            return id as jlong;
+        }
+    };
+    runtime.spawn(async move {
+        if let Err(error) = run_socket(url, rx, Arc::clone(&socket)).await {
+            socket.finish(SocketEvent::Error(format!("{error:#}")));
+        }
+    });
+    id as jlong
+}
+
+async fn run_socket(
+    url: String,
+    mut commands: tokio::sync::mpsc::UnboundedReceiver<SocketCommand>,
+    socket: Arc<NativeSocket>,
+) -> Result<()> {
+    let response = tokio::time::timeout(
+        Duration::from_secs(20),
+        wreq::websocket(url.as_str()).emulation(Emulation::Chrome149).send(),
+    )
+    .await
+    .context("WebSocket connect timeout")?
+    .context("wreq WebSocket connect")?;
+    let websocket = response.into_websocket().await.context("WebSocket upgrade")?;
+    let (mut sender, mut receiver) = websocket.split();
+    socket.emit(SocketEvent::Open);
+    let mut local_close: Option<(u16, String)> = None;
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(SocketCommand::Text(text)) => {
+                    sender.send(Message::text(text)).await.context("send text")?;
+                }
+                Some(SocketCommand::Binary(bytes)) => {
+                    sender.send(Message::binary(bytes)).await.context("send binary")?;
+                }
+                Some(SocketCommand::Close(code, reason)) => {
+                    local_close = Some((code, reason));
+                    break;
+                }
+                None => break,
+            },
+            incoming = receiver.next() => match incoming {
+                Some(Ok(Message::Text(text))) => socket.emit(SocketEvent::Text(text.to_string())),
+                Some(Ok(Message::Binary(bytes))) => socket.emit(SocketEvent::Binary(bytes.to_vec())),
+                Some(Ok(Message::Close(frame))) => {
+                    let (code, reason) = frame.map(|f| (u16::from(f.code), f.reason.to_string()))
+                        .unwrap_or((1000, String::new()));
+                    socket.finish(SocketEvent::Closed(code, reason));
+                    let _ = sender.close().await;
+                    return Ok(());
+                }
+                Some(Ok(_)) => {}
+                Some(Err(error)) => bail!("wreq receive: {error}"),
+                None => {
+                    socket.finish(SocketEvent::Closed(1006, "stream ended".to_string()));
+                    return Ok(());
+                }
+            },
+        }
+    }
+    let _ = sender.close().await;
+    if let Some((code, reason)) = local_close {
+        socket.finish(SocketEvent::Closed(code, reason));
+    } else {
+        socket.finish(SocketEvent::Closed(1000, "closed".to_string()));
+    }
+    Ok(())
+}
+
+fn with_socket<T>(handle: jlong, fallback: T, action: impl FnOnce(&NativeSocket) -> T) -> T {
+    let socket = sockets()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&(handle as u64)).cloned());
+    match socket {
+        Some(socket) => action(&socket),
+        None => fallback,
+    }
+}
+
+/// Kotlin: `WreqNative.poll(handle: Long, timeoutMs: Int): ByteArray?`.
+#[no_mangle]
+pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_poll(
+    env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    timeout_ms: jint,
+) -> jbyteArray {
+    let event = with_socket(handle, None, |socket| {
+        socket.poll(Duration::from_millis(timeout_ms.max(0) as u64))
+    });
+    match event {
+        Some(bytes) => match env.byte_array_from_slice(&bytes) {
+            Ok(array) => array.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        None => std::ptr::null_mut(),
+    }
+}
+
+fn send_command(handle: jlong, command: SocketCommand) -> jboolean {
+    with_socket(handle, JNI_FALSE, |socket| {
+        if socket.finished.load(Ordering::Acquire) || socket.commands.send(command).is_err() {
+            JNI_FALSE
+        } else {
+            JNI_TRUE
+        }
+    })
+}
+
+/// Kotlin: `WreqNative.sendText(handle, text): Boolean`.
+#[no_mangle]
+pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_sendText(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    text: JString,
+) -> jboolean {
+    match env.get_string(&text) {
+        Ok(value) => send_command(handle, SocketCommand::Text(value.into())),
+        Err(_) => JNI_FALSE,
+    }
+}
+
+/// Kotlin: `WreqNative.sendBinary(handle, data): Boolean`.
+#[no_mangle]
+pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_sendBinary(
+    env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    data: JByteArray,
+) -> jboolean {
+    match env.convert_byte_array(&data) {
+        Ok(bytes) => send_command(handle, SocketCommand::Binary(bytes)),
+        Err(_) => JNI_FALSE,
+    }
+}
+
+/// Kotlin: `WreqNative.closeSocket(handle)`. Не блокирует caller.
+#[no_mangle]
+pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_closeSocket(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) {
+    let removed = sockets()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&(handle as u64)));
+    if let Some(socket) = removed {
+        let _ = socket.commands.send(SocketCommand::Close(1000, "stop".to_string()));
+        socket.finish(SocketEvent::Closed(1000, "stop".to_string()));
+    }
 }
 
 /// Kotlin: `WreqNative.fingerprint()`. Возвращает компактную строку с

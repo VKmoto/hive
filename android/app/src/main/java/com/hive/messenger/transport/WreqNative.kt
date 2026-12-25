@@ -18,4 +18,16 @@ object WreqNative {
 
     /** Блокирующее измерение TLS-отпечатка; только фоновый поток. */
     external fun fingerprint(): String
+
+    /** Потоковый wreq WebSocket; handle=0 — ошибка. */
+    external fun openSocket(url: String): Long
+
+    /** Ждёт событие / timeout. Формат: [type,payload]; 0 — поток закрыт. */
+    external fun poll(handle: Long, timeoutMs: Int): ByteArray?
+
+    external fun sendText(handle: Long, text: String): Boolean
+
+    external fun sendBinary(handle: Long, data: ByteArray): Boolean
+
+    external fun closeSocket(handle: Long)
 }

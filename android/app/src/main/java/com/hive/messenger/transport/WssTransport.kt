@@ -14,13 +14,6 @@ import com.hive.messenger.core.unpadInternetFrame
 import com.hive.messenger.core.wssKeepaliveIntervalMs
 import com.hive.messenger.core.wssSendJitterMs
 import com.hive.messenger.core.wssRetryDelayMs
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.concurrent.Executors
@@ -72,15 +65,6 @@ class WssTransport(
     private var currentEndpointIndex = 0
     private var reconnectAttempts = 0
     private var reconnectScheduled = false
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        // Автоматические redirect'ы могли бы увести с wss; управляем сами.
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
-
     @Volatile
     private var started = false
 
@@ -88,7 +72,7 @@ class WssTransport(
     private var authenticated = false
 
     @Volatile
-    private var socket: WebSocket? = null
+    private var socket: WreqSocket? = null
 
     @Volatile
     private var pendingPingNonce: String? = null
@@ -135,10 +119,12 @@ class WssTransport(
         val port = if (portNumber == 443) "" else ":$portNumber"
         val url = "wss://${endpoint.host}$port${endpoint.path}"
         try {
-            socket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+            val candidate = WreqSocket(url, listener)
+            socket = candidate
+            candidate.start()
             DiagLog.i(TAG, "connecting host=${endpoint.host} port=${endpoint.port}")
         } catch (e: Exception) {
-            handleConnectionFailure(null, Exception("WSS URL build failed"))
+            handleConnectionFailure(null, Exception("WSS native socket start failed"))
         }
     }
 
@@ -170,7 +156,7 @@ class WssTransport(
 
     /** Закрывает текущую попытку, переключает endpoint и планирует reconnect
      *  по WSS-расписанию. Старые callback'и игнорируются по identity сокета. */
-    private fun handleConnectionFailure(webSocket: WebSocket?, reason: Exception) {
+    private fun handleConnectionFailure(webSocket: WreqSocket?, reason: Exception) {
         if (webSocket != null && socket !== webSocket) return
         synchronized(reconnectLock) {
             if (!started) return
@@ -235,7 +221,7 @@ class WssTransport(
             } catch (_: Exception) {
                 return@schedule
             }
-            if (!current.send(frame.toByteString())) return@schedule
+            if (!current.send(frame)) return@schedule
             DiagLog.d(TAG, "heartbeat sent")
             sendScheduler.schedule({
                 if (authenticated && socket === current && pendingPingNonce == nonceB64) {
@@ -268,7 +254,7 @@ class WssTransport(
             DiagLog.w(TAG, "subscribe frame padding failed")
             return
         }
-        val accepted = socket?.send(frame.toByteString()) ?: false
+        val accepted = socket?.send(frame) ?: false
         if (accepted) {
             synchronized(subscribedTopics) {
                 if (subscribe) subscribedTopics.add(topic) else subscribedTopics.remove(topic)
@@ -313,7 +299,7 @@ class WssTransport(
         val jitterMs = wssSendJitterMs(random.nextInt().toUInt()).toLong()
         val pending = PendingSend(
             webSocket = current,
-            frame = frame.toByteString(),
+            frame = frame,
             jitterMs = jitterMs,
             onSuccess = onSuccess,
             onError = onError,
@@ -327,8 +313,8 @@ class WssTransport(
     }
 
     private inner class PendingSend(
-        private val webSocket: WebSocket,
-        private val frame: ByteString,
+        private val webSocket: WreqSocket,
+        private val frame: ByteArray,
         private val jitterMs: Long,
         private val onSuccess: () -> Unit,
         private val onError: (Exception) -> Unit,
@@ -363,13 +349,13 @@ class WssTransport(
         }
     }
 
-    private val listener = object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
+    private val listener = object : WreqSocket.Listener {
+        override fun onOpen(webSocket: WreqSocket) {
             if (webSocket !== socket) return
             DiagLog.i(TAG, "TLS/WebSocket established")
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) {
+        override fun onMessage(webSocket: WreqSocket, text: String) {
             if (webSocket !== socket) return
             val obj = try {
                 JSONObject(text)
@@ -387,10 +373,10 @@ class WssTransport(
             }
         }
 
-        override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+        override fun onMessage(webSocket: WreqSocket, bytes: ByteArray) {
             if (webSocket !== socket) return
             val plain = try {
-                unpadInternetFrame(directByteBuffer(bytes.toByteArray()))
+                unpadInternetFrame(directByteBuffer(bytes))
             } catch (_: Exception) {
                 DiagLog.w(TAG, "invalid padded server frame")
                 return
@@ -427,7 +413,7 @@ class WssTransport(
             }
         }
 
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosing(webSocket: WreqSocket, code: Int, reason: String) {
             if (webSocket !== socket) return
             authenticated = false
             pendingPingNonce = null
@@ -435,7 +421,7 @@ class WssTransport(
             DiagLog.i(TAG, "server closing code=$code")
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosed(webSocket: WreqSocket, code: Int, reason: String) {
             if (webSocket !== socket) return
             authenticated = false
             pendingPingNonce = null
@@ -443,7 +429,7 @@ class WssTransport(
             handleConnectionFailure(webSocket, Exception("WSS closed code=$code"))
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(webSocket: WreqSocket, t: Throwable) {
             if (webSocket !== socket) return
             handleConnectionFailure(
                 webSocket,
@@ -452,7 +438,7 @@ class WssTransport(
         }
     }
 
-    private fun handleChallenge(webSocket: WebSocket, obj: JSONObject) {
+    private fun handleChallenge(webSocket: WreqSocket, obj: JSONObject) {
         try {
             val nonce = Base64.decode(obj.getString("nonce"), Base64.DEFAULT)
             val proof = signRelayAuth(
