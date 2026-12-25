@@ -30,6 +30,9 @@ jobs:
           sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
       - name: Run public relay probe with Chrome149 profile
         run: cargo run --release
+      - name: Measure emitted Chrome149 TLS fingerprint
+        continue-on-error: true
+        run: cargo run --release --bin fingerprint
 
   android-probe:
     name: wreq Android arm64 cross-build
