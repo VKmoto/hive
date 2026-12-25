@@ -240,8 +240,12 @@ fun RoyApp() {
         MembershipLog.open(dagPath, votesPath)
     }
 
-    // Runtime-разрешения BLE (Android 12+: BLUETOOTH_SCAN/CONNECT;
-    // legacy до API 30: ACCESS_FINE_LOCATION). Без них транспорт не стартует.
+    // Android разрешает только один активный запрос разрешений. Раньше
+    // BLE/Wi-Fi/микрофон/камера запускались четырьмя LaunchedEffect
+    // одновременно; система отбрасывала часть запросов (на чистой установке
+    // камера оставалась запрещённой и QR-сканер не открывался). Все runtime-
+    // разрешения запрашиваются одной группой, а камера дозапрашивается по
+    // нажатию «Войти по QR».
     val blePermissions = buildList {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             add(android.Manifest.permission.BLUETOOTH_SCAN)
@@ -250,29 +254,6 @@ fun RoyApp() {
             add(android.Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }.toTypedArray()
-
-    var blePermissionGranted by remember { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        blePermissionGranted = result.values.all { it }
-    }
-
-    LaunchedEffect(Unit) {
-        val granted = blePermissions.all { permission ->
-            androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-        if (granted) {
-            blePermissionGranted = true
-        } else {
-            permissionLauncher.launch(blePermissions)
-        }
-    }
-
-    // Wi-Fi Direct: Android 13+ требует NEARBY_WIFI_DEVICES, Android 10–12
-    // (и ниже, где доступен P2P) — ACCESS_FINE_LOCATION.
-    var wifiPermissionGranted by remember { mutableStateOf(false) }
     val wifiPermissions = remember {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             arrayOf(android.Manifest.permission.NEARBY_WIFI_DEVICES)
@@ -280,21 +261,40 @@ fun RoyApp() {
             arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }
-    val wifiPermissionLauncher = rememberLauncherForActivityResult(
+    fun isPermissionGranted(permission: String): Boolean =
+        androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    var blePermissionGranted by remember {
+        mutableStateOf(blePermissions.all(::isPermissionGranted))
+    }
+    var wifiPermissionGranted by remember {
+        mutableStateOf(wifiPermissions.all(::isPermissionGranted))
+    }
+    var micPermissionGranted by remember {
+        mutableStateOf(isPermissionGranted(android.Manifest.permission.RECORD_AUDIO))
+    }
+    var cameraPermissionGranted by remember {
+        mutableStateOf(isPermissionGranted(android.Manifest.permission.CAMERA))
+    }
+    var pendingJoinAfterCamera by remember { mutableStateOf(false) }
+    val runtimePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        wifiPermissionGranted = result.values.all { it }
+    ) {
+        blePermissionGranted = blePermissions.all(::isPermissionGranted)
+        wifiPermissionGranted = wifiPermissions.all(::isPermissionGranted)
+        micPermissionGranted = isPermissionGranted(android.Manifest.permission.RECORD_AUDIO)
+        cameraPermissionGranted = isPermissionGranted(android.Manifest.permission.CAMERA)
     }
 
     LaunchedEffect(Unit) {
-        val granted = wifiPermissions.all { permission ->
-            androidx.core.content.ContextCompat.checkSelfPermission(context, permission) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-        if (granted) {
-            wifiPermissionGranted = true
-        } else {
-            wifiPermissionLauncher.launch(wifiPermissions)
+        val required = (blePermissions.asList() + wifiPermissions.asList() + listOf(
+            android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.CAMERA,
+        )).distinct()
+        val missing = required.filterNot(::isPermissionGranted)
+        if (missing.isNotEmpty()) {
+            runtimePermissionLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -305,50 +305,18 @@ fun RoyApp() {
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    val requestCameraForJoin: () -> Unit = {
+        pendingJoinAfterCamera = true
+        runtimePermissionLauncher.launch(arrayOf(android.Manifest.permission.CAMERA))
+    }
+    LaunchedEffect(cameraPermissionGranted, pendingJoinAfterCamera) {
+        if (pendingJoinAfterCamera) {
+            pendingJoinAfterCamera = false
+            if (cameraPermissionGranted) showJoinGroup = true
+        }
+    }
 
     val chatsState = rememberChatsState(storage, dmStore, selfDmAddress)
-
-    // Разрешение на микрофон (голосовые заметки, spec §4.1). Запрашивается
-    // при старте; голосовая запись недоступна без него. Объявлено до
-    // chatState, чтобы передать лямбду проверки в ChatState.
-    var micPermissionGranted by remember { mutableStateOf(false) }
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        micPermissionGranted = granted
-    }
-
-    LaunchedEffect(Unit) {
-        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-            context, android.Manifest.permission.RECORD_AUDIO
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            micPermissionGranted = true
-        } else {
-            micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    // Разрешение на камеру (QR-сканер входа в группу, spec §3; запись
-    // видео, spec §4.3). Объявляется до chatState — лямбда-проверка
-    // используется в rememberChatState.
-    var cameraPermissionGranted by remember { mutableStateOf(false) }
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        cameraPermissionGranted = granted
-    }
-
-    LaunchedEffect(Unit) {
-        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-            context, android.Manifest.permission.CAMERA
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            cameraPermissionGranted = true
-        } else {
-            cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
-        }
-    }
 
     // Keystore-ключ устройства: используется для шифрования приватных ключей
     // в [IdentityStore] и KEM-секретов пар в [dmStore] (dm_shared_secrets).
@@ -540,11 +508,21 @@ fun RoyApp() {
                     },
                 )
             } else {
-                Text(
-                    text = stringResource(R.string.join_group_scan_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(16.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.join_group_scan_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = requestCameraForJoin) {
+                        Text(stringResource(R.string.join_group_allow_camera))
+                    }
+                }
             }
         } else if (showCreateGroup) {
             Row(
@@ -593,7 +571,10 @@ fun RoyApp() {
                 onOpenChat = { chatId -> openChatId = chatId },
                 onOpenDm = { peerId -> openDmPeerId = peerId },
                 onCreateGroup = { showCreateGroup = true },
-                onJoinGroup = { showJoinGroup = true },
+                onJoinGroup = {
+                    showJoinGroup = true
+                    if (!cameraPermissionGranted) requestCameraForJoin()
+                },
                 onOpenSettings = { showSettings = true },
             )
         } else {
