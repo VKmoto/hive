@@ -184,6 +184,7 @@ import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
 
 /** Ожидающее membership-предложение для UI: подписанное событие DAG и
  *  подсчитанные по явным Vote-событиям голоса действующих участников. */
@@ -3834,7 +3835,7 @@ private fun MessageInput(
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(10),
     ) { uris ->
-        val loaded = uris.map { readBytes(context, it) }.filter { it.isNotEmpty() }
+        val loaded = uris.map { readPhotoForSend(context, it) }.filter { it.isNotEmpty() }
         pendingPhotos = (pendingPhotos + loaded).take(10)
     }
     // Выбор файла: SAF GetContent (без разрешения READ_EXTERNAL_STORAGE).
@@ -4129,3 +4130,57 @@ private fun readBytes(context: android.content.Context, uri: Uri): ByteArray =
     } catch (_: Exception) {
         ByteArray(0)
     }
+
+/** Фото из галереи сжимается заранее: outbox ограничен 2 МиБ, а исходный
+ *  PNG-скриншот может один занимать больше. 10 × ≤170 КБ влезают вместе
+ *  с подписью и служебными кадрами. */
+private fun readPhotoForSend(context: Context, uri: Uri): ByteArray {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    try {
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    } catch (_: Exception) {
+        return ByteArray(0)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ByteArray(0)
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 1600) sampleSize *= 2
+    var bitmap = try {
+        resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(
+                it,
+                null,
+                BitmapFactory.Options().apply { inSampleSize = sampleSize },
+            )
+        }
+    } catch (_: Exception) {
+        null
+    } ?: return ByteArray(0)
+    val output = ByteArrayOutputStream()
+    var quality = 82
+    try {
+        while (true) {
+            output.reset()
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, output)
+            if (output.size() <= 170_000 || quality <= 45 && bitmap.width <= 320) break
+            if (quality > 45) {
+                quality -= 10
+            } else {
+                val next = Bitmap.createScaledBitmap(
+                    bitmap,
+                    maxOf(1, bitmap.width * 3 / 4),
+                    maxOf(1, bitmap.height * 3 / 4),
+                    true,
+                )
+                if (next !== bitmap) bitmap.recycle()
+                bitmap = next
+                quality = 70
+            }
+        }
+    } catch (_: Exception) {
+        return ByteArray(0)
+    } finally {
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
+    return output.toByteArray()
+}
