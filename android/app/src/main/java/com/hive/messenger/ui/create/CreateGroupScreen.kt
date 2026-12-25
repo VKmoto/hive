@@ -212,7 +212,6 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
                 state.create()
                 state.createdGroupId?.let(onCreated)
             },
-            enabled = state.groupName.isNotBlank() && state.password.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(

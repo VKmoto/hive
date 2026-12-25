@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            RoyTheme {
+            RoyTheme(darkTheme = true) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     RoyApp()
                 }
