@@ -461,13 +461,9 @@ private fun EmptyChats(
     onCreateGroup: (() -> Unit)? = null,
     groupsEmpty: Boolean = false,
 ) {
-    val accent = if (groupsEmpty) MaterialTheme.colorScheme.primary else RoySignalCyan
-    val mainText = if (groupsEmpty) MaterialTheme.colorScheme.onSurface else Color.White
-    val secondaryText = if (groupsEmpty) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        Color.White.copy(alpha = 0.88f)
-    }
+    val accent = RoySignalCyan
+    val mainText = Color.White
+    val secondaryText = Color.White.copy(alpha = 0.88f)
     Box(
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -539,11 +535,11 @@ private fun EmptyChats(
                     .heightIn(min = 52.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = if (groupsEmpty) MaterialTheme.colorScheme.primary else Color.White,
+                    contentColor = Color.White,
                 ),
                 border = BorderStroke(
-                    if (groupsEmpty) 1.5.dp else 1.dp,
-                    if (groupsEmpty) MaterialTheme.colorScheme.primary else RoySignalCyan.copy(alpha = 0.64f),
+                    1.dp,
+                    RoySignalCyan.copy(alpha = 0.64f),
                 ),
             ) {
                 Icon(Icons.Filled.QrCodeScanner, contentDescription = null)

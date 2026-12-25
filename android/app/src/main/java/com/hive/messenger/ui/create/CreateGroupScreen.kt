@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hive.messenger.ui.theme.RoySignalCyan
 import com.hive.messenger.R
 import com.hive.messenger.core.Group
 import com.hive.messenger.core.GroupVault
@@ -64,11 +65,11 @@ private fun groupFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
-    focusedLabelColor = MaterialTheme.colorScheme.primary,
-    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    cursorColor = MaterialTheme.colorScheme.primary,
+    focusedBorderColor = RoySignalCyan,
+    unfocusedBorderColor = RoySignalCyan.copy(alpha = 0.72f),
+    focusedLabelColor = RoySignalCyan,
+    unfocusedLabelColor = RoySignalCyan.copy(alpha = 0.78f),
+    cursorColor = RoySignalCyan,
 )
 
 /**
@@ -187,7 +188,7 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
         Text(
             text = stringResource(R.string.group_name_hint),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = Color.White,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 4.dp),
@@ -207,7 +208,7 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
         Text(
             text = stringResource(R.string.group_password_hint),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = Color.White,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 4.dp),
