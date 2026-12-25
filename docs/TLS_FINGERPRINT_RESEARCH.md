@@ -166,3 +166,24 @@ CI run `51773611219` (commit `299bd53`):
 strip/упаковки, соответствие JA3/JA4/H2 реальному Chrome 149 или работу
 heartbeat/reconnect после замены OkHttp. Эти пункты остаются следующими
 шагами; заявлять DPI‑маскировку завершённой нельзя.
+
+## 7. Что фактически выдал Chrome149-профиль
+
+В CI run `51775831690` (host job) дополнительный бинарник `fingerprint`
+сделал HTTPS‑запрос через тот же `wreq`/BoringSSL к
+`https://tls.peet.ws/api/all`. Получено:
+
+```text
+HTTP/h2
+JA3 hash: f880b1606f5bb299af7eb565163581e1
+JA4:      t13d1516h2_8daaf6152771_d8a2da3f94cd
+Peetprint hash: 1d4ffe9b0e34acac0bd883fa7f79d7b5
+User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ... Chrome/149.0.0.0 ...
+```
+
+Это измерение реально отправленного ClientHello/HTTP2, а не только название
+профиля. Однако оно ещё не сравнено с захватом настоящего Chrome 149 на
+контролируемом стенде; echo‑сервис также видит публичный IP CI, поэтому
+методику сравнения нужно закрепить до заявлений о совпадении. Для WSS
+используется HTTP/1.1 Upgrade, поэтому отдельно нужно проверить заголовки
+именно WebSocket handshake, не только HTTP/2 fingerprint.
