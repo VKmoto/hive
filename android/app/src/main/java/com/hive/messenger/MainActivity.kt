@@ -108,6 +108,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureImmersiveNavigation()
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            intent.getBooleanExtra("roy_wreq_probe", false)
+        ) {
+            Thread {
+                val result = try {
+                    com.hive.messenger.transport.WreqNative.probe("relay.aikeybot.ru")
+                } catch (error: Throwable) {
+                    "ERR: ${error.javaClass.name}: ${error.message}"
+                }
+                android.util.Log.i("RoyWreq", "native JNI probe: $result")
+            }.start()
+        }
 
         // Smoke test: load the Rust core library and call a simple method.
         // If this fails, the app will crash on startup with a clear error.

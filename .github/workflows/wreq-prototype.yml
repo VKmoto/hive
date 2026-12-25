@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "spikes/wreq-prototype/**"
+      - "spikes/wreq-jni/**"
       - ".github/workflows/wreq-prototype.yml"
   workflow_dispatch:
 
@@ -83,4 +84,50 @@ jobs:
             spikes/wreq-prototype/target/aarch64-linux-android/release/wreq-prototype
             spikes/wreq-prototype/target/aarch64-linux-android/release/fingerprint
             spikes/wreq-prototype/target/aarch64-linux-android/release/libc++_shared.so
+          if-no-files-found: error
+
+  android-jni:
+    name: wreq JNI library arm64 build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: spikes/wreq-jni
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install 'ndk;27.0.12077973' 'platforms;android-35'
+        shell: bash
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/wreq-jni
+      - name: BoringSSL/NDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
+          cargo install cargo-ndk --locked
+      - name: Cross-compile JNI cdylib
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a --platform 26 build --release
+      - name: Verify and bundle JNI library
+        run: |
+          LIB=target/aarch64-linux-android/release/libroy_wreq_jni.so
+          test -f "$LIB"
+          file "$LIB"
+          ls -lh "$LIB"
+          cp "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
+            target/aarch64-linux-android/release/libc++_shared.so
+      - name: Upload JNI prototype libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: wreq-jni-arm64
+          path: |
+            spikes/wreq-jni/target/aarch64-linux-android/release/libroy_wreq_jni.so
+            spikes/wreq-jni/target/aarch64-linux-android/release/libc++_shared.so
           if-no-files-found: error

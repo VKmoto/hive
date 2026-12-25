@@ -1,0 +1,26 @@
+[package]
+name = "roy-wreq-jni"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "JNI prototype: wreq/BoringSSL WebSocket inside the Roy Android process"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+roy-core = { version = "0.1.0", path = "../../core" }
+wreq = { version = "=0.16.5", default-features = false, features = [
+    "ws",
+    "tokio-rt",
+    "webpki-roots",
+    "prefix-symbols",
+] }
+wreq-util = "=0.2.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+futures-util = "0.3"
+serde_json = "1"
+base64 = "0.22"
+anyhow = "1"
+jni = "0.21"
