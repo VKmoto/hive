@@ -3,6 +3,7 @@ package com.hive.messenger
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -375,6 +376,7 @@ fun RoyApp() {
     var showOpenGroups by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
+    var joinReturnsToOpenGroups by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val requestCameraForJoin: () -> Unit = {
         pendingJoinAfterCamera = true
@@ -548,6 +550,34 @@ fun RoyApp() {
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId
         val currentDmPeer = openDmPeerId
+        val backFromDm: () -> Unit = {
+            openDmPeerId = null
+            dmState.closePeer()
+            chatsState.refresh()
+        }
+        val backFromJoin: () -> Unit = {
+            showJoinGroup = false
+            if (joinReturnsToOpenGroups) {
+                showOpenGroups = true
+                joinReturnsToOpenGroups = false
+            }
+        }
+        BackHandler(
+            enabled = currentDmPeer != null || showOpenGroups || showJoinGroup ||
+                showCreateGroup || showSettings || currentChatId != null,
+        ) {
+            when {
+                currentDmPeer != null -> backFromDm()
+                showOpenGroups -> showOpenGroups = false
+                showJoinGroup -> backFromJoin()
+                showCreateGroup -> {
+                    showCreateGroup = false
+                    showOpenGroups = true
+                }
+                showSettings -> showSettings = false
+                currentChatId != null -> openChatId = null
+            }
+        }
         if (currentDmPeer != null) {
             Row(
                 modifier = Modifier
@@ -555,11 +585,7 @@ fun RoyApp() {
                     .padding(top = 8.dp, start = 8.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
-                    openDmPeerId = null
-                    dmState.closePeer()
-                    chatsState.refresh()
-                }) {
+                IconButton(onClick = backFromDm) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_button),
@@ -610,6 +636,7 @@ fun RoyApp() {
                 onJoinByQr = {
                     showOpenGroups = false
                     showJoinGroup = true
+                    joinReturnsToOpenGroups = true
                     if (!cameraPermissionGranted) requestCameraForJoin()
                 },
             )
@@ -620,7 +647,7 @@ fun RoyApp() {
                     .padding(top = 8.dp, start = 8.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { showJoinGroup = false }) {
+                IconButton(onClick = backFromJoin) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_button),
@@ -636,6 +663,7 @@ fun RoyApp() {
                     state = joinGroupState,
                     onJoined = { groupId ->
                         showJoinGroup = false
+                        joinReturnsToOpenGroups = false
                         openChatId = groupId
                     },
                 )
@@ -708,6 +736,7 @@ fun RoyApp() {
                 onOpenGroups = { showOpenGroups = true },
                 onJoinGroup = {
                     showJoinGroup = true
+                    joinReturnsToOpenGroups = false
                     if (!cameraPermissionGranted) requestCameraForJoin()
                 },
                 onOpenSettings = { showSettings = true },
