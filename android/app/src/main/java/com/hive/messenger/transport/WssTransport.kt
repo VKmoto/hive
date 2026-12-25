@@ -168,6 +168,10 @@ class WssTransport(
             if (!started) return
             authenticated = false
             pendingPingNonce = null
+            // Relay хранит подписки только в рамках соединения. После
+            // reconnect (в т.ч. на другой endpoint) нужно отправить subscribe
+            // заново, иначе received-кадры больше не придут.
+            synchronized(subscribedTopics) { subscribedTopics.clear() }
             socket = null
             reconnectAttempts += 1
             if (endpoints.size > 1) {

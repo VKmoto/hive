@@ -7,6 +7,10 @@ const host = "relay.aikeybot.ru";
 const url = `wss://${host}/roy`;
 const groupId = process.argv[2];
 const reflect = process.argv.includes("--reflect");
+const chunkMode = process.argv.includes("--chunks");
+const chunkParts = new Map();
+let expectedChunks = 0;
+let reflectedAcks = 0;
 if (!groupId) {
   console.error("usage: node device_topic_subscriber.js <groupId>");
   process.exit(2);
@@ -100,6 +104,38 @@ function unpad(frame) {
     if (stage === "message" && decoded.type === "message") {
       if (decoded.topic !== topic) return;
       const payload = Buffer.from(decoded.payload, "base64");
+      if (chunkMode) {
+        if (payload.length < 52 || payload.subarray(0, 8).toString("latin1") !== "ROYCHNK1") {
+          console.error("EXPECTED_CHUNK got bytes=" + payload.length);
+          process.exit(1);
+        }
+        const index = payload.readInt32BE(40);
+        expectedChunks = payload.readInt32BE(44);
+        const totalBytes = payload.readInt32BE(48);
+        const digest = payload.subarray(8, 40);
+        chunkParts.set(index, payload.subarray(52));
+        console.log("CHUNK_RECEIVED index=" + index + " count=" + expectedChunks +
+          " bytes=" + (payload.length - 52));
+        if (chunkParts.size === expectedChunks) {
+          const assembled = Buffer.concat(
+            Array.from({ length: expectedChunks }, (_, i) => chunkParts.get(i)),
+          );
+          const ok = assembled.length === totalBytes &&
+            crypto.createHash("sha256").update(assembled).digest().equals(digest);
+          console.log("CHUNKS_ASSEMBLED total=" + assembled.length +
+            " sha256=" + (ok ? "OK" : "MISMATCH"));
+          if (!ok) process.exit(1);
+          stage = "reflecting";
+          for (const part of chunkParts.values()) {
+            ws.send(new Uint8Array(pad(JSON.stringify({
+              type: "publish",
+              topic,
+              payload: part.toString("base64"),
+            }))));
+          }
+        }
+        return;
+      }
       console.log("MESSAGE_RECEIVED topic=" + topic + " bytes=" + payload.length);
       if (!reflect) {
         console.log("PAYLOAD_B64=" + decoded.payload);
@@ -125,6 +161,18 @@ function unpad(frame) {
       stage = "done";
       ws.close(1000, "reflected");
       setTimeout(() => process.exit(0), 120);
+      return;
+    }
+    if (stage === "reflecting" && decoded.type === "published") {
+      reflectedAcks += 1;
+      if (reflectedAcks === expectedChunks) {
+        console.log("REFLECTED_CHUNKS=" + reflectedAcks +
+          " delivered=" + decoded.delivered);
+        clearTimeout(timeout);
+        stage = "done";
+        ws.close(1000, "reflected chunks");
+        setTimeout(() => process.exit(0), 120);
+      }
       return;
     }
     if (decoded.type === "error") {
