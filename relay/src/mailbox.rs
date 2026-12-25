@@ -5,15 +5,19 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 pub const MAILBOX_TTL_MILLIS: u64 = 72 * 60 * 60 * 1000;
 pub const MAX_MAILBOX_BYTES_PER_TOPIC: u64 = 256 * 1024 * 1024;
 pub const MAX_MAILBOX_ENTRIES_PER_TOPIC: usize = 4096;
 pub const MAX_MAILBOX_PAYLOAD_BYTES: usize = 196_608;
+pub const MAX_MAILBOX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_MAILBOX_TOTAL_ENTRIES: usize = 32_768;
 
 pub struct Mailbox {
     root: PathBuf,
     sequence: AtomicU64,
+    access: Mutex<()>,
 }
 
 struct Entry {
@@ -48,7 +52,32 @@ impl Mailbox {
         Ok(Self {
             root,
             sequence: AtomicU64::new(0),
+            access: Mutex::new(()),
         })
+    }
+
+    fn global_usage(&self, now_ms: u64) -> Result<(u64, usize), String> {
+        let mut bytes = 0_u64;
+        let mut count = 0_usize;
+        let topics = fs::read_dir(&self.root)
+            .map_err(|error| format!("mailbox root read failed: {error}"))?;
+        for topic in topics.flatten() {
+            if !topic.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let Some(topic_name) = topic.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let mut entries = self.entries(&topic_name)?;
+            self.prune(&mut entries, now_ms);
+            for entry in entries {
+                bytes = bytes.saturating_add(
+                    fs::metadata(&entry.path).map(|m| m.len()).unwrap_or(0),
+                );
+                count = count.saturating_add(1);
+            }
+        }
+        Ok((bytes, count))
     }
 
     fn topic_dir(&self, topic: &str) -> PathBuf {
@@ -92,6 +121,10 @@ impl Mailbox {
         if payload.is_empty() || payload.len() > MAX_MAILBOX_PAYLOAD_BYTES {
             return Err("mailbox payload size out of bounds".to_string());
         }
+        let _guard = self
+            .access
+            .lock()
+            .map_err(|_| "mailbox lock poisoned".to_string())?;
         let dir = self.topic_dir(topic);
         fs::create_dir_all(&dir).map_err(|error| format!("mailbox dir failed: {error}"))?;
         let mut entries = self.entries(topic)?;
@@ -110,6 +143,12 @@ impl Mailbox {
         {
             return Err("mailbox topic is full".to_string());
         }
+        let (global_bytes, global_entries) = self.global_usage(now_ms)?;
+        if global_entries >= MAX_MAILBOX_TOTAL_ENTRIES
+            || global_bytes.saturating_add(payload.len() as u64) > MAX_MAILBOX_TOTAL_BYTES
+        {
+            return Err("mailbox storage is full".to_string());
+        }
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
         let temp = dir.join(format!(".tmp-{}-{sequence}", std::process::id()));
         let mut file =
@@ -127,6 +166,10 @@ impl Mailbox {
 
     /// Возвращает блобы в порядке принятия; просроченные удаляются.
     pub fn fetch(&self, topic: &str, now_ms: u64) -> Result<Vec<Vec<u8>>, String> {
+        let _guard = self
+            .access
+            .lock()
+            .map_err(|_| "mailbox lock poisoned".to_string())?;
         let mut entries = self.entries(topic)?;
         self.prune(&mut entries, now_ms);
         let mut result = Vec::new();
@@ -208,6 +251,65 @@ mod tests {
             .fetch(topic, 1_000 + MAILBOX_TTL_MILLIS + 1)
             .expect("expired")
             .is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn concurrent_identical_publish_is_stored_once() {
+        let root = temp_dir("concurrent");
+        let mailbox = std::sync::Arc::new(Mailbox::open(root.clone()).expect("mailbox"));
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let topic = "DDDDDDDDDDDDDDDDDDDDDD";
+        let mut threads = Vec::new();
+        for _ in 0..8 {
+            let mailbox = std::sync::Arc::clone(&mailbox);
+            let barrier = std::sync::Arc::clone(&barrier);
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                mailbox.put(topic, b"same-ciphertext", 100).expect("put")
+            }));
+        }
+        let stored = threads
+            .into_iter()
+            .filter(|thread| thread.join().expect("thread"))
+            .count();
+        assert_eq!(stored, 1);
+        assert_eq!(mailbox.fetch(topic, 101).expect("fetch").len(), 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_empty_and_oversized_payload() {
+        let root = temp_dir("bounds");
+        let mailbox = Mailbox::open(root.clone()).expect("mailbox");
+        let topic = "EEEEEEEEEEEEEEEEEEEEEE";
+        assert!(mailbox.put(topic, &[], 1).is_err());
+        assert!(mailbox
+            .put(topic, &vec![0_u8; MAX_MAILBOX_PAYLOAD_BYTES + 1], 1)
+            .is_err());
+        assert!(mailbox.fetch(topic, 1).expect("empty").is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn new_put_prunes_expired_entries_in_other_topics() {
+        let root = temp_dir("global-prune");
+        let mailbox = Mailbox::open(root.clone()).expect("mailbox");
+        let old_topic = "FFFFFFFFFFFFFFFFFFFFFF";
+        let live_topic = "GGGGGGGGGGGGGGGGGGGGGG";
+        mailbox.put(old_topic, b"old", 1_000).expect("old put");
+        mailbox
+            .put(live_topic, b"new", 1_000 + MAILBOX_TTL_MILLIS + 1)
+            .expect("new put");
+        assert!(mailbox.fetch(old_topic, 1_000 + MAILBOX_TTL_MILLIS + 2)
+            .expect("old fetch")
+            .is_empty());
+        assert_eq!(
+            mailbox.fetch(live_topic, 1_000 + MAILBOX_TTL_MILLIS + 2)
+                .expect("live fetch")
+                .len(),
+            1
+        );
         let _ = fs::remove_dir_all(root);
     }
 }
