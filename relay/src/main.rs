@@ -408,7 +408,8 @@ fn handle_command(
         "subscribe" => {
             let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
             validate_topic(&topic)?;
-            let newly_subscribed = hub.lock()
+            let newly_subscribed = hub
+                .lock()
                 .map_err(|_| "hub poisoned".to_string())?
                 .subscribe(connection_id, &topic)?;
             let mut frames = vec![ack("subscribed", Some(&topic), None)?];
@@ -490,7 +491,9 @@ fn handle_command(
                 "nonce": nonce,
             }))
             .map_err(|_| "pong serialization failed".to_string())?;
-            Ok(vec![pad_internet_frame(&pong).map_err(|_| "pong padding failed".to_string())?])
+            Ok(vec![
+                pad_internet_frame(&pong).map_err(|_| "pong padding failed".to_string())?
+            ])
         }
         _ => Err("unknown command".to_string()),
     }

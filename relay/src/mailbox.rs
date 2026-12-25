@@ -102,9 +102,8 @@ impl Mailbox {
         }
         let mut total_bytes = 0_u64;
         for entry in &entries {
-            total_bytes = total_bytes.saturating_add(
-                fs::metadata(&entry.path).map(|m| m.len()).unwrap_or(0),
-            );
+            total_bytes =
+                total_bytes.saturating_add(fs::metadata(&entry.path).map(|m| m.len()).unwrap_or(0));
         }
         if entries.len() >= MAX_MAILBOX_ENTRIES_PER_TOPIC
             || total_bytes.saturating_add(payload.len() as u64) > MAX_MAILBOX_BYTES_PER_TOPIC
@@ -113,8 +112,8 @@ impl Mailbox {
         }
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
         let temp = dir.join(format!(".tmp-{}-{sequence}", std::process::id()));
-        let mut file = fs::File::create(&temp)
-            .map_err(|error| format!("mailbox temp failed: {error}"))?;
+        let mut file =
+            fs::File::create(&temp).map_err(|error| format!("mailbox temp failed: {error}"))?;
         file.write_all(payload)
             .and_then(|_| file.sync_all())
             .map_err(|error| format!("mailbox write failed: {error}"))?;
@@ -152,7 +151,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        std::env::temp_dir().join(format!("roy-mailbox-{name}-{unique}-{}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "roy-mailbox-{name}-{unique}-{}",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -161,10 +163,16 @@ mod tests {
         let mailbox = Mailbox::open(root.clone()).expect("mailbox");
         let topic = "AAAAAAAAAAAAAAAAAAAAAA";
         assert!(mailbox.put(topic, b"ciphertext", 10).expect("put"));
-        assert_eq!(mailbox.fetch(topic, 11).expect("fetch"), vec![b"ciphertext".to_vec()]);
+        assert_eq!(
+            mailbox.fetch(topic, 11).expect("fetch"),
+            vec![b"ciphertext".to_vec()]
+        );
         drop(mailbox);
         let reopened = Mailbox::open(root.clone()).expect("reopen");
-        assert_eq!(reopened.fetch(topic, 12).expect("fetch"), vec![b"ciphertext".to_vec()]);
+        assert_eq!(
+            reopened.fetch(topic, 12).expect("fetch"),
+            vec![b"ciphertext".to_vec()]
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -190,7 +198,10 @@ mod tests {
         let topic = "CCCCCCCCCCCCCCCCCCCCCC";
         mailbox.put(topic, b"soon-expired", 1_000).expect("put");
         assert_eq!(
-            mailbox.fetch(topic, 1_000 + MAILBOX_TTL_MILLIS).expect("at ttl").len(),
+            mailbox
+                .fetch(topic, 1_000 + MAILBOX_TTL_MILLIS)
+                .expect("at ttl")
+                .len(),
             1
         );
         assert!(mailbox
