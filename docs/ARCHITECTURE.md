@@ -712,6 +712,10 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   На Infinix nativeloader грузит их из `base.apk!/lib/arm64-v8a/…`, probe
   проходит полностью, writable‑warning исчез. APK ~36.5 MB debug.
   Production‑переключение OkHttp→wreq и все ABI ещё впереди.
+- **JNI fingerprint (`f9c3c21`):** внутри процесса Roy измерен Chrome149:
+  HTTP/2 h2, JA4 `t13d1516h2_8daaf6152771_d8a2da3f94cd`, Peetprint
+  `1d4ffe9b0e34acac0bd883fa7f79d7b5`, UA Chrome/149. Совпало с host и
+  standalone Android. Штатный WSS по‑прежнему OkHttp; это debug‑probe.
 
 ## 6. Открытые вопросы
 

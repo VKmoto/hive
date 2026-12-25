@@ -275,3 +275,23 @@ I/RoyWreq: native JNI probe:
 debug‑прототип: только arm64, release job библиотеку не упаковывает,
 `WssTransport` не переключён, потокового JNI API нет. Следующий этап —
 production‑упаковка всех ABI/engine.
+
+### 9.2 Fingerprint из JNI внутри процесса Roy (commit `f9c3c21`)
+
+В тот же cdylib добавлен `WreqNative.fingerprint()` (debug extra
+`roy_wreq_fingerprint`), измеряющий фактически отправленный TLS/HTTP2
+профиль через `tls.peet.ws`. На Infinix в процессе Roy (pid 5612):
+
+```text
+HTTP="h2"
+JA4="t13d1516h2_8daaf6152771_d8a2da3f94cd"
+PEETPRINT="1d4ffe9b0e34acac0bd883fa7f79d7b5"
+UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ... Chrome/149.0.0.0 Safari/537.36"
+```
+
+JA4 и Peetprint совпали с host‑измерением и standalone‑запуском на Android.
+UI при этом не закрывался: обычный MainActivity оставался активным, probe
+выполнялся в фоновом потоке. Это подтверждает Chrome149 fingerprint именно
+из JNI/приложения. Но `fingerprint()` — отдельный запрос, а штатный WSS
+транспорт всё ещё OkHttp; поэтому DPI‑маскировка обычного канала ещё не
+включена.
