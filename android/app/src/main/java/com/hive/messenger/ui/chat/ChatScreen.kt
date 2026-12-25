@@ -3941,6 +3941,7 @@ private fun MessageInput(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EmojiPickerDialog(
     onPick: (String) -> Unit,
