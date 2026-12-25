@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessageStore
+import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.Storage
 import com.hive.messenger.transport.TransportMode
 import com.hive.messenger.transport.TransportStatus
@@ -103,18 +104,30 @@ class ChatsState(
     private val storage: Storage,
     private val dmStore: DirectMessageStore,
     private val selfPeerId: String,
+    private val groupVault: GroupVault? = null,
 ) {
     val items = mutableStateOf<List<ChatItem>>(emptyList())
 
     /** Обновляет список чатов (вызывается после отправки/приёма). */
     fun refresh() {
-        val groupChats = storage.listChats().map { chat ->
-            ChatItem.GroupChat(
-                chat.chatId,
-                chat.messageCount.toLong(),
-                chat.lastMessageAt.toLong(),
-            )
+        val summaries = storage.listChats().associateBy { it.chatId }
+        val savedIds = try {
+            groupVault?.listGroupIds().orEmpty()
+        } catch (_: Exception) {
+            emptyList()
         }
+        val groupIds = LinkedHashSet<String>().apply {
+            addAll(savedIds)
+            addAll(summaries.keys)
+        }
+        val groupChats = groupIds.map { id ->
+            val summary = summaries[id]
+            ChatItem.GroupChat(
+                id,
+                summary?.messageCount?.toLong() ?: 0L,
+                summary?.lastMessageAt?.toLong() ?: 0L,
+            )
+        }.sortedWith(compareByDescending<ChatItem.GroupChat> { it.lastMessageAt }.thenBy { it.chatId })
         val dmPeers = dmStore.listPeers(selfPeerId).map { peer ->
             ChatItem.DmPeer(
                 peer.peerId,
@@ -133,9 +146,10 @@ fun rememberChatsState(
     storage: Storage,
     dmStore: DirectMessageStore,
     selfPeerId: String,
+    groupVault: GroupVault? = null,
 ): ChatsState {
-    return remember(storage, dmStore, selfPeerId) {
-        ChatsState(storage, dmStore, selfPeerId).also { it.refresh() }
+    return remember(storage, dmStore, selfPeerId, groupVault) {
+        ChatsState(storage, dmStore, selfPeerId, groupVault).also { it.refresh() }
     }
 }
 
@@ -152,7 +166,7 @@ fun ChatsScreen(
     state: ChatsState,
     onOpenChat: (String) -> Unit,
     onOpenDm: (String) -> Unit,
-    onOpenGroups: () -> Unit,
+    onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
     onOpenSettings: () -> Unit,
     selectedTransport: TransportMode = TransportMode.AUTO,
@@ -201,7 +215,7 @@ fun ChatsScreen(
             when {
                 items.isEmpty() -> EmptyChats(
                     modifier = Modifier.weight(1f),
-                    onOpenGroups = onOpenGroups,
+                    onCreateGroup = onCreateGroup,
                     onJoinGroup = onJoinGroup,
                     showBackdrop = false,
                 )
@@ -266,9 +280,9 @@ fun ChatsScreen(
         if (showActions) {
             ModalBottomSheet(onDismissRequest = { showActions = false }) {
                 NewChatActions(
-                    onOpenGroups = {
+                    onCreateGroup = {
                         showActions = false
-                        onOpenGroups()
+                        onCreateGroup()
                     },
                     onJoinGroup = {
                         showActions = false
@@ -433,7 +447,7 @@ private fun WelcomeBackdrop(modifier: Modifier) {
 @Composable
 private fun EmptyChats(
     modifier: Modifier,
-    onOpenGroups: () -> Unit,
+    onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
     showBackdrop: Boolean = true,
 ) {
@@ -480,7 +494,7 @@ private fun EmptyChats(
             )
             Spacer(modifier = Modifier.height(24.dp))
             Button(
-                onClick = onOpenGroups,
+                onClick = onCreateGroup,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp),
@@ -493,7 +507,7 @@ private fun EmptyChats(
                 Icon(Icons.Filled.GroupAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.open_group_button),
+                    text = stringResource(R.string.create_group_button),
                     textAlign = TextAlign.Center,
                 )
             }
@@ -565,7 +579,7 @@ private fun EmptySearch(modifier: Modifier, onClear: () -> Unit) {
 
 @Composable
 private fun NewChatActions(
-    onOpenGroups: () -> Unit,
+    onCreateGroup: () -> Unit,
     onJoinGroup: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -582,8 +596,8 @@ private fun NewChatActions(
         )
         NewChatAction(
             icon = Icons.Filled.GroupAdd,
-            label = stringResource(R.string.open_group_button),
-            onClick = onOpenGroups,
+            label = stringResource(R.string.create_group_button),
+            onClick = onCreateGroup,
         )
         NewChatAction(
             icon = Icons.Filled.QrCodeScanner,
@@ -677,18 +691,24 @@ private fun ChatRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = formatTime(lastMessageAt),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (lastMessageAt > 0L) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = formatTime(lastMessageAt),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stringResource(R.string.chat_message_count, messageCount.toInt()),
+                    text = if (messageCount == 0L) {
+                        stringResource(R.string.open_group_tap_hint)
+                    } else {
+                        stringResource(R.string.chat_message_count, messageCount.toInt())
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

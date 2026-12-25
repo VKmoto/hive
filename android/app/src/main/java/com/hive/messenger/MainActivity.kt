@@ -64,7 +64,6 @@ import com.hive.messenger.ui.chat.rememberChatState
 import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.ui.create.CreateGroupScreen
-import com.hive.messenger.ui.create.OpenGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
 import com.hive.messenger.ui.dm.DmScreen
 import com.hive.messenger.ui.dm.rememberDmState
@@ -373,11 +372,8 @@ fun RoyApp() {
     // null → список чатов. showCreateGroup/showJoinGroup/showSettings — формы.
     var openChatId by remember { mutableStateOf<String?>(null) }
     var openDmPeerId by remember { mutableStateOf<String?>(null) }
-    var showOpenGroups by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
-    var joinReturnsToOpenGroups by remember { mutableStateOf(false) }
-    var chatReturnsToOpenGroups by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val requestCameraForJoin: () -> Unit = {
         pendingJoinAfterCamera = true
@@ -390,7 +386,7 @@ fun RoyApp() {
         }
     }
 
-    val chatsState = rememberChatsState(storage, dmStore, selfDmAddress)
+    val chatsState = rememberChatsState(storage, dmStore, selfDmAddress, groupVault)
 
     // Keystore-ключ устройства: используется для шифрования приватных ключей
     // в [IdentityStore] и KEM-секретов пар в [dmStore] (dm_shared_secrets).
@@ -558,30 +554,19 @@ fun RoyApp() {
         }
         val backFromJoin: () -> Unit = {
             showJoinGroup = false
-            if (joinReturnsToOpenGroups) {
-                showOpenGroups = true
-                joinReturnsToOpenGroups = false
-            }
         }
         val backFromChat: () -> Unit = {
             openChatId = null
-            if (chatReturnsToOpenGroups) {
-                showOpenGroups = true
-                chatReturnsToOpenGroups = false
-            }
+            chatsState.refresh()
         }
         BackHandler(
-            enabled = currentDmPeer != null || showOpenGroups || showJoinGroup ||
+            enabled = currentDmPeer != null || showJoinGroup ||
                 showCreateGroup || showSettings || currentChatId != null,
         ) {
             when {
                 currentDmPeer != null -> backFromDm()
-                showOpenGroups -> showOpenGroups = false
                 showJoinGroup -> backFromJoin()
-                showCreateGroup -> {
-                    showCreateGroup = false
-                    showOpenGroups = true
-                }
+                showCreateGroup -> showCreateGroup = false
                 showSettings -> showSettings = false
                 currentChatId != null -> backFromChat()
             }
@@ -613,42 +598,6 @@ fun RoyApp() {
                 transportStatus = transportStatus.value,
                 onSelectTransportMode = selectTransportMode,
             )
-        } else if (showOpenGroups) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { showOpenGroups = false }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.back_button),
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.open_group_button),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            OpenGroupScreen(
-                vault = groupVault,
-                onOpenGroup = { groupId ->
-                    showOpenGroups = false
-                    openChatId = groupId
-                    chatReturnsToOpenGroups = true
-                },
-                onCreateGroup = {
-                    showOpenGroups = false
-                    showCreateGroup = true
-                },
-                onJoinByQr = {
-                    showOpenGroups = false
-                    showJoinGroup = true
-                    joinReturnsToOpenGroups = true
-                    if (!cameraPermissionGranted) requestCameraForJoin()
-                },
-            )
         } else if (showJoinGroup) {
             Row(
                 modifier = Modifier
@@ -672,9 +621,8 @@ fun RoyApp() {
                     state = joinGroupState,
                     onJoined = { groupId ->
                         showJoinGroup = false
-                        chatReturnsToOpenGroups = joinReturnsToOpenGroups
-                        joinReturnsToOpenGroups = false
                         openChatId = groupId
+                        chatsState.refresh()
                     },
                 )
             } else {
@@ -701,10 +649,7 @@ fun RoyApp() {
                     .padding(top = 8.dp, start = 8.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
-                    showCreateGroup = false
-                    showOpenGroups = true
-                }) {
+                IconButton(onClick = { showCreateGroup = false }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_button),
@@ -718,7 +663,7 @@ fun RoyApp() {
             CreateGroupScreen(createGroupState) { groupId ->
                 showCreateGroup = false
                 openChatId = groupId
-                chatReturnsToOpenGroups = true
+                chatsState.refresh()
             }
         } else if (showSettings) {
             Row(
@@ -744,13 +689,11 @@ fun RoyApp() {
                 state = chatsState,
                 onOpenChat = { chatId ->
                     openChatId = chatId
-                    chatReturnsToOpenGroups = false
                 },
                 onOpenDm = { peerId -> openDmPeerId = peerId },
-                onOpenGroups = { showOpenGroups = true },
+                onCreateGroup = { showCreateGroup = true },
                 onJoinGroup = {
                     showJoinGroup = true
-                    joinReturnsToOpenGroups = false
                     if (!cameraPermissionGranted) requestCameraForJoin()
                 },
                 onOpenSettings = { showSettings = true },
