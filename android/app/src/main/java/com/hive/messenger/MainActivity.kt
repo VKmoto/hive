@@ -725,7 +725,10 @@ private fun getOrCreateKeystoreSecretKey(): javax.crypto.SecretKey {
 
 /** Шифрует данные AES-256-GCM ключом Keystore. Формат: [nonce (12) || ct || tag]. */
 private fun keystoreEncrypt(key: javax.crypto.SecretKey, data: ByteArray): ByteArray {
-    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding", "AndroidKeyStore")
+    // AndroidKeyStore предоставляет неизвлекаемый SecretKey, но не Cipher.
+    // Шифр AES/GCM реализует системный JCE-провайдер (Conscrypt); указание
+    // "AndroidKeyStore" вторым аргументом на части OEM даёт NoSuchAlgorithm.
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
     val nonce = cipher.iv // 12 байт, генерируется Keystore
     val ct = cipher.doFinal(data)
@@ -735,7 +738,7 @@ private fun keystoreEncrypt(key: javax.crypto.SecretKey, data: ByteArray): ByteA
 /** Дешифрует данные AES-256-GCM ключом Keystore. Формат: [nonce (12) || ct || tag]. */
 private fun keystoreDecrypt(key: javax.crypto.SecretKey, blob: ByteArray): ByteArray {
     require(blob.size > 12) { "ciphertext blob too short" }
-    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding", "AndroidKeyStore")
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
     val spec = javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12)
     cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, spec)
     return cipher.doFinal(blob, 12, blob.size - 12)
