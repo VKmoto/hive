@@ -646,6 +646,19 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   создания identity; нажатие показало `Отправлено, ID: 35b3a2bd409b…`.
   На сервере найден файл `log-…-35b3a2bd409b….log` размером 2083 байта,
   mode `600`, UID 10001. После проверки тестовый файл удалён.
+- **Реальное пользовательское TEXT‑сообщение:** через UI создана группа
+  `RoyWssProbe` (локально, без второго участника), отправлено сообщение
+  «WSS real device». Журнал: `RoyChat drain … type=TEXT`, `send …
+  type=TEXT transport=wss ackRequired=false bytes=3528`, `publish queued
+  bytes=16384 jitter=365ms`, `transport accepted`, `publish acknowledged`;
+  в UI появился исходящий пузырь. Это подтверждает путь compose → outbox →
+  шифрование → WSS relay для пользовательского текста. Доставка второму
+  Android‑устройству и DELIVERY_ACK остаются отдельной проверкой.
+- Время в UI форматируется в локальной зоне устройства, а хранится/передаётся
+  как Unix epoch seconds (UTC‑момент); разные TZ устройств и relay не меняют
+  порядок/ACK. Исправлены старые UTC‑CHMM и зависший `SENDING` после WSS
+  accept при отсутствии ACK‑пиров: теперь `SENT ✓` (commit `47788e2`, CI
+  зелёный; повторная device‑проверка этих двух UI‑деталей ещё не делалась).
 - **Ручной выбор транспорта (commit `4d9c6ba`):** в Chats/Chat/DM добавлен
   селектор AUTO/MESH/INTERNET с живыми точками: Mesh = BLE или Wi‑Fi Direct
   `isRunning()`, Internet = WSS `started && authenticated`. Выбор хранится
