@@ -553,20 +553,18 @@ private fun EmptyChats(
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = stringResource(R.string.chats_welcome_photo_credit),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.SansSerif,
-                    letterSpacing = 0.sp,
-                ),
-                color = if (groupsEmpty) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    Color.White.copy(alpha = 0.80f)
-                },
-                textAlign = TextAlign.Center,
-            )
+            if (!groupsEmpty) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.chats_welcome_photo_credit),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.SansSerif,
+                        letterSpacing = 0.sp,
+                    ),
+                    color = Color.White.copy(alpha = 0.80f),
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
