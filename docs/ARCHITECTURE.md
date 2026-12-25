@@ -707,6 +707,11 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   WREQ_PUBLISHED_OK WREQ_PROBE_COMPLETE`. Штатный транспорт остаётся OkHttp;
   это экспериментальный debug‑trigger, не APK‑интеграция. Подробности —
   `docs/TLS_FINGERPRINT_RESEARCH.md` §9.
+- **JNI упакован в debug APK (`882a8c2`):** CI‑job Android debug собирает
+  wreq‑JNI и кладёт arm64 `libroy_wreq_jni.so`/`libc++_shared.so` в jniLibs.
+  На Infinix nativeloader грузит их из `base.apk!/lib/arm64-v8a/…`, probe
+  проходит полностью, writable‑warning исчез. APK ~36.5 MB debug.
+  Production‑переключение OkHttp→wreq и все ABI ещё впереди.
 
 ## 6. Открытые вопросы
 

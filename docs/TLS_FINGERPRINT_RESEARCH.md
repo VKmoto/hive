@@ -255,3 +255,23 @@ Android version`), probe не заменяет `WssTransport`, нет JNI‑API 
 потокового send/receive/reconnect, нет всех ABI. Следующий шаг — упаковать
 cdylib в `jniLibs/nativeLibraryDir`, оформить полноценный engine и перевести
 Transport на него после измерения/сравнения fingerprint.
+
+### 9.1 Упаковка в jniLibs (commit `882a8c2`)
+
+Debug‑job теперь собирает `spikes/wreq-jni` и кладёт arm64
+`libroy_wreq_jni.so` + `libc++_shared.so` в `android/app/src/main/jniLibs`.
+`WreqNative` загружает их через `System.loadLibrary`, без writable filesDir.
+APK вырос с ~30.6 до 36.5 MB (сжатый artifact, debug).
+
+На Infinix после чистой установки и запуска с `--ez roy_wreq_probe true`:
+
+```text
+nativeloader: Load /data/app/.../base.apk!/lib/arm64-v8a/libroy_wreq_jni.so ... ok
+I/RoyWreq: native JNI probe:
+  WREQ_AUTH_OK WREQ_PONG_OK WREQ_SUBSCRIBED WREQ_PUBLISHED_OK WREQ_PROBE_COMPLETE
+```
+
+Предупреждения `Attempt to load writable file` больше нет. Но это всё ещё
+debug‑прототип: только arm64, release job библиотеку не упаковывает,
+`WssTransport` не переключён, потокового JNI API нет. Следующий этап —
+production‑упаковка всех ABI/engine.
