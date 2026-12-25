@@ -716,6 +716,17 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   HTTP/2 h2, JA4 `t13d1516h2_8daaf6152771_d8a2da3f94cd`, Peetprint
   `1d4ffe9b0e34acac0bd883fa7f79d7b5`, UA Chrome/149. Совпало с host и
   standalone Android. Штатный WSS по‑прежнему OkHttp; это debug‑probe.
+- **Надёжность WSS/outbox по аудиту Qwen (в `227cae0`):**
+  `WssTransport.PendingSend` имеет once‑callback и `stop()` завершает
+  отложенные jitter‑отправки ошибкой (не залипает `transportSendInFlight`);
+  scheduler пересоздаётся при повторном `start()`. Payload вне лимита relay
+  `1..196608` байт получает `PermanentSendException` → удаляется из outbox и
+  показывается `FAILED`, без вечных `SENT`/ретраев. В Rust outbox добавлена
+  отдельная колонка `ack_attempts` с безопасной миграцией: ACK‑расписание
+  больше не наследует mesh‑`attempt_count`; тесты смешанных ошибок и миграции
+  зелёные. `WssTransport.onStartSuccess` вызывается после каждой успешной
+  re‑аутентификации, MainActivity делает `drain()` — парковка после возврата
+  сети подхватывается. Два Android‑устройства ещё ждут полевого прогона.
 
 ## 6. Открытые вопросы
 
