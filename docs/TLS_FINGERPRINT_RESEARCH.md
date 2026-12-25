@@ -136,3 +136,33 @@ tls.peet.ws, без отправки секретов). Если compile/ABI/str
   TI), логи без секретов, отсутствие silent fallback на HTTP;
 - отдельно записать, что отпечаток меняется со временем и требует
   обновления профилей.
+
+## 6. Результат первого PoC wreq (2026-12-25)
+
+Изолированный crate `spikes/wreq-prototype` и workflow
+`.github/workflows/wreq-prototype.yml` (не входит в основной CI/APK) проверили
+самый рискованный технический вопрос — собирается ли BoringSSL/WebSocket под
+Android NDK. Использованы pinned `wreq 0.16.5`, `wreq-util 0.2.1`,
+`Emulation::Chrome149`, features `ws`, `tokio-rt`, `webpki-roots`,
+`prefix-symbols`; подписи/auth используют существующий `roy-core`, а не
+самодельную криптографию.
+
+CI run `51773611219` (commit `299bd53`):
+
+- **host:** release‑сборка BoringSSL завершилась; реальный публичный relay дал
+  `WREQ_WSS_OPEN → WREQ_AUTH_OK → WREQ_PONG_OK → WREQ_SUBSCRIBED →
+  WREQ_PUBLISHED_OK delivered=0 → WREQ_PROBE_COMPLETE`. Это подтверждает
+  совместимость wreq/BoringSSL WebSocket с нашим padded protocol и
+  challenge‑response. Один клиент, поэтому delivered=0 ожидаем;
+- **Android:** cargo‑ndk 4.1.2, NDK 27.0.12077973, target
+  `aarch64-linux-android`, API 26. Сборка успешна; `file` показывает
+  `ELF 64-bit LSB pie executable, ARM aarch64`, интерпретатор
+  `/system/bin/linker64`, Android 26, NDK r27. Release‑бинарник **11 MB без
+  strip** (это размер standalone probe, а не прирост production APK);
+  тёплая CI‑сборка target заняла около 4 минут.
+
+Что PoC **не** доказывает: запуск на реальном Android‑устройстве, JNI/UniFFI
+интеграцию, отсутствие конфликтов символов в APK, размер библиотеки после
+strip/упаковки, соответствие JA3/JA4/H2 реальному Chrome 149 или работу
+heartbeat/reconnect после замены OkHttp. Эти пункты остаются следующими
+шагами; заявлять DPI‑маскировку завершённой нельзя.
