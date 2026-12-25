@@ -187,3 +187,43 @@ User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ... Chrome/149.0.0.0
 методику сравнения нужно закрепить до заявлений о совпадении. Для WSS
 используется HTTP/1.1 Upgrade, поэтому отдельно нужно проверить заголовки
 именно WebSocket handshake, не только HTTP/2 fingerprint.
+
+## 8. wreq/BoringSSL выполнен на реальном Infinix (2026-12-25)
+
+Android arm64‑бинарники `wreq-prototype` и `fingerprint` опубликованы CI
+artifact `wreq-android-arm64-probes` (run `51796996571`) вместе с
+`libc++_shared.so` из NDK. После push через ADB и запуска с
+`LD_LIBRARY_PATH=/data/local/tmp/roy-wreq`:
+
+```text
+WREQ_WSS_OPEN wss://relay.aikeybot.ru/roy
+WREQ_AUTH_OK
+WREQ_PONG_OK
+WREQ_SUBSCRIBED
+WREQ_PUBLISHED_OK delivered=0
+WREQ_PROBE_COMPLETE
+exit=0
+```
+
+То есть wreq + BoringSSL + `ws` реально работают на Android 13/Infinix,
+проходят системный DNS/TCP/TLS к публичному relay, challenge‑response
+Roy и padded WebSocket‑протокол. Это ещё standalone ARM64 ELF, не JNI/APK.
+
+`fingerprint` на устройстве вернул HTTP/2 h2, User‑Agent Chrome/149 и:
+
+- JA4 `t13d1516h2_8daaf6152771_d8a2da3f94cd` — совпал между двумя
+  запусками на устройстве и host‑прогоном;
+- Peetprint `1d4ffe9b0e34acac0bd883fa7f79d7b5` — также стабилен и совпал с
+  host;
+- JA3 hash отличался между последовательными device‑запусками
+  (`a4d5bafd…`, затем `6dc6272d…`); у host также был другой JA3 при том же
+  JA4. Вероятное объяснение — BoringSSL permute extensions; для сравнения
+  профилей использовать JA4/Peetprint и/или контролируемый capture, а не
+  единственное значение JA3.
+
+Размеры артефактов того же CI run: `wreq-prototype` 10.7 MB,
+`fingerprint` 8.7 MB, `libc++_shared.so` 1.8 MB (release, без strip
+исполняемых; это не прирост APK). До интеграции надо заменить отдельные
+бинарники JNI/UniFFI библиотекой, проверить strip/ABI и сравнить с
+захватом настоящего Chrome 149. Заявлять завершённую DPI‑маскировку пока
+нельзя.
