@@ -180,7 +180,6 @@ import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
 import com.hive.messenger.transport.TransportMode
 import com.hive.messenger.transport.effectiveAvailability
-import com.hive.messenger.transport.MAX_WSS_PUBLISH_PAYLOAD_BYTES
 import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
@@ -261,13 +260,19 @@ class ChatState(
     private var awaitingWssMailboxId: String? = null
 
     init {
-        wssTransport?.setOnPublishAcknowledged { mailboxStored ->
-            onWssPublishAcknowledged(mailboxStored)
+        wssTransport?.setOnPublishAcknowledged { source, mailboxStored ->
+            onWssPublishAcknowledged(source, mailboxStored)
         }
     }
 
-    private fun onWssPublishAcknowledged(mailboxStored: Boolean) {
+    private fun onWssPublishAcknowledged(source: ByteArray, mailboxStored: Boolean) {
+        val sourceId = try {
+            decodeMessage(source).id
+        } catch (_: Exception) {
+            return
+        }
         val id = awaitingWssMailboxId ?: return
+        if (id != sourceId) return
         awaitingWssMailboxId = null
         if (!mailboxStored) return
         val now = System.currentTimeMillis() / 1000
@@ -1386,8 +1391,7 @@ class ChatState(
                     "transport=${target.id} ackRequired=$awaitingAck bytes=${encoded.size}",
             )
             awaitingWssMailboxId = if (
-                target.id == "wss" && awaitingAck &&
-                encoded.size <= MAX_WSS_PUBLISH_PAYLOAD_BYTES
+                target.id == "wss" && awaitingAck
             ) {
                 message.id
             } else {

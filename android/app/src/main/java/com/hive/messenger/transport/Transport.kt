@@ -43,7 +43,7 @@ interface Transport {
     fun setOnMessageReceived(handler: (ByteArray) -> Unit)
 
     /** WSS only: relay подтвердил durable mailbox для последнего publish. */
-    fun setOnPublishAcknowledged(handler: ((Boolean) -> Unit)?) {}
+    fun setOnPublishAcknowledged(handler: ((ByteArray, Boolean) -> Unit)?) {}
 
     /**
      * Проверяет, запущен ли транспорт.

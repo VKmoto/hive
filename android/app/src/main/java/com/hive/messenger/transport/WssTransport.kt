@@ -55,6 +55,29 @@ class WssTransport(
     private val pendingSends = java.util.concurrent.ConcurrentHashMap.newKeySet<PendingSend>()
     private val pendingUploads = java.util.concurrent.ConcurrentHashMap.newKeySet<ChunkedUpload>()
     private val chunkAssembler = WssChunkAssembler()
+    private val publishAckLock = Any()
+    private val publishAckBatches = ArrayDeque<PublishBatch>()
+
+    private class PublishBatch(
+        val data: ByteArray,
+        val expected: Int,
+        var acknowledged: Int = 0,
+        var mailboxAll: Boolean = true,
+    )
+
+    private fun registerPublishBatch(data: ByteArray, count: Int): PublishBatch {
+        val batch = PublishBatch(data, count)
+        synchronized(publishAckLock) { publishAckBatches.addLast(batch) }
+        return batch
+    }
+
+    private fun discardPublishBatch(batch: PublishBatch) {
+        synchronized(publishAckLock) { publishAckBatches.remove(batch) }
+    }
+
+    private fun clearPublishBatches() {
+        synchronized(publishAckLock) { publishAckBatches.clear() }
+    }
 
     private fun newSendScheduler() = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "RoyWssSend").apply { isDaemon = true }
@@ -81,7 +104,7 @@ class WssTransport(
     private var pendingPingNonce: String? = null
 
     private var onMessageReceived: ((ByteArray) -> Unit)? = null
-    private var onPublishAcknowledged: ((Boolean) -> Unit)? = null
+    private var onPublishAcknowledged: ((ByteArray, Boolean) -> Unit)? = null
     private var onStartSuccess: (() -> Unit)? = null
     private var onStartError: ((Exception) -> Unit)? = null
     private val desiredTopics = linkedSetOf<String>()
@@ -91,7 +114,7 @@ class WssTransport(
         onMessageReceived = handler
     }
 
-    override fun setOnPublishAcknowledged(handler: ((Boolean) -> Unit)?) {
+    override fun setOnPublishAcknowledged(handler: ((ByteArray, Boolean) -> Unit)?) {
         onPublishAcknowledged = handler
     }
 
@@ -177,6 +200,7 @@ class WssTransport(
             // reconnect (в т.ч. на другой endpoint) нужно отправить subscribe
             // заново, иначе received-кадры больше не придут.
             synchronized(subscribedTopics) { subscribedTopics.clear() }
+            clearPublishBatches()
             socket = null
             reconnectAttempts += 1
             if (endpoints.size > 1) {
@@ -319,6 +343,7 @@ class WssTransport(
             webSocket = current,
             frame = frame,
             jitterMs = jitterMs,
+            ackBatch = registerPublishBatch(data, 1),
             onSuccess = onSuccess,
             onError = onError,
         )
@@ -334,6 +359,7 @@ class WssTransport(
         private val webSocket: WreqSocket,
         private val frame: ByteArray,
         private val jitterMs: Long,
+        private val ackBatch: PublishBatch,
         private val onSuccess: () -> Unit,
         private val onError: (Exception) -> Unit,
     ) : Runnable {
@@ -360,6 +386,7 @@ class WssTransport(
         }
 
         fun fail(error: Exception) {
+            discardPublishBatch(ackBatch)
             if (settled.compareAndSet(false, true)) {
                 pendingSends.remove(this)
                 mainHandler.post { onError(error) }
@@ -384,6 +411,7 @@ class WssTransport(
             data = data,
             digest = digest,
             count = count,
+            ackBatch = registerPublishBatch(data, count),
             jitterMs = wssSendJitterMs(random.nextInt().toUInt()).toLong(),
             onSuccess = onSuccess,
             onError = onError,
@@ -402,6 +430,7 @@ class WssTransport(
         private val data: ByteArray,
         private val digest: ByteArray,
         private val count: Int,
+        private val ackBatch: PublishBatch,
         val jitterMs: Long,
         private val onSuccess: () -> Unit,
         private val onError: (Exception) -> Unit,
@@ -449,6 +478,7 @@ class WssTransport(
         }
 
         fun fail(error: Exception) {
+            discardPublishBatch(ackBatch)
             if (settled.compareAndSet(false, true)) {
                 pendingUploads.remove(this)
                 mainHandler.post { onError(error) }
@@ -519,7 +549,28 @@ class WssTransport(
                         if (mailboxStored) "publish acknowledged; mailbox accepted"
                         else "publish acknowledged",
                     )
-                    mainHandler.post { onPublishAcknowledged?.invoke(mailboxStored) }
+                    val completed = synchronized(publishAckLock) {
+                        val batch = publishAckBatches.firstOrNull()
+                        if (batch == null) {
+                            null
+                        } else {
+                            batch.acknowledged += 1
+                            batch.mailboxAll = batch.mailboxAll && mailboxStored
+                            if (batch.acknowledged >= batch.expected) {
+                                publishAckBatches.removeFirst()
+                                batch
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                    if (completed != null) {
+                        val data = completed.data
+                        val mailboxAll = completed.mailboxAll
+                        mainHandler.post {
+                            onPublishAcknowledged?.invoke(data, mailboxAll)
+                        }
+                    }
                 }
                 "pong" -> {
                     val nonce = obj.optString("nonce")
