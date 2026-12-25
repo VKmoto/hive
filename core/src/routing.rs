@@ -54,8 +54,8 @@ pub enum Route {
 /// - high priority (text, voice, service frames, game messages) → BLE,
 ///   fallback to Wi-Fi Direct if BLE unavailable (stage 3: BLE off → Wi-Fi);
 /// - photo/video → Wi-Fi Direct, then gateway, otherwise [`Route::VideoBlocked`];
-/// - other bulk (photo, video, plugin APK) → Wi-Fi Direct, else BLE
-///   fallback (spec section 12.1: "photo/files — correct fallback/queue");
+/// - other bulk (photo, file, plugin APK) → Wi-Fi Direct, затем WSS
+///   (chunked), иначе BLE fallback (spec section 12.1);
 /// - if no transport available → [`Route::VideoBlocked`] for video,
 ///   [`Route::Ble`] (BLE preferred, caller checks availability) for others.
 #[uniffi::export]
@@ -87,9 +87,12 @@ pub fn route(message: &Message, availability: &TransportAvailability) -> Route {
                 }
             }
             _ => {
-                // bulk (photo, file): Wi-Fi Direct preferred, BLE fallback.
+                // bulk (photo, file): Wi-Fi Direct preferred, затем WSS
+                // (большое фото режется на chunked publish), иначе BLE.
                 if availability.wifi_direct {
                     Route::WifiDirect
+                } else if availability.internet_wss {
+                    Route::Wss
                 } else {
                     Route::Ble
                 }
@@ -195,6 +198,17 @@ mod tests {
     fn photo_falls_back_to_ble_without_wifi_direct() {
         let availability = TransportAvailability::default();
         assert_eq!(route(&msg(MessageType::Photo), &availability), Route::Ble);
+    }
+
+    #[test]
+    fn photo_prefers_wss_over_ble_when_wifi_direct_is_absent() {
+        let availability = TransportAvailability {
+            ble: true,
+            internet_wss: true,
+            ..Default::default()
+        };
+        assert_eq!(route(&msg(MessageType::Photo), &availability), Route::Wss);
+        assert_eq!(route(&msg(MessageType::File), &availability), Route::Wss);
     }
 
     #[test]

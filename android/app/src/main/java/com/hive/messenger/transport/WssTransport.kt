@@ -36,6 +36,7 @@ class PermanentSendException(message: String) : Exception(message)
 // до 196608 байт, но padded-кадр ограничен 262144 байтами: JSON-обёртка
 // publish + base64262076 и topic занимают 64 байта. 196500 оставляет запас.
 internal const val MAX_WSS_PUBLISH_PAYLOAD_BYTES = 196_500
+private const val WSS_CHUNK_INTERVAL_MS = 50L
 
 internal fun isRelayPayloadSizeValid(size: Int): Boolean =
     size in 1..MAX_WSS_PUBLISH_PAYLOAD_BYTES
@@ -52,6 +53,8 @@ class WssTransport(
     private val random = SecureRandom()
     private var sendScheduler = newSendScheduler()
     private val pendingSends = java.util.concurrent.ConcurrentHashMap.newKeySet<PendingSend>()
+    private val pendingUploads = java.util.concurrent.ConcurrentHashMap.newKeySet<ChunkedUpload>()
+    private val chunkAssembler = WssChunkAssembler()
 
     private fun newSendScheduler() = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "RoyWssSend").apply { isDaemon = true }
@@ -145,6 +148,9 @@ class WssTransport(
         // once-флаг не даст двойного callback, если задача уже выполнялась.
         pendingSends.toList().forEach {
             it.fail(Exception("WSS stopped before queued send"))
+        }
+        pendingUploads.toList().forEach {
+            it.fail(Exception("WSS stopped during chunked upload"))
         }
         try {
             current?.close(1000, "stop")
@@ -276,11 +282,14 @@ class WssTransport(
             onError(Exception("WSS topic derivation failed"))
             return
         }
-        if (!isRelayPayloadSizeValid(data.size)) {
-            // Повтор не поможет: relay отклонит тот же размер. Отдаём
-            // постоянную ошибку, чтобы ChatState пометил сообщение FAILED,
-            // а не показывал SENT и не ретраил его до истечения TTL.
+        if (data.isEmpty() || data.size > WssChunking.MAX_TRANSFER_BYTES) {
+            // Слишком большое даже для chunked-передачи сообщение не
+            // отправится повтором: явно FAILED, без вечного SENT.
             onError(PermanentSendException("WSS payload size out of bounds"))
+            return
+        }
+        if (!isRelayPayloadSizeValid(data.size)) {
+            sendChunked(data, topic, current, onSuccess, onError)
             return
         }
         val payload = Base64.encodeToString(data, Base64.NO_WRAP)
@@ -349,6 +358,95 @@ class WssTransport(
         }
     }
 
+    /** Большое зашифрованное сообщение — серия padded publish. Пауза 50 ms
+     *  держит темп ниже лимита relay (50 команд/с) и оставляет место ping. */
+    private fun sendChunked(
+        data: ByteArray,
+        topic: String,
+        current: WreqSocket,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit,
+    ) {
+        val digest = WssChunking.digest(data)
+        val count = WssChunking.chunkCount(data.size)
+        val upload = ChunkedUpload(
+            webSocket = current,
+            topic = topic,
+            data = data,
+            digest = digest,
+            count = count,
+            jitterMs = wssSendJitterMs(random.nextInt().toUInt()).toLong(),
+            onSuccess = onSuccess,
+            onError = onError,
+        )
+        pendingUploads.add(upload)
+        try {
+            sendScheduler.schedule(upload, upload.jitterMs, TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            upload.fail(Exception("WSS send scheduler stopped"))
+        }
+    }
+
+    private inner class ChunkedUpload(
+        private val webSocket: WreqSocket,
+        private val topic: String,
+        private val data: ByteArray,
+        private val digest: ByteArray,
+        private val count: Int,
+        val jitterMs: Long,
+        private val onSuccess: () -> Unit,
+        private val onError: (Exception) -> Unit,
+    ) : Runnable {
+        private val settled = AtomicBoolean(false)
+        private var index = 0
+
+        override fun run() {
+            try {
+                if (settled.get()) return
+                if (!isRunning() || socket !== webSocket) {
+                    fail(Exception("WSS session closed during chunked upload"))
+                    return
+                }
+                val chunk = WssChunking.buildChunk(data, digest, index)
+                val payload = Base64.encodeToString(chunk, Base64.NO_WRAP)
+                val plain = JSONObject()
+                    .put("type", "publish")
+                    .put("topic", topic)
+                    .put("payload", payload)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                val frame = padInternetFrame(directByteBuffer(plain))
+                if (!webSocket.send(frame)) {
+                    fail(Exception("WSS socket closed during chunked upload"))
+                    return
+                }
+                index += 1
+                if (index >= count) {
+                    if (settled.compareAndSet(false, true)) {
+                        pendingUploads.remove(this)
+                        DiagLog.i(TAG, "chunked publish queued bytes=${data.size} chunks=$count")
+                        mainHandler.post(onSuccess)
+                    }
+                } else {
+                    try {
+                        sendScheduler.schedule(this, WSS_CHUNK_INTERVAL_MS, TimeUnit.MILLISECONDS)
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        fail(Exception("WSS send scheduler stopped during chunked upload"))
+                    }
+                }
+            } catch (e: Throwable) {
+                fail(Exception("WSS chunk send failed: ${e.javaClass.simpleName}"))
+            }
+        }
+
+        fun fail(error: Exception) {
+            if (settled.compareAndSet(false, true)) {
+                pendingUploads.remove(this)
+                mainHandler.post { onError(error) }
+            }
+        }
+    }
+
     private val listener = object : WreqSocket.Listener {
         override fun onOpen(webSocket: WreqSocket) {
             if (webSocket !== socket) return
@@ -395,8 +493,13 @@ class WssTransport(
                         null
                     }
                     if (raw != null) {
-                        DiagLog.i(TAG, "message received bytes=${raw.size}")
-                        onMessageReceived?.invoke(raw)
+                        val assembled = chunkAssembler.accept(raw)
+                        if (assembled != null) {
+                            DiagLog.i(TAG, "message received bytes=${assembled.size}")
+                            onMessageReceived?.invoke(assembled)
+                        } else if (WssChunking.hasMagic(raw)) {
+                            DiagLog.d(TAG, "chunk received bytes=${raw.size}")
+                        }
                     }
                 }
                 "subscribed", "unsubscribed" -> DiagLog.d(TAG, "subscription acknowledged")
