@@ -175,6 +175,9 @@ fun ChatsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        if (items.isEmpty()) {
+            WelcomeBackdrop(modifier = Modifier.fillMaxSize())
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             ChatsTopBar(
                 searchOpen = searchOpen,
@@ -185,11 +188,14 @@ fun ChatsScreen(
                     if (!searchOpen) query = ""
                 },
                 onOpenSettings = onOpenSettings,
+                overPhoto = items.isEmpty(),
+                showSearch = items.isNotEmpty(),
             )
             TransportModeSelector(
                 selected = selectedTransport,
                 status = transportStatus,
                 onSelect = onSelectTransportMode,
+                onDarkBackdrop = items.isEmpty(),
             )
 
             when {
@@ -197,6 +203,7 @@ fun ChatsScreen(
                     modifier = Modifier.weight(1f),
                     onCreateGroup = onCreateGroup,
                     onJoinGroup = onJoinGroup,
+                    showBackdrop = false,
                 )
 
                 filteredItems.isEmpty() -> EmptySearch(
@@ -281,11 +288,13 @@ private fun ChatsTopBar(
     onQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    overPhoto: Boolean,
+    showSearch: Boolean,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(if (overPhoto) Color.Transparent else MaterialTheme.colorScheme.surface)
             .padding(horizontal = 8.dp),
     ) {
         Row(
@@ -299,25 +308,30 @@ private fun ChatsTopBar(
                 Text(
                     text = stringResource(R.string.chats_signal_overline),
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-                    color = MaterialTheme.colorScheme.tertiary,
+                    color = if (overPhoto) RoySignalCyan else MaterialTheme.colorScheme.tertiary,
                 )
                 Text(
                     text = stringResource(R.string.chats_title),
                     style = MaterialTheme.typography.headlineSmall,
+                    color = if (overPhoto) Color.White else MaterialTheme.colorScheme.onSurface,
                 )
             }
-            IconButton(onClick = onToggleSearch) {
-                Icon(
-                    imageVector = if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
-                    contentDescription = stringResource(
-                        if (searchOpen) R.string.chats_close_search else R.string.chats_search,
-                    ),
-                )
+            if (showSearch) {
+                IconButton(onClick = onToggleSearch) {
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+                        contentDescription = stringResource(
+                            if (searchOpen) R.string.chats_close_search else R.string.chats_search,
+                        ),
+                        tint = if (overPhoto) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.settings_title),
+                    tint = if (overPhoto) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -354,23 +368,20 @@ private fun ChatsTopBar(
     }
 }
 
+/**
+ * Фотография и технические слои под всем приветственным экраном, включая
+ * прозрачную шапку и моноширинный переключатель транспорта.
+ */
 @Composable
-private fun EmptyChats(
-    modifier: Modifier,
-    onCreateGroup: () -> Unit,
-    onJoinGroup: () -> Unit,
-) {
-    Box(
-        modifier = modifier.fillMaxWidth(),
-    ) {
+private fun WelcomeBackdrop(modifier: Modifier) {
+    Box(modifier = modifier) {
         Image(
             painter = painterResource(R.drawable.welcome_city),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // Тёмный scrim поверх фотографии: белый текст читается и в light, и в
-        // dark теме, а нижняя часть плавно переходит в поверхность приложения.
+        // Нижний scrim: белый текст и кнопки читаются в обеих темах.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -384,8 +395,24 @@ private fun EmptyChats(
                     ),
                 ),
         )
-        // Едва заметная техническая сетка поверх фотографии: отсылка к
-        // терминалу/шифрованной сети, не перекрывающая окна и текст.
+        // Верхний scrim под прозрачной шапкой и селектором: сохраняет
+        // читаемость белого заголовка/иконок на светлых окнах фотографии.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(188.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xE6051721),
+                            Color(0xA6051721),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+        // Едва заметная техническая сетка поверх фотографии.
         Canvas(modifier = Modifier.fillMaxSize()) {
             val step = 34.dp.toPx()
             val lineColor = RoySignalCyan.copy(alpha = 0.055f)
@@ -400,17 +427,21 @@ private fun EmptyChats(
                 y += step
             }
         }
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(horizontal = 24.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.welcome_transport_label),
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                color = RoySignalCyan,
-            )
+    }
+}
+
+@Composable
+private fun EmptyChats(
+    modifier: Modifier,
+    onCreateGroup: () -> Unit,
+    onJoinGroup: () -> Unit,
+    showBackdrop: Boolean = true,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        if (showBackdrop) {
+            WelcomeBackdrop(modifier = Modifier.fillMaxSize())
         }
         Column(
             modifier = Modifier
