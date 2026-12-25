@@ -135,7 +135,6 @@
     <string name="message_copied">Copied to clipboard</string>
     <string name="emoji_picker_button">Choose emoji</string>
     <string name="emoji_picker_title">Emoji</string>
-    <string name="paste_from_clipboard">Paste</string>
     <!-- Диагностический журнал для ручного тестирования. -->
     <string name="settings_diagnostics_open">Diagnostic log</string>
     <string name="settings_diagnostics_title">Working log</string>

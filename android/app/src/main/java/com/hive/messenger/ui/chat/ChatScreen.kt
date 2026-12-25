@@ -14,7 +14,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +70,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -3151,7 +3149,7 @@ private fun ChatWallpaper() {
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    if (dark) Color(0xD90D1823) else Color(0xCCD4E3EE)
+                    if (dark) Color(0xD90D1823) else Color(0xB8D4E3EE)
                 ),
         )
         Box(
@@ -3702,13 +3700,6 @@ private fun copyMessageText(context: Context, text: String) {
     clipboard?.setPrimaryClip(ClipData.newPlainText("Roy message", text))
 }
 
-private fun clipboardText(context: Context): String {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    val clip = clipboard?.primaryClip ?: return ""
-    if (clip.itemCount == 0) return ""
-    return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
-}
-
 /**
  * Поле ввода сообщения в стиле Telegram (DESIGN.md §5): скруглённое поле,
  * кнопки прикрепления фото/файла, кнопка микрофона (запись голосовой
@@ -3747,8 +3738,6 @@ private fun MessageInput(
     }
     var attachMenuExpanded by remember { mutableStateOf(false) }
     var emojiPickerVisible by remember { mutableStateOf(false) }
-    var pasteMenuExpanded by remember { mutableStateOf(false) }
-    var pendingClipboard by remember { mutableStateOf("") }
 
     Row(
         modifier = Modifier
@@ -3829,15 +3818,7 @@ private fun MessageInput(
                     value = value,
                     onValueChange = onValueChange,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onLongPress = {
-                                    pendingClipboard = clipboardText(context)
-                                    pasteMenuExpanded = true
-                                }
-                            )
-                        },
+                        .fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.message_input_hint)) },
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
@@ -3860,19 +3841,6 @@ private fun MessageInput(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { onSend() }),
                 )
-                DropdownMenu(
-                    expanded = pasteMenuExpanded,
-                    onDismissRequest = { pasteMenuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.paste_from_clipboard)) },
-                        enabled = pendingClipboard.isNotEmpty(),
-                        onClick = {
-                            onValueChange(value + pendingClipboard)
-                            pasteMenuExpanded = false
-                        },
-                    )
-                }
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
