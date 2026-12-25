@@ -9,6 +9,7 @@ const groupId = process.argv[2];
 const reflect = process.argv.includes("--reflect");
 const chunkMode = process.argv.includes("--chunks");
 const chunkParts = new Map();
+const chunkFrames = new Map();
 let expectedChunks = 0;
 let reflectedAcks = 0;
 if (!groupId) {
@@ -114,6 +115,7 @@ function unpad(frame) {
         const totalBytes = payload.readInt32BE(48);
         const digest = payload.subarray(8, 40);
         chunkParts.set(index, payload.subarray(52));
+        chunkFrames.set(index, payload);
         console.log("CHUNK_RECEIVED index=" + index + " count=" + expectedChunks +
           " bytes=" + (payload.length - 52));
         if (chunkParts.size === expectedChunks) {
@@ -126,7 +128,7 @@ function unpad(frame) {
             " sha256=" + (ok ? "OK" : "MISMATCH"));
           if (!ok) process.exit(1);
           stage = "reflecting";
-          for (const part of chunkParts.values()) {
+          for (const part of chunkFrames.values()) {
             ws.send(new Uint8Array(pad(JSON.stringify({
               type: "publish",
               topic,

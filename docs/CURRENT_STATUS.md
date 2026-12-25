@@ -21,6 +21,21 @@ Infinix X6837 A; копия для второго телефона лежит в
 - Финальный `ccb9498` установлен, но его welcome/Back и общие обои ещё
   требуют ручного подтверждения после установки.
 
+## Проверено после `32d7f16` (2026-12-26)
+- Chunked WSS на Android завершён end-to-end: Android отправил PHOTO
+  1 286 953 Б как 11 chunks; внешний Node собрал их (SHA-256 OK) и отразил
+  все 11 полных кадров (`REFLECTED_CHUNKS=11 delivered=1`). Android записал
+  11 `chunk received bytes=120052`, затем `message received bytes=1286953`
+  и `own echo ignored`. Это доказывает reassembly на Android после
+  исправления resubscribe; тестовый Node ранее ошибочно отражал тела без
+  заголовков — исправлено в `device_topic_subscriber.js`.
+- UI-контраст: возвращены насыщенные обои welcome с тёмными scrim, тёмная
+  палитра Roy на фото-экранах, white/cyan подписи и обводки. Форма создания:
+  постоянные белые метки сверху, поля 18dp `surfaceContainerHigh` с cyan
+  focus, primary-кнопка всегда активна и валидирует по нажатию. Проверено
+  скриншотами `device-roy-32d7f16-chats-dark.png` и
+  `device-roy-32d7f16-create-dark.png`.
+
 ## Реализовано и покрыто CI-тестами, но не проверено полностью на устройстве
 - Единые обои из `welcome_city.jpg` под всеми экранами кроме приветствия
   (`RoyWallpaper` в корне). Приветствие сохраняет исходное насыщенное фото.
