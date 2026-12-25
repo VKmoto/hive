@@ -9,6 +9,7 @@ package com.hive.messenger.transport
  */
 object WreqNative {
     init {
+        System.load("/data/user/0/com.hive.messenger/files/libc++_shared.so")
         System.load("/data/user/0/com.hive.messenger/files/libroy_wreq_jni.so")
     }
 
