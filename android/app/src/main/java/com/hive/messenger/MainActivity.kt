@@ -377,6 +377,7 @@ fun RoyApp() {
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
     var joinReturnsToOpenGroups by remember { mutableStateOf(false) }
+    var chatReturnsToOpenGroups by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val requestCameraForJoin: () -> Unit = {
         pendingJoinAfterCamera = true
@@ -562,6 +563,13 @@ fun RoyApp() {
                 joinReturnsToOpenGroups = false
             }
         }
+        val backFromChat: () -> Unit = {
+            openChatId = null
+            if (chatReturnsToOpenGroups) {
+                showOpenGroups = true
+                chatReturnsToOpenGroups = false
+            }
+        }
         BackHandler(
             enabled = currentDmPeer != null || showOpenGroups || showJoinGroup ||
                 showCreateGroup || showSettings || currentChatId != null,
@@ -575,7 +583,7 @@ fun RoyApp() {
                     showOpenGroups = true
                 }
                 showSettings -> showSettings = false
-                currentChatId != null -> openChatId = null
+                currentChatId != null -> backFromChat()
             }
         }
         if (currentDmPeer != null) {
@@ -628,6 +636,7 @@ fun RoyApp() {
                 onOpenGroup = { groupId ->
                     showOpenGroups = false
                     openChatId = groupId
+                    chatReturnsToOpenGroups = true
                 },
                 onCreateGroup = {
                     showOpenGroups = false
@@ -663,6 +672,7 @@ fun RoyApp() {
                     state = joinGroupState,
                     onJoined = { groupId ->
                         showJoinGroup = false
+                        chatReturnsToOpenGroups = joinReturnsToOpenGroups
                         joinReturnsToOpenGroups = false
                         openChatId = groupId
                     },
@@ -708,6 +718,7 @@ fun RoyApp() {
             CreateGroupScreen(createGroupState) { groupId ->
                 showCreateGroup = false
                 openChatId = groupId
+                chatReturnsToOpenGroups = true
             }
         } else if (showSettings) {
             Row(
@@ -731,7 +742,10 @@ fun RoyApp() {
         } else if (currentChatId == null) {
             ChatsScreen(
                 state = chatsState,
-                onOpenChat = { chatId -> openChatId = chatId },
+                onOpenChat = { chatId ->
+                    openChatId = chatId
+                    chatReturnsToOpenGroups = false
+                },
                 onOpenDm = { peerId -> openDmPeerId = peerId },
                 onOpenGroups = { showOpenGroups = true },
                 onJoinGroup = {
@@ -751,7 +765,7 @@ fun RoyApp() {
                     .padding(top = 8.dp, start = 8.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { openChatId = null }) {
+                IconButton(onClick = backFromChat) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_button),
