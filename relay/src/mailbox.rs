@@ -71,9 +71,8 @@ impl Mailbox {
             let mut entries = self.entries(&topic_name)?;
             self.prune(&mut entries, now_ms);
             for entry in entries {
-                bytes = bytes.saturating_add(
-                    fs::metadata(&entry.path).map(|m| m.len()).unwrap_or(0),
-                );
+                bytes =
+                    bytes.saturating_add(fs::metadata(&entry.path).map(|m| m.len()).unwrap_or(0));
                 count = count.saturating_add(1);
             }
         }
@@ -301,11 +300,13 @@ mod tests {
         mailbox
             .put(live_topic, b"new", 1_000 + MAILBOX_TTL_MILLIS + 1)
             .expect("new put");
-        assert!(mailbox.fetch(old_topic, 1_000 + MAILBOX_TTL_MILLIS + 2)
+        assert!(mailbox
+            .fetch(old_topic, 1_000 + MAILBOX_TTL_MILLIS + 2)
             .expect("old fetch")
             .is_empty());
         assert_eq!(
-            mailbox.fetch(live_topic, 1_000 + MAILBOX_TTL_MILLIS + 2)
+            mailbox
+                .fetch(live_topic, 1_000 + MAILBOX_TTL_MILLIS + 2)
                 .expect("live fetch")
                 .len(),
             1
