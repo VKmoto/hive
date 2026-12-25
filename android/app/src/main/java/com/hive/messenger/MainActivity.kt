@@ -63,6 +63,7 @@ import com.hive.messenger.ui.chat.rememberChatState
 import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
 import com.hive.messenger.ui.create.CreateGroupScreen
+import com.hive.messenger.ui.create.OpenGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
 import com.hive.messenger.ui.dm.DmScreen
 import com.hive.messenger.ui.dm.rememberDmState
@@ -347,6 +348,7 @@ fun RoyApp() {
     // null → список чатов. showCreateGroup/showJoinGroup/showSettings — формы.
     var openChatId by remember { mutableStateOf<String?>(null) }
     var openDmPeerId by remember { mutableStateOf<String?>(null) }
+    var showOpenGroups by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -553,6 +555,40 @@ fun RoyApp() {
                 transportStatus = transportStatus.value,
                 onSelectTransportMode = selectTransportMode,
             )
+        } else if (showOpenGroups) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { showOpenGroups = false }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back_button),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.open_group_button),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            OpenGroupScreen(
+                vault = groupVault,
+                onOpenGroup = { groupId ->
+                    showOpenGroups = false
+                    openChatId = groupId
+                },
+                onCreateGroup = {
+                    showOpenGroups = false
+                    showCreateGroup = true
+                },
+                onJoinByQr = {
+                    showOpenGroups = false
+                    showJoinGroup = true
+                    if (!cameraPermissionGranted) requestCameraForJoin()
+                },
+            )
         } else if (showJoinGroup) {
             Row(
                 modifier = Modifier
@@ -603,7 +639,10 @@ fun RoyApp() {
                     .padding(top = 8.dp, start = 8.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { showCreateGroup = false }) {
+                IconButton(onClick = {
+                    showCreateGroup = false
+                    showOpenGroups = true
+                }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_button),
@@ -642,7 +681,7 @@ fun RoyApp() {
                 state = chatsState,
                 onOpenChat = { chatId -> openChatId = chatId },
                 onOpenDm = { peerId -> openDmPeerId = peerId },
-                onCreateGroup = { showCreateGroup = true },
+                onOpenGroups = { showOpenGroups = true },
                 onJoinGroup = {
                     showJoinGroup = true
                     if (!cameraPermissionGranted) requestCameraForJoin()

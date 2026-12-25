@@ -152,7 +152,7 @@ fun ChatsScreen(
     state: ChatsState,
     onOpenChat: (String) -> Unit,
     onOpenDm: (String) -> Unit,
-    onCreateGroup: () -> Unit,
+    onOpenGroups: () -> Unit,
     onJoinGroup: () -> Unit,
     onOpenSettings: () -> Unit,
     selectedTransport: TransportMode = TransportMode.AUTO,
@@ -201,7 +201,7 @@ fun ChatsScreen(
             when {
                 items.isEmpty() -> EmptyChats(
                     modifier = Modifier.weight(1f),
-                    onCreateGroup = onCreateGroup,
+                    onOpenGroups = onOpenGroups,
                     onJoinGroup = onJoinGroup,
                     showBackdrop = false,
                 )
@@ -266,9 +266,9 @@ fun ChatsScreen(
         if (showActions) {
             ModalBottomSheet(onDismissRequest = { showActions = false }) {
                 NewChatActions(
-                    onCreateGroup = {
+                    onOpenGroups = {
                         showActions = false
-                        onCreateGroup()
+                        onOpenGroups()
                     },
                     onJoinGroup = {
                         showActions = false
@@ -433,7 +433,7 @@ private fun WelcomeBackdrop(modifier: Modifier) {
 @Composable
 private fun EmptyChats(
     modifier: Modifier,
-    onCreateGroup: () -> Unit,
+    onOpenGroups: () -> Unit,
     onJoinGroup: () -> Unit,
     showBackdrop: Boolean = true,
 ) {
@@ -480,7 +480,7 @@ private fun EmptyChats(
             )
             Spacer(modifier = Modifier.height(24.dp))
             Button(
-                onClick = onCreateGroup,
+                onClick = onOpenGroups,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp),
@@ -493,7 +493,7 @@ private fun EmptyChats(
                 Icon(Icons.Filled.GroupAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.create_group_button),
+                    text = stringResource(R.string.open_group_button),
                     textAlign = TextAlign.Center,
                 )
             }
@@ -565,7 +565,7 @@ private fun EmptySearch(modifier: Modifier, onClear: () -> Unit) {
 
 @Composable
 private fun NewChatActions(
-    onCreateGroup: () -> Unit,
+    onOpenGroups: () -> Unit,
     onJoinGroup: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -582,8 +582,8 @@ private fun NewChatActions(
         )
         NewChatAction(
             icon = Icons.Filled.GroupAdd,
-            label = stringResource(R.string.create_group_button),
-            onClick = onCreateGroup,
+            label = stringResource(R.string.open_group_button),
+            onClick = onOpenGroups,
         )
         NewChatAction(
             icon = Icons.Filled.QrCodeScanner,

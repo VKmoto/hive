@@ -52,6 +52,10 @@
     <string name="send_button">Отправить</string>
     <string name="chat_placeholder_title">Групповой чат</string>
     <string name="create_group_button">Создать группу</string>
+    <string name="open_group_button">Открыть группу</string>
+    <string name="open_groups_empty_title">Сохранённых групп пока нет</string>
+    <string name="open_groups_empty_description">Создайте группу или присоединитесь по QR-коду. Сохранённые группы появятся здесь.</string>
+    <string name="open_group_tap_hint">Сохранённая группа · нажмите, чтобы открыть</string>
     <string name="group_name_hint">Название группы</string>
     <string name="group_password_hint">Пароль</string>
     <string name="create_group_confirm">Создать</string>

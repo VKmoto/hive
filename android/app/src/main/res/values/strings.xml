@@ -52,6 +52,10 @@
     <string name="send_button">Send</string>
     <string name="chat_placeholder_title">Group chat</string>
     <string name="create_group_button">Create Group</string>
+    <string name="open_group_button">Open Group</string>
+    <string name="open_groups_empty_title">No saved groups yet</string>
+    <string name="open_groups_empty_description">Create a group or join one by QR code. Saved groups will appear here.</string>
+    <string name="open_group_tap_hint">Saved group · tap to open</string>
     <string name="group_name_hint">Group name</string>
     <string name="group_password_hint">Password</string>
     <string name="create_group_confirm">Create</string>

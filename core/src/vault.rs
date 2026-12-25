@@ -118,6 +118,22 @@ impl GroupVault {
         }
     }
 
+    /// Возвращает идентификаторы всех сохранённых групп в стабильном порядке.
+    /// Пароли и секреты наружу через этот список не выходят: UI нужен только
+    /// выбор группы, а пароль остаётся внутри vault.
+    pub fn list_group_ids(&self) -> Result<Vec<String>, GroupVaultError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT group_id FROM group_credentials ORDER BY group_id COLLATE NOCASE, group_id",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut group_ids = Vec::new();
+        for row in rows {
+            group_ids.push(row?);
+        }
+        Ok(group_ids)
+    }
+
     /// Обновляет эпоху ключа группы (ротация пароля/состава, раздел 3).
     /// При смене эпохи PQ-секрет сбрасывается в пустой: новый секрет
     /// эпохи клиент должен получить (welcome DM или QR) и сохранить через
@@ -251,6 +267,18 @@ mod tests {
     fn missing_group_returns_none() {
         let vault = vault();
         assert!(vault.get("nope").expect("get").is_none());
+    }
+
+    #[test]
+    fn list_group_ids_returns_only_saved_ids_in_stable_order() {
+        let vault = vault();
+        assert!(vault.list_group_ids().expect("empty list").is_empty());
+        vault.save("group-b", "secret-b", 0).expect("save b");
+        vault.save("group-a", "secret-a", 0).expect("save a");
+        assert_eq!(
+            vault.list_group_ids().expect("list"),
+            vec!["group-a".to_owned(), "group-b".to_owned()]
+        );
     }
 
     #[test]
