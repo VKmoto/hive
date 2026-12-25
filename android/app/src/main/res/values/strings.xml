@@ -11,7 +11,6 @@
     <string name="chats_empty_title">Welcome to Roy</string>
     <string name="chats_empty_description">Create a group or join one with a QR code.</string>
     <string name="chats_welcome_photo_credit">Photo: “Looking upward at the Yick Cheong Building, 13 June 2019” by Benh LIEU SONG, CC BY-SA 4.0, via Wikimedia Commons; cropped and tinted.</string>
-    <string name="welcome_signal_label">ROY // SECURE MESH</string>
     <string name="welcome_transport_label">WSS // TLS</string>
     <string name="welcome_kicker">LOCAL-FIRST // ENCRYPTED</string>
     <string name="chats_signal_overline">ROY // SECURE MESH</string>

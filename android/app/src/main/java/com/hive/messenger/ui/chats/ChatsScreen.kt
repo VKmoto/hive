@@ -391,31 +391,15 @@ private fun EmptyChats(
         }
         Row(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
+                .align(Alignment.TopEnd)
                 .padding(horizontal = 24.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(R.string.welcome_signal_label),
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                text = stringResource(R.string.welcome_transport_label),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
                 color = RoySignalCyan,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(RoySignalCyan),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.welcome_transport_label),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                    color = Color.White.copy(alpha = 0.86f),
-                )
-            }
         }
         Column(
             modifier = Modifier
