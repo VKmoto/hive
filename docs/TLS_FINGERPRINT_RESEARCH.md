@@ -1,0 +1,138 @@
+# Браузерный TLS-отпечаток для WSS: исследование и варианты
+
+Дата: 2026-12-25. Цель — помочь §14.4: интернет‑WSS Roy должен выглядеть как
+обычный браузерный TLS/WebSocket, а не только использовать валидный
+сертификат. Исследование не является заявлением, что отпечаток уже внедрён.
+
+## 1. Что уже есть и чего не хватает
+
+Текущий `WssTransport` на Android использует OkHttp 4.12 и системный
+CA/Conscrypt. Это настоящий TLS с проверкой сертификата, ALPN и hostname, но
+ClientHello, порядок расширений, GREASE, набор групп и HTTP‑заголовки — это
+OkHttp/платформа, а не конкретный Chrome. Cronet и OkHttp — разные сетевые
+стеки; «TLS валиден» ≠ «отпечаток Chrome».
+
+Нужно подменить **только транспортный слой ниже нашего протокола**: кадры
+`pad_internet_frame`, challenge‑response, ping/pong, topic и relay‑протокол
+остаются прежними. Нельзя ради отпечатка отключать проверку сертификата.
+
+## 2. Cronet: открытый код, но не готовая замена
+
+Факты из исходников Chromium (проверено 2026-12-25):
+
+- [Chromium mirror](https://github.com/chromium/chromium) — BSD‑3‑Clause,
+  официальное зеркало, активно;
+- в `net/features.gni` строка `enable_websockets = !is_cronet_build`:
+  WebSocket/socket stream код отключён именно при сборке Cronet;
+- в `components/cronet/android/api/src/org/chromium/net/CronetEngine.java`
+  публичного `newWebSocket` API нет;
+- [google/cronet-transport-for-okhttp](https://github.com/google/cronet-transport-for-okhttp)
+  (Apache‑2.0) явно не поддерживает WebSocket;
+- [CronetEngine docs](https://developer.android.com/develop/connectivity/cronet/reference/org/chromium/net/CronetEngine)
+  описывают UrlRequest/HTTP, а не WebSocket.
+
+**Возможно ли форкнуть/доработать?** Технически да: внутренности Chromium
+имеют `net::WebSocketChannel`, а флаг сборки показывает, что код не
+используется в Cronet. Но это не маленький патч:
+
+1. включить WebSocket в Cronet GN‑сборке и проверить зависимость от
+   `is_cronet_build`;
+2. спроектировать публичный Java/Kotlin API и JNI/C++ слой (сейчас его нет);
+3. поддерживать свои ABI/библиотеки и обновлять форк при обновлениях
+   Chromium; собрать полный Chromium/Cronet на CI очень тяжело;
+4. иметь отдельный сертификационный/security‑аудит изменённого TLS‑кода.
+
+Вывод: путь возможен и лицензионно разрешён (BSD), но цена поддержки высока.
+Не начинать с него, пока прототип на готовом стеке не провалился.
+
+## 3. Современные варианты (актуальность на 25.12.2026)
+
+### A. `wreq` 0.16.5 — Rust + BoringSSL — предпочтительный прототип
+
+- [0x676e67/wreq](https://github.com/0x676e67/wreq): Apache‑2.0, активен
+  25.12.2026; crates.io 0.16.5 опубликован 25.11.2026, ~2.9 млн скачиваний.
+- заявляет точную эмуляцию TLS (BoringSSL), JA3/JA4, HTTP/2 и 100+ профилей
+  через `wreq-util` (включая Safari26 и Chrome); README прямо упоминает сборку
+  под Android с feature `prefix-symbols`;
+- в crate есть feature `ws`, docs.rs содержит модуль `ws`, а RELEASE.md
+  документирует WebSocket‑работы: `WebSocket::into_inner`, per‑request
+  emulation, порядок заголовков;
+- это Rust, значит потенциально встраивается в существующий Rust‑слой Roy, но
+  требует BoringSSL/CMake для NDK, нового UniFFI/моста событий и проверки
+  размера/времени сборки APK. Нельзя обещать успех до CI‑прототипа.
+
+**Проверить на прототипе:** pinned `wreq 0.16.5`, `wreq-util` и `ws`; собрать
+`aarch64-linux-android` в отдельном job; подключить к тестовому WSS и сверить
+ClientHello с реальным Chrome (например, через локальный capture или
+tls.peet.ws, без отправки секретов). Если compile/ABI/stream не сходится —
+переходить к B.
+
+### B. `lexiforest/curl-impersonate` v2.5.0 — готовые Android‑библиотеки
+
+- [lexiforest/curl-impersonate](https://github.com/lexiforest/curl-impersonate)
+  MIT, активный форк (2.9k★), релиз **v2.5.0 — 23.12.2026**;
+- в релизе есть `libcurl-impersonate-v2.5.0.aarch64-linux-android.tar.gz`,
+  `armv7-linux-android`, `x86_64-linux-android` (и другие платформы);
+- документация релиза/форка упоминает поддержку WebSocket; Chromium‑подобные
+  профили, включая Android Chrome профили;
+- плюс: зрелый C API/libcurl, можно обернуть JNI и вызывать из Android;
+- минус: нативные `.so` на ABI, JNI‑связка, сборка/поддержка своих binaries,
+  проверка CA‑проверки и обработки бинарных WebSocket frames. Это не «одна
+  Gradle dependency», а отдельная интеграция.
+
+Это лучший fallback, если Rust wreq не соберётся под Android или не даст
+нужный streaming API.
+
+### C. `refraction-networking/utls` + gorilla/websocket — Go AAR
+
+- [utls](https://github.com/refraction-networking/utls): BSD‑3‑Clause, 2.67k★,
+  активен 18.11.2026; настраивает ClientHello (Chrome/Firefox/Safari и др.);
+- сам по себе WebSocket не предоставляет; с gorilla/websocket комбинируют
+  через `NetDialTLSContext`/`UClient` (см. обсуждение
+  [issue #243](https://github.com/refraction-networking/utls/issues/243));
+- на Android понадобится gomobile/AAR или Go native library + JNI; в APK
+  появится Go runtime/размер, а поддержка обновлений отпечатков делится на
+  uTLS и Go‑стек. Готового AAR «из коробки» в этом исследовании не
+  подтверждено.
+
+Можно рассматривать как второй независимый прототип, но не как первую
+интеграцию для Rust/Android Roy.
+
+### D. Прочие
+
+- [bogdanfinn/tls-client](https://github.com/bogdanfinn/tls-client) (Go,
+  BSD‑3, активен 18.12.2026) — хорош для HTTP‑клиентов с отпечатком, но
+  встроенный WebSocket‑API в этом обзоре не подтверждён; не выбирать без
+  проверки.
+- `http-tls`/`koon`/`wreq-python` — Python/Node‑обёртки, полезны для
+  лабораторной проверки ClientHello, но не нативный Android‑транспорт.
+- старый `lwthiker/curl-impersonate` (последний push 2024) — не брать:
+  активный форк lexiforest новее и имеет Android‑релизы.
+
+## 4. Рекомендуемый порядок работ
+
+1. **Сначала маленький изолированный PoC wreq 0.16.5 + ws на Android NDK CI**,
+   не меняя рабочий OkHttp по умолчанию. Проверить: сборка 4 ABI/минимум
+   arm64+armv7, размер, CA verify, websocket handshake/frame, обновление
+   профиля Chrome, отсутствие регрессии battery/streams.
+2. Измерить отпечаток против реального Chrome на отдельном стенде: TLS
+   ClientHello/JA3/JA4 + ALPN + HTTP header case/order; не заявлять «Chrome»
+   по одному названию профиля.
+3. Только после успеха включать feature‑флагом, оставив OkHttp fallback **не
+   insecure**: fallback разрешён только как альтернативный валидный TLS‑стек,
+   без «пропустить сертификат».
+4. Если wreq не собирается/не проходит Android — прототип B
+   `curl-impersonate v2.5.0` (JNI). Форк Cronet — только если нужен именно
+   Chromium‑сетевой стек и есть ресурс на долгосрочную поддержку форка.
+
+## 5. Критерии приёмки перед заявлением о DPI‑маскировке
+
+- валидный публичный сертификат и hostname-check включены;
+- отпечаток совпадает с зафиксированным Chrome профилем на выбранной дате,
+  а не просто «не OkHttp»;
+- WebSocket upgrade, ping/pong, binary frames и reconnect работают через
+  новый стек;
+- есть тесты против публичного relay (с отключённой зависимостью от одного
+  TI), логи без секретов, отсутствие silent fallback на HTTP;
+- отдельно записать, что отпечаток меняется со временем и требует
+  обновления профилей.
