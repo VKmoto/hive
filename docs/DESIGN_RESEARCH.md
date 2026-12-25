@@ -244,3 +244,10 @@ MESH при живом WSS не публиковал, INTERNET сразу отп
 
 Скриншот: `roy-artifacts/device-roy-2b7406b-immersive.png`. CI `2b7406b`
 зелёный.
+
+Уточнение `2167074`: подчёркивание выбранного транспорта рисуется
+`drawBehind` по фактической ширине `Text`, а не фиксированные 22 dp; на
+Infinix проверены AUTO и MESH — линия ровно под словом без сдвига.
+Скриншоты: `device-roy-2167074-underline-auto.png` и
+`device-roy-2167074-underline-mesh.png`; CI зелёный, устройство возвращено
+в AUTO.
