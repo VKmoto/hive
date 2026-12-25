@@ -191,7 +191,7 @@ import java.io.ByteArrayOutputStream
 
 private const val MAX_PHOTO_SOURCE_TOTAL_BYTES = 50 * 1024 * 1024
 private const val PHOTO_COMPRESS_THRESHOLD_BYTES = 1_500_000
-private const val MAX_PHOTO_OUTPUT_BYTES = 280_000
+private const val MAX_PHOTO_OUTPUT_BYTES = 840_000
 
 private data class PendingPhoto(val bytes: ByteArray, val originalBytes: Int)
 
@@ -4167,8 +4167,8 @@ private fun readBytes(context: android.content.Context, uri: Uri): ByteArray =
         ByteArray(0)
     }
 
-/** До 1,5 МБ исходник отправляется как есть. Большее фото сжимается в JPEG
- *  примерно до 280 КБ; если декодировать не удалось — возвращаем оригинал
+/** До 1,5 МБ исходник отправляется как есть. Большее фото уменьшается до
+ *  1600 px и сжимается в JPEG с потолком ~840 КБ; если декодировать не удалось — возвращаем оригинал
  *  (его допустимый размер ограничен общим лимитом подборки 50 МиБ). */
 private fun preparePhotoForSend(raw: ByteArray): ByteArray {
     if (raw.isEmpty() || raw.size <= PHOTO_COMPRESS_THRESHOLD_BYTES) return raw
@@ -4176,7 +4176,7 @@ private fun preparePhotoForSend(raw: ByteArray): ByteArray {
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return raw
     var sampleSize = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 1600) sampleSize *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 3200) sampleSize *= 2
     var bitmap = try {
         BitmapFactory.decodeByteArray(
             raw,
@@ -4187,15 +4187,26 @@ private fun preparePhotoForSend(raw: ByteArray): ByteArray {
     } catch (_: Exception) {
         null
     } ?: return raw
+    val maxSide = maxOf(bitmap.width, bitmap.height)
+    if (maxSide > 1600) {
+        val scaled = Bitmap.createScaledBitmap(
+            bitmap,
+            maxOf(1, bitmap.width * 1600 / maxSide),
+            maxOf(1, bitmap.height * 1600 / maxSide),
+            true,
+        )
+        if (scaled !== bitmap) bitmap.recycle()
+        bitmap = scaled
+    }
     val output = ByteArrayOutputStream()
-    var quality = 82
+    var quality = 90
     try {
         while (true) {
             output.reset()
             bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, output)
             if (output.size() <= MAX_PHOTO_OUTPUT_BYTES || quality <= 45 && bitmap.width <= 320) break
             if (quality > 45) {
-                quality -= 10
+                quality -= 5
             } else {
                 val next = Bitmap.createScaledBitmap(
                     bitmap,
@@ -4205,7 +4216,7 @@ private fun preparePhotoForSend(raw: ByteArray): ByteArray {
                 )
                 if (next !== bitmap) bitmap.recycle()
                 bitmap = next
-                quality = 70
+                quality = 85
             }
         }
     } catch (_: Exception) {
