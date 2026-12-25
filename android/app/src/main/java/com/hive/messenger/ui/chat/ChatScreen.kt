@@ -166,6 +166,7 @@ import kotlinx.coroutines.launch
 import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
 import com.hive.messenger.transport.TransportMode
+import com.hive.messenger.transport.effectiveAvailability
 import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
@@ -250,13 +251,17 @@ class ChatState(
      * другой. AUTO сохраняет штатный приоритет route().
      */
     private fun availabilityForCurrentMode(): TransportAvailability {
-        val mode = transportModeProvider()
+        val effective = transportModeProvider().effectiveAvailability(
+            ble = transport?.isRunning() == true,
+            wifiDirect = wifiTransport?.isRunning() == true,
+            internetWss = wssTransport?.isRunning() == true,
+        )
         return TransportAvailability(
-            ble = mode != TransportMode.INTERNET && transport?.isRunning() == true,
-            wifiDirect = mode != TransportMode.INTERNET && wifiTransport?.isRunning() == true,
+            ble = effective.ble,
+            wifiDirect = effective.wifiDirect,
             wifiAware = false,
             gateway = false,
-            internetWss = mode != TransportMode.MESH && wssTransport?.isRunning() == true,
+            internetWss = effective.internetWss,
         )
     }
 
