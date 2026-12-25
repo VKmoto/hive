@@ -674,7 +674,9 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   как Unix epoch seconds (UTC‑момент); разные TZ устройств и relay не меняют
   порядок/ACK. Исправлены старые UTC‑CHMM и зависший `SENDING` после WSS
   accept при отсутствии ACK‑пиров: теперь `SENT ✓` (commit `47788e2`, CI
-  зелёный; повторная device‑проверка этих двух UI‑деталей ещё не делалась).
+  зелёный). Повторно установлено на Infinix: группа `RoyFixProbe`,
+  сообщение «Status fixed check» показывает `17:28 ✓` при системном времени
+  17:28; скриншот `roy-artifacts/device-roy-47788e2-sent-local-time.png`.
 - **Ручной выбор транспорта (commit `4d9c6ba`):** в Chats/Chat/DM добавлен
   селектор AUTO/MESH/INTERNET с живыми точками: Mesh = BLE или Wi‑Fi Direct
   `isRunning()`, Internet = WSS `started && authenticated`. Выбор хранится
