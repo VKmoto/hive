@@ -314,7 +314,10 @@ class ChatState(
             ble = effective.ble,
             wifiDirect = effective.wifiDirect,
             wifiAware = false,
-            gateway = false,
+            // Любой участник с живой аутентифицированной WSS-сессией
+            // автоматически является gateway (spec §5.2). Тумблера нет;
+            // ручная политика MESH/INTERNET уже применена к internetWss.
+            gateway = effective.internetWss,
             internetWss = effective.internetWss,
         )
     }
@@ -1347,11 +1350,11 @@ class ChatState(
                     }
                 }
                 is Route.Relay -> {
-                    // Релей/gateway — следующий этап плана; пока fallback Wi-Fi.
-                    if (wifiTransportRef != null && wifiTransportRef.isRunning()) {
-                        wifiTransportRef
+                    val wss = wssTransport
+                    if (wss != null && wss.isRunning()) {
+                        wss
                     } else {
-                        DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no relay route")
+                        DiagLog.d("RoyChat", "parked id=${message.id.take(8)} no live gateway/WSS")
                         return
                     }
                 }
