@@ -1,6 +1,7 @@
 package com.hive.messenger.ui.chat
 
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -177,6 +178,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hive.messenger.ui.video.VideoCaptureScreen
 import com.hive.messenger.transport.Transport
 import com.hive.messenger.transport.TransportMode
