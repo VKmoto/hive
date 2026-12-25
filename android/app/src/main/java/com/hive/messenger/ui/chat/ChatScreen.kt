@@ -1,6 +1,9 @@
 package com.hive.messenger.ui.chat
 
 import android.graphics.BitmapFactory
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -11,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +24,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +32,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
@@ -62,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -69,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -170,6 +181,7 @@ import com.hive.messenger.transport.effectiveAvailability
 import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
+import android.widget.Toast
 
 /** Ожидающее membership-предложение для UI: подписанное событие DAG и
  *  подсчитанные по явным Vote-событиям голоса действующих участников. */
@@ -2723,14 +2735,19 @@ fun ChatScreen(
             MembersIndicator(memberCount)
         }
         MembershipPanel(state)
-        Column(modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            ChatWallpaper()
             if (messages.isEmpty()) {
                 EmptyChatHint()
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
@@ -2747,6 +2764,14 @@ fun ChatScreen(
                             isLastInSeries = isLastInSeries,
                             isFirstInSeries = isFirstInSeries,
                             reactions = reactions[message.id] ?: emptyMap(),
+                            myReaction = reactions[message.id]?.get(state.selfPeerId),
+                            onToggleReaction = { emoji ->
+                                if (reactions[message.id]?.get(state.selfPeerId) == emoji) {
+                                    state.removeReaction(message.id)
+                                } else {
+                                    state.sendReaction(message.id, emoji)
+                                }
+                            },
                             onLongClick = {
                                 // Панель выбора реакции (spec §15.9) — для любого
                                 // сообщения (входящего и исходящего).
@@ -2788,15 +2813,25 @@ fun ChatScreen(
         // на любое сообщение. Набор эмодзи + (для исходящих) кнопка
         // «Посмотрели».
         reactionTargetId?.let { messageId ->
-            val isOutgoing = messages.any { it.id == messageId && it.direction == Direction.OUT }
+            val selected = messages.firstOrNull { it.id == messageId }
+            val isOutgoing = selected?.direction == Direction.OUT
+            val canCopy = selected?.messageType == MessageType.TEXT
             ReactionPickerDialog(
                 isOutgoing = isOutgoing,
+                canCopy = canCopy,
                 onReaction = { emoji ->
                     state.sendReaction(messageId, emoji)
                     reactionTargetId = null
                 },
-                onRemoveReaction = {
-                    state.removeReaction(messageId)
+                onCopy = {
+                    if (selected != null) {
+                        copyMessageText(context, selected.payload.toString(Charsets.UTF_8))
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.message_copied),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                     reactionTargetId = null
                 },
                 onViewed = if (isOutgoing) {
@@ -2956,7 +2991,21 @@ private fun ReadPeersDialog(
 }
 
 /** Набор быстрых реакций для панели выбора (spec §15.9). */
-private val QUICK_REACTIONS = listOf("👍", "❤️", "🔥", "😂", "😮", "😢")
+private val QUICK_REACTIONS = listOf(
+    "👍", "❤️", "🔥", "😂", "😮", "😢",
+    "😡", "🥰", "👏", "🙏", "💯", "🎉",
+    "🤔", "😎", "🥳", "🤝", "💪", "👀",
+    "✅", "❌", "😍", "😭", "🤯", "👎",
+)
+
+private val TEXT_EMOJIS = listOf(
+    "😀", "😃", "😄", "😁", "😆", "😅",
+    "😂", "🙂", "😉", "😊", "😍", "🥰",
+    "😘", "😋", "😎", "🤩", "🥳", "🤔",
+    "🤯", "😭", "😢", "😡", "👍", "👎",
+    "👏", "🙏", "💪", "🤝", "👀", "❤️",
+    "🔥", "🎉", "✅", "❌", "💯", "😴",
+)
 
 /**
  * Панель выбора реакции (spec §15.9): набор эмодзи + действия. Открывается
@@ -2967,8 +3016,9 @@ private val QUICK_REACTIONS = listOf("👍", "❤️", "🔥", "😂", "😮", "
 @Composable
 private fun ReactionPickerDialog(
     isOutgoing: Boolean,
+    canCopy: Boolean,
     onReaction: (String) -> Unit,
-    onRemoveReaction: () -> Unit,
+    onCopy: () -> Unit,
     onViewed: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -2977,34 +3027,44 @@ private fun ReactionPickerDialog(
         title = { Text(stringResource(R.string.reaction_picker_title)) },
         text = {
             Column {
-                // Ряд быстрых реакций.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QUICK_REACTIONS.forEach { emoji ->
+                // Сетка реакций: 24 эмодзи в 6 колонок, без выхода за экран.
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(6),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(184.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    gridItems(QUICK_REACTIONS) { emoji ->
                         Text(
                             text = emoji,
                             style = MaterialTheme.typography.headlineSmall,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .combinedClickable(
                                     onClick = { onReaction(emoji) },
                                     onLongClick = {},
                                 )
-                                .padding(4.dp),
+                                .padding(vertical = 6.dp),
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                // Снять реакцию.
-                Text(
-                    text = stringResource(R.string.reaction_remove),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .combinedClickable(
-                            onClick = onRemoveReaction,
-                            onLongClick = {},
-                        )
-                        .padding(vertical = 4.dp),
-                )
+                if (canCopy) {
+                    Text(
+                        text = stringResource(R.string.message_copy),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .combinedClickable(
+                                onClick = onCopy,
+                                onLongClick = {},
+                            )
+                            .padding(vertical = 4.dp),
+                    )
+                }
                 // Посмотрели (только для исходящих).
                 if (onViewed != null) {
                     Text(
@@ -3036,7 +3096,11 @@ private fun ReactionPickerDialog(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ReactionChips(reactions: Map<String, String>) {
+private fun ReactionChips(
+    reactions: Map<String, String>,
+    myReaction: String?,
+    onToggleReaction: (String) -> Unit,
+) {
     // Группируем: emoji → количество участников.
     val counts = reactions.values.groupingBy { it }.eachCount()
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3044,7 +3108,17 @@ private fun ReactionChips(reactions: Map<String, String>) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(
+                        if (myReaction == emoji) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    )
+                    .combinedClickable(
+                        onClick = { onToggleReaction(emoji) },
+                        onLongClick = {},
+                    )
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -3059,6 +3133,39 @@ private fun ReactionChips(reactions: Map<String, String>) {
                 }
             }
         }
+    }
+}
+
+/** Приглушённые обои из уже используемого лицензированного фото. */
+@Composable
+private fun ChatWallpaper() {
+    val dark = isSystemInDarkTheme()
+    Box(modifier = Modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(R.drawable.welcome_city),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (dark) Color(0xD90D1823) else Color(0xCCD4E3EE)
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            if (dark) Color(0x66050B12) else Color(0x330C2B42),
+                        )
+                    )
+                ),
+        )
     }
 }
 
@@ -3224,6 +3331,8 @@ private fun MessageBubble(
     isLastInSeries: Boolean,
     isFirstInSeries: Boolean,
     reactions: Map<String, String> = emptyMap(),
+    myReaction: String? = null,
+    onToggleReaction: (String) -> Unit = {},
     onLongClick: () -> Unit = {},
 ) {
     val isOutgoing = message.direction == Direction.OUT
@@ -3308,7 +3417,11 @@ private fun MessageBubble(
             // Реакции под пузырём (spec §15.9): эмодзи + счётчик участников.
             if (reactions.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                ReactionChips(reactions = reactions)
+                ReactionChips(
+                    reactions = reactions,
+                    myReaction = myReaction,
+                    onToggleReaction = onToggleReaction,
+                )
             }
         }
     }
@@ -3584,6 +3697,18 @@ private fun formatTime(epochSeconds: ULong): String {
         .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
 }
 
+private fun copyMessageText(context: Context, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText("Roy message", text))
+}
+
+private fun clipboardText(context: Context): String {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val clip = clipboard?.primaryClip ?: return ""
+    if (clip.itemCount == 0) return ""
+    return clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+}
+
 /**
  * Поле ввода сообщения в стиле Telegram (DESIGN.md §5): скруглённое поле,
  * кнопки прикрепления фото/файла, кнопка микрофона (запись голосовой
@@ -3621,11 +3746,13 @@ private fun MessageInput(
         uri?.let { onSendFile(readBytes(context, it)) }
     }
     var attachMenuExpanded by remember { mutableStateOf(false) }
+    var emojiPickerVisible by remember { mutableStateOf(false) }
+    var pasteMenuExpanded by remember { mutableStateOf(false) }
+    var pendingClipboard by remember { mutableStateOf("") }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3697,24 +3824,56 @@ private fun MessageInput(
                 )
             }
         } else {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.message_input_hint)) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    disabledBorderColor = Color.Transparent,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend() }),
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onLongPress = {
+                                    pendingClipboard = clipboardText(context)
+                                    pasteMenuExpanded = true
+                                }
+                            )
+                        },
+                    placeholder = { Text(stringResource(R.string.message_input_hint)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        disabledBorderColor = Color.Transparent,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = { emojiPickerVisible = true }) {
+                            Icon(
+                                Icons.Filled.EmojiEmotions,
+                                contentDescription = stringResource(R.string.emoji_picker_button),
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                )
+                DropdownMenu(
+                    expanded = pasteMenuExpanded,
+                    onDismissRequest = { pasteMenuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.paste_from_clipboard)) },
+                        enabled = pendingClipboard.isNotEmpty(),
+                        onClick = {
+                            onValueChange(value + pendingClipboard)
+                            pasteMenuExpanded = false
+                        },
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.width(8.dp))
         // Одна круглая кнопка действия: при пустом поле — микрофон, при
@@ -3771,6 +3930,56 @@ private fun MessageInput(
             }
         }
     }
+    if (emojiPickerVisible) {
+        EmojiPickerDialog(
+            onPick = { emoji ->
+                onValueChange(value + emoji)
+                emojiPickerVisible = false
+            },
+            onDismiss = { emojiPickerVisible = false },
+        )
+    }
+}
+
+@Composable
+private fun EmojiPickerDialog(
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.emoji_picker_title)) },
+        text = {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(6),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(240.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                gridItems(TEXT_EMOJIS) { emoji ->
+                    Text(
+                        text = emoji,
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(
+                                onClick = { onPick(emoji) },
+                                onLongClick = {},
+                            )
+                            .padding(vertical = 6.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.reaction_close))
+            }
+        },
+    )
 }
 
 /** Читает содержимое [uri] в байты (для выбранных фото/файлов). Пустой

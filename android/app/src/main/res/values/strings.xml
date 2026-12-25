@@ -129,9 +129,13 @@
     <string name="read_peers_close">Close</string>
     <!-- Реакции на сообщения (spec §15.9): панель выбора. -->
     <string name="reaction_picker_title">React</string>
-    <string name="reaction_remove">Remove reaction</string>
     <string name="reaction_viewed">Viewed by</string>
     <string name="reaction_close">Close</string>
+    <string name="message_copy">Copy text</string>
+    <string name="message_copied">Copied to clipboard</string>
+    <string name="emoji_picker_button">Choose emoji</string>
+    <string name="emoji_picker_title">Emoji</string>
+    <string name="paste_from_clipboard">Paste</string>
     <!-- Диагностический журнал для ручного тестирования. -->
     <string name="settings_diagnostics_open">Diagnostic log</string>
     <string name="settings_diagnostics_title">Working log</string>
