@@ -220,7 +220,7 @@ fn encode_event(event: SocketEvent) -> Vec<u8> {
 }
 
 struct NativeSocket {
-    commands: tokio::sync::mpsc::UnboundedSender<SocketCommand>,
+    commands: tokio::sync::mpsc::Sender<SocketCommand>,
     events: Mutex<VecDeque<Vec<u8>>>,
     wake: Condvar,
     finished: AtomicBool,
@@ -292,7 +292,7 @@ pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_openSocket(
         Ok(value) => value.into(),
         Err(_) => return 0,
     };
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
     let id = SCHEMA_ID.fetch_add(1, Ordering::Relaxed);
     let socket = Arc::new(NativeSocket {
         commands: tx,
@@ -322,7 +322,7 @@ pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_openSocket(
 
 async fn run_socket(
     url: String,
-    mut commands: tokio::sync::mpsc::UnboundedReceiver<SocketCommand>,
+    mut commands: tokio::sync::mpsc::Receiver<SocketCommand>,
     socket: Arc<NativeSocket>,
 ) -> Result<()> {
     let response = tokio::time::timeout(
@@ -412,7 +412,7 @@ pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_poll(
 
 fn send_command(handle: jlong, command: SocketCommand) -> jboolean {
     with_socket(handle, JNI_FALSE, |socket| {
-        if socket.finished.load(Ordering::Acquire) || socket.commands.send(command).is_err() {
+        if socket.finished.load(Ordering::Acquire) || socket.commands.try_send(command).is_err() {
             JNI_FALSE
         } else {
             JNI_TRUE
@@ -460,7 +460,7 @@ pub extern "system" fn Java_com_hive_messenger_transport_WreqNative_closeSocket(
         .ok()
         .and_then(|mut map| map.remove(&(handle as u64)));
     if let Some(socket) = removed {
-        let _ = socket.commands.send(SocketCommand::Close(1000, "stop".to_string()));
+        let _ = socket.commands.try_send(SocketCommand::Close(1000, "stop".to_string()));
         socket.finish(SocketEvent::Closed(1000, "stop".to_string()));
     }
 }
