@@ -346,8 +346,11 @@ impl PersistentOutbox {
 
     /// Транспорт принял сообщение, но DeliveryAck ещё не получен: сохраняет
     /// отдельный, более мягкий экспоненциальный таймаут ожидания ACK —
-    /// 5, 10, 20, 40, 80, 160, затем 300 секунд. Возвращает задержку;
-    /// 0 — сообщение уже подтверждено/удалено.
+    /// 5, 10, 20, 40, 80, 160, затем 300 секунд. Счётчик ожидания ACK
+    /// (`ack_attempts`) не связан с глобальным счётчиком mesh-отправки
+    /// (`attempt_count`) и журналом WSS-попыток (`route_attempts`):
+    /// предыдущие неудачи отправки не раздувают это расписание.
+    /// Возвращает задержку; 0 — сообщение уже подтверждено/удалено.
     pub fn record_ack_timeout(
         &self,
         message_id: &str,
@@ -356,7 +359,7 @@ impl PersistentOutbox {
         let conn = self.lock()?;
         let previous: Option<i64> = conn
             .query_row(
-                "SELECT attempt_count FROM outbox WHERE id = ?1",
+                "SELECT ack_attempts FROM outbox WHERE id = ?1",
                 params![message_id],
                 |row| row.get(0),
             )
@@ -369,7 +372,7 @@ impl PersistentOutbox {
         let delay = 5_u64.checked_shl(exponent).unwrap_or(300).min(300);
         let next_attempt_at = now_unix.saturating_add(delay) as i64;
         conn.execute(
-            "UPDATE outbox SET attempt_count = ?1, next_attempt_at = ?2 WHERE id = ?3",
+            "UPDATE outbox SET ack_attempts = ?1, next_attempt_at = ?2 WHERE id = ?3",
             params![attempt, next_attempt_at, message_id],
         )?;
         Ok(delay)
@@ -484,6 +487,7 @@ impl PersistentOutbox {
                 forwarded_from TEXT,
                 queued_at INTEGER NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
+                ack_attempts INTEGER NOT NULL DEFAULT 0,
                 next_attempt_at INTEGER NOT NULL DEFAULT 0,
                 is_user_content INTEGER NOT NULL DEFAULT 0
              )",
@@ -492,6 +496,7 @@ impl PersistentOutbox {
         // Миграция схемы ранее созданной очереди: состояние retry-попыток.
         for column in [
             "attempt_count INTEGER NOT NULL DEFAULT 0",
+            "ack_attempts INTEGER NOT NULL DEFAULT 0",
             "next_attempt_at INTEGER NOT NULL DEFAULT 0",
             "is_user_content INTEGER NOT NULL DEFAULT 0",
         ] {
@@ -895,6 +900,127 @@ mod tests {
         // Успешная доставка удаляет запись; таймаут после неё — no-op.
         assert!(outbox.remove_sent("m1").expect("remove"));
         assert_eq!(outbox.record_ack_timeout("m1", now).expect("gone"), 0);
+    }
+
+    #[test]
+    fn mixed_mesh_failures_do_not_inflate_ack_timeout_backoff() {
+        let outbox = persistent();
+        outbox.push(&text("m1", "bob", 3)).expect("push");
+        let now = 1_000_u64;
+        // Две mesh-неудачи отправки (2 с, 4 с) расходуют только глобальный
+        // счётчик attempt_count.
+        assert_eq!(outbox.record_send_failure("m1", now).expect("fail1"), 2);
+        assert_eq!(
+            outbox.record_send_failure("m1", now + 2).expect("fail2"),
+            4
+        );
+        // После принятия транспорта первый ACK-таймаут обязан следовать
+        // документированному ACK-расписанию (5 с), а не наследовать
+        // счётчик mesh-неудач.
+        assert_eq!(
+            outbox.record_ack_timeout("m1", now + 6).expect("ack1"),
+            5
+        );
+        {
+            let conn = outbox.lock().expect("lock");
+            let global: i64 = conn
+                .query_row(
+                    "SELECT attempt_count FROM outbox WHERE id = 'm1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("global counter");
+            assert_eq!(global, 2);
+            let acks: i64 = conn
+                .query_row(
+                    "SELECT ack_attempts FROM outbox WHERE id = 'm1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("ack counter");
+            assert_eq!(acks, 1);
+        }
+        // Счётчик ACK продолжает свой собственный ряд: второй таймаут — 10 с.
+        assert_eq!(
+            outbox.record_ack_timeout("m1", now + 11).expect("ack2"),
+            10
+        );
+        // Последующая mesh-неудача по-прежнему идёт по своему расписанию
+        // (третья попытка → 8 с), не сбиваясь на ACK-ряд.
+        assert_eq!(
+            outbox.record_send_failure("m1", now + 21).expect("fail3"),
+            8
+        );
+        assert!(outbox.remove_sent("m1").expect("remove"));
+    }
+
+    #[test]
+    fn migration_adds_ack_attempts_to_existing_database() {
+        let path = std::env::temp_dir().join(format!(
+            "roy-outbox-migration-{}-{}.db",
+            std::process::id(),
+            now_secs()
+        ));
+        // Старая БД до миграции: схема outbox без колонки ack_attempts
+        // и без таблицы route_attempts, с одной сохранённой записью.
+        {
+            let conn = rusqlite::Connection::open(&path).expect("open legacy db");
+            conn.execute(
+                "CREATE TABLE outbox (
+                    id TEXT PRIMARY KEY,
+                    sender TEXT NOT NULL,
+                    recipient TEXT NOT NULL,
+                    message_type TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    payload BLOB NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    forwarded_from TEXT,
+                    queued_at INTEGER NOT NULL,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at INTEGER NOT NULL DEFAULT 0,
+                    is_user_content INTEGER NOT NULL DEFAULT 0
+                 )",
+                [],
+            )
+            .expect("create legacy schema");
+            conn.execute(
+                "INSERT INTO outbox (id, sender, recipient, message_type, priority,
+                    payload, size_bytes, queued_at)
+                 VALUES ('old1', 'alice', 'bob', '\"Text\"', '\"High\"', x'01', 1, 0)",
+                [],
+            )
+            .expect("insert legacy row");
+        }
+        // Открытие через PersistentOutbox должно добавить колонку и создать
+        // route_attempts, не трогая существующие данные.
+        let outbox = PersistentOutbox::open(path.to_str().expect("utf8 path"))
+            .expect("open migrated database");
+        assert_eq!(outbox.len().expect("len"), 1);
+        assert_eq!(
+            outbox.record_ack_timeout("old1", 1_000).expect("ack"),
+            5
+        );
+        {
+            let conn = outbox.lock().expect("lock");
+            let acks: i64 = conn
+                .query_row(
+                    "SELECT ack_attempts FROM outbox WHERE id = 'old1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("ack counter");
+            assert_eq!(acks, 1);
+            let route_table: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('outbox') WHERE name = 'ack_attempts'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("column check");
+            assert_eq!(route_table, 1);
+        }
+        assert!(outbox.remove_sent("old1").expect("remove"));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
