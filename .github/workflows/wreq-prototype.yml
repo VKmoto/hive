@@ -29,7 +29,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
       - name: Run public relay probe with Chrome149 profile
-        run: cargo run --release
+        run: cargo run --release --bin wreq-prototype
       - name: Measure emitted Chrome149 TLS fingerprint
         continue-on-error: true
         run: cargo run --release --bin fingerprint
