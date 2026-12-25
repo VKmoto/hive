@@ -336,6 +336,8 @@ struct CommandAck<'a> {
     kind: &'a str,
     topic: Option<&'a str>,
     delivered: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mailbox: Option<bool>,
 }
 
 fn b64decode(value: &str) -> Result<Vec<u8>, String> {
@@ -377,11 +379,17 @@ fn verify_auth(request: &AuthRequest, host: &str, nonce: &[u8]) -> Result<(), St
     Ok(())
 }
 
-fn ack(kind: &str, topic: Option<&str>, delivered: Option<usize>) -> Result<Vec<u8>, String> {
+fn ack(
+    kind: &str,
+    topic: Option<&str>,
+    delivered: Option<usize>,
+    mailbox: Option<bool>,
+) -> Result<Vec<u8>, String> {
     let json = serde_json::to_vec(&CommandAck {
         kind,
         topic,
         delivered,
+        mailbox,
     })
     .map_err(|_| "ack serialization failed".to_string())?;
     pad_internet_frame(&json).map_err(|_| "ack padding failed".to_string())
@@ -412,7 +420,7 @@ fn handle_command(
                 .lock()
                 .map_err(|_| "hub poisoned".to_string())?
                 .subscribe(connection_id, &topic)?;
-            let mut frames = vec![ack("subscribed", Some(&topic), None)?];
+            let mut frames = vec![ack("subscribed", Some(&topic), None, None)?];
             if newly_subscribed {
                 let mailbox = hub
                     .lock()
@@ -443,7 +451,7 @@ fn handle_command(
             hub.lock()
                 .map_err(|_| "hub poisoned".to_string())?
                 .unsubscribe(connection_id, &topic);
-            Ok(vec![ack("unsubscribed", Some(&topic), None)?])
+            Ok(vec![ack("unsubscribed", Some(&topic), None, None)?])
         }
         "publish" => {
             let topic = command.topic.ok_or_else(|| "topic missing".to_string())?;
@@ -460,9 +468,12 @@ fn handle_command(
                 .map_err(|_| "hub poisoned".to_string())?
                 .mailbox
                 .clone();
-            if let Some(mailbox) = mailbox {
+            let mailbox_stored = if let Some(mailbox) = mailbox {
                 mailbox.put(&topic, &raw, now_millis())?;
-            }
+                true
+            } else {
+                false
+            };
             let forwarded = serde_json::to_vec(&ForwardedMessage {
                 kind: "message",
                 topic: &topic,
@@ -476,7 +487,12 @@ fn handle_command(
                 &topic,
                 frame,
             );
-            Ok(vec![ack("published", Some(&topic), Some(delivered))?])
+            Ok(vec![ack(
+                "published",
+                Some(&topic),
+                Some(delivered),
+                Some(mailbox_stored),
+            )?])
         }
         "ping" => {
             let nonce = command.nonce.ok_or_else(|| "nonce missing".to_string())?;
@@ -1356,6 +1372,7 @@ mod tests {
                 .expect("ack json");
         assert_eq!(ack["type"], "published");
         assert_eq!(ack["delivered"], 0);
+        assert_eq!(ack["mailbox"], true);
 
         let (tx, _rx) = mpsc::unbounded_channel();
         hub.lock().expect("hub").add_client(2, tx);
