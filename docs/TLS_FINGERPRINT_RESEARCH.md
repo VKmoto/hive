@@ -295,3 +295,49 @@ UI при этом не закрывался: обычный MainActivity ост
 из JNI/приложения. Но `fingerprint()` — отдельный запрос, а штатный WSS
 транспорт всё ещё OkHttp; поэтому DPI‑маскировка обычного канала ещё не
 включена.
+
+### 9.3 Обновление: штатный транспорт переключён на wreq (commit `9477329`)
+
+Предыдущие оговорки о debug‑probe и OkHttp относятся к промежуточным
+ревизиям. В `349256c` `WssTransport` переключён на `WreqSocket.kt`, который
+работает поверх потокового JNI‑движка `spikes/wreq-jni`:
+
+- Rust: один разделяемый Tokio runtime на процесс, каждая WebSocket‑сессия
+  имеет handle; команды sendText/sendBinary/closeSocket неблокирующие,
+  события Open/Text/Binary/Closed/Error забирает `poll(handle, timeout)`
+  (Condvar в native, без busy‑poll);
+- Kotlin: фоновый поток `RoyWreqPoll` передаёт события в `WssTransport`;
+  auth/ping/heartbeat/reconnect/jitter/subscribe/publish остались в проверенной
+  Kotlin‑логике. OkHttp WebSocket для WSS больше не используется;
+- Chrome149‑профиль применяется в native WSS handshake (`wreq::websocket…
+  emulation(Chrome149)`), а не только в отдельном fingerprint probe.
+
+Упаковка: job `wreq JNI all Android ABIs` собирает cdylib для arm64-v8a,
+armeabi-v7a, x86 и x86_64 и отдаёт artifact в debug и release APK. В
+debug APK `9477329` подтверждены все четыре `libroy_wreq_jni.so` +
+`libc++_shared.so`; debug ~54 MB, signed release ~47 MB (сжатые artifacts).
+
+Устройство Infinix X6837, свежая установка `9477329` (pid 19613):
+
+```text
+RoyWss connecting host=relay.aikeybot.ru port=443
+RoyWss TLS/WebSocket established
+RoyWss auth sent
+RoyWss authenticated
+RoyWss subscribe sent
+RoyWss subscription acknowledged
+RoyWss publish queued bytes=16384 jitter=482ms
+RoyWss publish acknowledged
+```
+
+На предыдущем arm64‑APK `349256c` через этот же потоковый канал прошли
+heartbeat sent/acknowledged (два цикла) и реальное пользовательское TEXT
+сообщение `Native wreq stream works` (bytes=3541, publish acknowledged,
+UI bubble `✓`; `artifacts/device-roy-wreq-stream-text.png`). То есть это уже
+не отдельный probe, а штатный интернет‑транспорт.
+
+Что ещё не доказано: двусторонний DELIVERY_ACK на двух Android, длительная
+работа/переподключение под сменой сети, все ABI на живых устройствах (кроме
+arm64), сравнение ClientHello с реальным Chrome 149 и WSS HTTP/1.1 handshake
+fingerprint. Нельзя объявлять DPI‑неуязвимость «доказанной» только по
+JA4/Peetprint отдельного запроса.

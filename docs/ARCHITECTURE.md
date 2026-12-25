@@ -715,7 +715,18 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
 - **JNI fingerprint (`f9c3c21`):** внутри процесса Roy измерен Chrome149:
   HTTP/2 h2, JA4 `t13d1516h2_8daaf6152771_d8a2da3f94cd`, Peetprint
   `1d4ffe9b0e34acac0bd883fa7f79d7b5`, UA Chrome/149. Совпало с host и
-  standalone Android. Штатный WSS по‑прежнему OkHttp; это debug‑probe.
+  standalone Android. На момент `f9c3c21` это был debug‑probe.
+- **Штатный WSS переключён на wreq (`349256c`, упаковка `9477329`):**
+  Rust JNI владеет общим Tokio runtime и streaming WebSocket‑сессиями;
+  команды send/close неблокирующие, события читает `poll` по Condvar.
+  Kotlin `WreqSocket` + поток `RoyWreqPoll` передают события в WssTransport;
+  auth/heartbeat/reconnect/jitter/subscribe/publish сохранены в Kotlin.
+  OkHttp WebSocket для WSS больше не используется, TLS‑профиль Chrome149
+  применяется в настоящем канале. Job `wreq JNI all Android ABIs` собирает
+  arm64-v8a/armeabi-v7a/x86/x86_64; библиотеки входят в debug и signed release.
+  На Infinix проверены auth/subscribe/publish, heartbeat и реальный TEXT
+  `Native wreq stream works` (bytes 3541, UI `✓`). Два Android/DELIVERY_ACK,
+  стресс переподключения и остальные ABI на живых устройствах ещё не проверены.
 - **Надёжность WSS/outbox по аудиту Qwen (в `227cae0`):**
   `WssTransport.PendingSend` имеет once‑callback и `stop()` завершает
   отложенные jitter‑отправки ошибкой (не залипает `transportSendInFlight`);
