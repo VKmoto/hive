@@ -73,12 +73,14 @@
     <string name="voice_play_button">Воспроизвести голосовое</string>
     <string name="voice_play_stop_button">Остановить голосовое</string>
     <string name="voice_recording_hint">Идёт запись… нажмите, чтобы отправить</string>
+    <string name="voice_recording_seconds">%1$dс</string>
     <string name="voice_note_content">Голосовое сообщение · %1$с</string>
     <string name="voice_too_long">Голосовое сообщение слишком длинное</string>
     <string name="voice_record_failed">Не удалось записать голос</string>
     <!-- Медиа (этап 2, spec §4.3). -->
     <string name="attach_photo_button">Прикрепить фото</string>
     <string name="attach_file_button">Прикрепить файл</string>
+    <string name="attach_menu_button">Прикрепить</string>
     <string name="photo_message_content">Фото · %1$s КБ</string>
     <string name="file_message_content">Файл · %1$s</string>
     <string name="media_send_failed">Не удалось отправить медиа</string>

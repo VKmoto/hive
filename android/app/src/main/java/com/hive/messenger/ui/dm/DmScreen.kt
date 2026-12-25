@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -198,17 +200,21 @@ private fun DmConversation(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
                         // Сообщение — последнее в серии, если следующее
                         // принадлежит другому отправителю (или его нет).
                         val next = messages.getOrNull(index + 1)
                         val isLastInSeries = next == null || next.sender != message.sender
+                        val previous = messages.getOrNull(index - 1)
+                        val isFirstInSeries =
+                            previous == null || previous.sender != message.sender
                         DmBubble(
                             message = message,
                             isOutgoing = message.sender != peerId,
                             isLastInSeries = isLastInSeries,
+                            isFirstInSeries = isFirstInSeries,
                         )
                     }
                 }
@@ -235,32 +241,35 @@ private fun DmBubble(
     message: DirectMessage,
     isOutgoing: Boolean,
     isLastInSeries: Boolean,
+    isFirstInSeries: Boolean,
 ) {
     val containerColor = if (isOutgoing) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
-        MaterialTheme.colorScheme.surfaceVariant
+        MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = if (isOutgoing) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialTheme.colorScheme.onSurface
     }
 
     // Скругление: у последнего в серии — «хвостик» (заострённый угол у
     // края пузыря), у остальных — обычный скруглённый угол.
     val bubbleShape = if (isLastInSeries) {
         if (isOutgoing) {
-            RoundedCornerShape(12.dp, 12.dp, 2.dp, 12.dp)
+            RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
         } else {
-            RoundedCornerShape(12.dp, 12.dp, 12.dp, 2.dp)
+            RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
         }
     } else {
-        RoundedCornerShape(12.dp)
+        RoundedCornerShape(16.dp)
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirstInSeries) 8.dp else 0.dp),
         horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
         Column(
@@ -345,7 +354,15 @@ private fun DmInput(
             modifier = Modifier.weight(1f),
             placeholder = { Text(stringResource(R.string.message_input_hint)) },
             singleLine = true,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(28.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                disabledBorderColor = Color.Transparent,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Send),
         )
         Spacer(modifier = Modifier.width(8.dp))

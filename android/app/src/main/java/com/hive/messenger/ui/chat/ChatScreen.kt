@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -2678,16 +2680,20 @@ fun ChatScreen(state: ChatState) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
                         // Сообщение — последнее в серии, если следующее
                         // принадлежит другому отправителю (или его нет).
                         val next = messages.getOrNull(index + 1)
                         val isLastInSeries = next == null || next.sender != message.sender
+                        val previous = messages.getOrNull(index - 1)
+                        val isFirstInSeries =
+                            previous == null || previous.sender != message.sender
                         MessageBubble(
                             message = message,
                             isLastInSeries = isLastInSeries,
+                            isFirstInSeries = isFirstInSeries,
                             reactions = reactions[message.id] ?: emptyMap(),
                             onLongClick = {
                                 // Панель выбора реакции (spec §15.9) — для любого
@@ -3164,6 +3170,7 @@ private fun MembershipPanel(state: ChatState) {
 private fun MessageBubble(
     message: StoredMessage,
     isLastInSeries: Boolean,
+    isFirstInSeries: Boolean,
     reactions: Map<String, String> = emptyMap(),
     onLongClick: () -> Unit = {},
 ) {
@@ -3171,28 +3178,30 @@ private fun MessageBubble(
     val containerColor = if (isOutgoing) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
-        MaterialTheme.colorScheme.surfaceVariant
+        MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = if (isOutgoing) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        MaterialTheme.colorScheme.onSurface
     }
 
     // Скругление: у последнего в серии — «хвостик» (заострённый угол у
     // края пузыря), у остальных — обычный скруглённый угол.
     val bubbleShape = if (isLastInSeries) {
         if (isOutgoing) {
-            RoundedCornerShape(12.dp, 12.dp, 2.dp, 12.dp)
+            RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
         } else {
-            RoundedCornerShape(12.dp, 12.dp, 12.dp, 2.dp)
+            RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
         }
     } else {
-        RoundedCornerShape(12.dp)
+        RoundedCornerShape(16.dp)
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirstInSeries) 8.dp else 0.dp),
         horizontalArrangement = if (isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
         Column(modifier = Modifier.widthIn(max = 300.dp)) {
@@ -3208,9 +3217,17 @@ private fun MessageBubble(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 when (message.messageType) {
-                    MessageType.VOICE -> VoiceNoteBubble(message)
-                    MessageType.PHOTO -> MediaBubble(message, isPhoto = true)
-                    MessageType.FILE -> MediaBubble(message, isPhoto = false)
+                    MessageType.VOICE -> VoiceNoteBubble(message, contentColor)
+                    MessageType.PHOTO -> MediaBubble(
+                        message,
+                        isPhoto = true,
+                        contentColor = contentColor,
+                    )
+                    MessageType.FILE -> MediaBubble(
+                        message,
+                        isPhoto = false,
+                        contentColor = contentColor,
+                    )
                     else -> Text(
                         text = message.payload.toString(Charsets.UTF_8),
                         style = MaterialTheme.typography.bodyLarge,
@@ -3232,7 +3249,7 @@ private fun MessageBubble(
                     // Статус доставки для исходящих (раздел 5.5: ✓/✓✓).
                     if (isOutgoing) {
                         Spacer(modifier = Modifier.width(4.dp))
-                        DeliveryStatusIcon(status = message.deliveryStatus)
+                        DeliveryStatusIcon(status = message.deliveryStatus, contentColor = contentColor)
                     }
                 }
             }
@@ -3252,7 +3269,7 @@ private fun MessageBubble(
  * нажатие останавливает воспроизведение.
  */
 @Composable
-private fun VoiceNoteBubble(message: StoredMessage) {
+private fun VoiceNoteBubble(message: StoredMessage, contentColor: androidx.compose.ui.graphics.Color) {
     val durationSec = voiceDurationSeconds(message.payload)
     // Состояние воспроизведения для этого пузыря.
     var playing by remember(message.id) { mutableStateOf(false) }
@@ -3358,14 +3375,14 @@ private fun VoiceNoteBubble(message: StoredMessage) {
                 contentDescription = stringResource(
                     if (playing) R.string.voice_play_stop_button else R.string.voice_play_button
                 ),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = contentColor,
             )
         }
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = stringResource(R.string.voice_note_content, durationSec),
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = contentColor,
         )
     }
 }
@@ -3389,7 +3406,11 @@ private fun voiceDurationSeconds(payload: ByteArray): Int {
  * [BitmapFactory] с inSampleSize для экономии памяти.
  */
 @Composable
-private fun MediaBubble(message: StoredMessage, isPhoto: Boolean) {
+private fun MediaBubble(
+    message: StoredMessage,
+    isPhoto: Boolean,
+    contentColor: androidx.compose.ui.graphics.Color,
+) {
     val sizeKb = message.payload.size / 1024
     if (isPhoto) {
         // Декодируем thumbnail: небольшой размер, чтобы не грузить память.
@@ -3411,14 +3432,14 @@ private fun MediaBubble(message: StoredMessage, isPhoto: Boolean) {
                 Icon(
                     Icons.Filled.Image,
                     contentDescription = stringResource(R.string.attach_photo_button),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = contentColor,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Text(
                 text = stringResource(R.string.photo_message_content, sizeKb),
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = contentColor,
             )
         }
     } else {
@@ -3426,13 +3447,13 @@ private fun MediaBubble(message: StoredMessage, isPhoto: Boolean) {
             Icon(
                 Icons.Filled.AttachFile,
                 contentDescription = stringResource(R.string.attach_file_button),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = contentColor,
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.file_message_content, sizeKb.toString()),
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = contentColor,
             )
         }
     }
@@ -3469,7 +3490,10 @@ private fun decodePhotoThumbnail(payload: ByteArray): android.graphics.Bitmap? {
  * ✓✓ — подтверждена доставка, ✓✓ (акцентный) — подтверждено прочтение.
  */
 @Composable
-private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
+private fun DeliveryStatusIcon(
+    status: com.hive.messenger.core.DeliveryStatus,
+    contentColor: androidx.compose.ui.graphics.Color,
+) {
     val text = when (status) {
         com.hive.messenger.core.DeliveryStatus.QUEUED -> "…"
         com.hive.messenger.core.DeliveryStatus.SENDING -> "↗"
@@ -3480,13 +3504,13 @@ private fun DeliveryStatusIcon(status: com.hive.messenger.core.DeliveryStatus) {
     }
     val color = when (status) {
         com.hive.messenger.core.DeliveryStatus.QUEUED ->
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            contentColor.copy(alpha = 0.7f)
         com.hive.messenger.core.DeliveryStatus.SENDING ->
-            MaterialTheme.colorScheme.onSurfaceVariant
+            contentColor
         com.hive.messenger.core.DeliveryStatus.SENT ->
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            contentColor.copy(alpha = 0.7f)
         com.hive.messenger.core.DeliveryStatus.DELIVERED ->
-            MaterialTheme.colorScheme.onSurfaceVariant
+            contentColor
         com.hive.messenger.core.DeliveryStatus.READ ->
             MaterialTheme.colorScheme.primary
         com.hive.messenger.core.DeliveryStatus.FAILED ->
@@ -3545,6 +3569,7 @@ private fun MessageInput(
     ) { uri ->
         uri?.let { onSendFile(readBytes(context, it)) }
     }
+    var attachMenuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -3553,34 +3578,52 @@ private fun MessageInput(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Кнопки прикрепления медиа (фото/файл). Скрыты во время записи.
+        // Одна кнопка вложения: фото, файл и видео выбираются из меню.
+        // Скрыта во время записи.
         if (!recording) {
-            IconButton(onClick = {
-                photoPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            }) {
-                Icon(
-                    Icons.Filled.Image,
-                    contentDescription = stringResource(R.string.attach_photo_button),
-                )
-            }
-            IconButton(onClick = { filePicker.launch("*/*") }) {
-                Icon(
-                    Icons.Filled.AttachFile,
-                    contentDescription = stringResource(R.string.attach_file_button),
-                )
-            }
-            // Кнопка записи видео (spec §4.3): открывает экран записи.
-            // Гаснет без разрешения CAMERA.
-            IconButton(
-                onClick = { onSendVideo() },
-                enabled = canCaptureVideo,
-            ) {
-                Icon(
-                    Icons.Filled.Videocam,
-                    contentDescription = stringResource(R.string.video_record_button),
-                )
+            Box {
+                IconButton(onClick = { attachMenuExpanded = true }) {
+                    Icon(
+                        Icons.Filled.AttachFile,
+                        contentDescription = stringResource(R.string.attach_menu_button),
+                    )
+                }
+                DropdownMenu(
+                    expanded = attachMenuExpanded,
+                    onDismissRequest = { attachMenuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.attach_photo_button)) },
+                        leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null) },
+                        onClick = {
+                            attachMenuExpanded = false
+                            photoPicker.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.attach_file_button)) },
+                        leadingIcon = {
+                            Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        },
+                        onClick = {
+                            attachMenuExpanded = false
+                            filePicker.launch("*/*")
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.video_record_button)) },
+                        leadingIcon = { Icon(Icons.Filled.Videocam, contentDescription = null) },
+                        enabled = canCaptureVideo,
+                        onClick = {
+                            attachMenuExpanded = false
+                            onSendVideo()
+                        },
+                    )
+                }
             }
         }
         // Кнопка голосовой записи: микрофон → стоп (отправка). При записи
@@ -3597,7 +3640,7 @@ private fun MessageInput(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "%dс".format(recordingSeconds),
+                    text = stringResource(R.string.voice_recording_seconds, recordingSeconds),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -3610,47 +3653,46 @@ private fun MessageInput(
                 placeholder = { Text(stringResource(R.string.message_input_hint)) },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    disabledBorderColor = Color.Transparent,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
             )
         }
         Spacer(modifier = Modifier.width(8.dp))
-        // Кнопка микрофона / стопа (Telegram-стиль). Гаснет без разрешения.
-        Button(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onToggleRecording()
-            },
-            enabled = canRecord || recording,
-            shape = CircleShape,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-            modifier = Modifier.size(48.dp),
-            colors = if (recording) {
-                ButtonDefaults.buttonColors(
+        // Одна круглая кнопка действия: при пустом поле — микрофон, при
+        // введённом тексте — отправка, во время записи — стоп/отправка.
+        when {
+            recording -> Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRecording()
+                },
+                shape = CircleShape,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                modifier = Modifier.size(48.dp),
+                colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
-                )
-            } else {
-                ButtonDefaults.buttonColors()
-            },
-        ) {
-            Icon(
-                if (recording) Icons.Filled.Stop else Icons.Filled.Mic,
-                contentDescription = stringResource(
-                    if (recording) R.string.voice_stop_button else R.string.voice_record_button
                 ),
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        // Круглая кнопка отправки (Telegram-стиль): активна при непустом
-        // тексте; гаснет (disabled) при пустом. Скрыта во время записи.
-        if (!recording) {
-            Button(
+            ) {
+                Icon(
+                    Icons.Filled.Stop,
+                    contentDescription = stringResource(R.string.voice_stop_button),
+                )
+            }
+
+            value.isNotBlank() -> Button(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSend()
                 },
-                enabled = value.isNotBlank(),
                 shape = CircleShape,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 modifier = Modifier.size(48.dp),
@@ -3658,6 +3700,22 @@ private fun MessageInput(
                 Icon(
                     Icons.AutoMirrored.Filled.Send,
                     contentDescription = stringResource(R.string.send_button),
+                )
+            }
+
+            else -> Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleRecording()
+                },
+                enabled = canRecord,
+                shape = CircleShape,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Mic,
+                    contentDescription = stringResource(R.string.voice_record_button),
                 )
             }
         }
