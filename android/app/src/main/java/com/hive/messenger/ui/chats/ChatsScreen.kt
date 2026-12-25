@@ -164,6 +164,8 @@ fun rememberChatsState(
 @Composable
 fun ChatsScreen(
     state: ChatsState,
+    showWelcome: Boolean = true,
+    onOpenChats: () -> Unit = {},
     onOpenChat: (String) -> Unit,
     onOpenDm: (String) -> Unit,
     onCreateGroup: () -> Unit,
@@ -189,7 +191,7 @@ fun ChatsScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (items.isEmpty()) {
+        if (showWelcome) {
             WelcomeBackdrop(modifier = Modifier.fillMaxSize())
         }
         Column(modifier = Modifier.fillMaxSize()) {
@@ -202,22 +204,29 @@ fun ChatsScreen(
                     if (!searchOpen) query = ""
                 },
                 onOpenSettings = onOpenSettings,
-                overPhoto = items.isEmpty(),
-                showSearch = items.isNotEmpty(),
+                overPhoto = showWelcome,
+                showSearch = !showWelcome && items.isNotEmpty(),
             )
             TransportModeSelector(
                 selected = selectedTransport,
                 status = transportStatus,
                 onSelect = onSelectTransportMode,
-                onDarkBackdrop = items.isEmpty(),
+                onDarkBackdrop = showWelcome,
             )
 
             when {
+                showWelcome -> EmptyChats(
+                    modifier = Modifier.weight(1f),
+                    onOpenChats = onOpenChats,
+                    onJoinGroup = onJoinGroup,
+                )
+
                 items.isEmpty() -> EmptyChats(
                     modifier = Modifier.weight(1f),
+                    onOpenChats = onOpenChats,
                     onCreateGroup = onCreateGroup,
                     onJoinGroup = onJoinGroup,
-                    showBackdrop = false,
+                    groupsEmpty = true,
                 )
 
                 filteredItems.isEmpty() -> EmptySearch(
@@ -259,7 +268,7 @@ fun ChatsScreen(
             }
         }
 
-        if (items.isNotEmpty()) {
+        if (!showWelcome && items.isNotEmpty()) {
             FloatingActionButton(
                 onClick = { showActions = true },
                 modifier = Modifier
@@ -447,16 +456,14 @@ private fun WelcomeBackdrop(modifier: Modifier) {
 @Composable
 private fun EmptyChats(
     modifier: Modifier,
-    onCreateGroup: () -> Unit,
+    onOpenChats: () -> Unit,
     onJoinGroup: () -> Unit,
-    showBackdrop: Boolean = true,
+    onCreateGroup: (() -> Unit)? = null,
+    groupsEmpty: Boolean = false,
 ) {
     Box(
         modifier = modifier.fillMaxWidth(),
     ) {
-        if (showBackdrop) {
-            WelcomeBackdrop(modifier = Modifier.fillMaxSize())
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -480,21 +487,25 @@ private fun EmptyChats(
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = stringResource(R.string.chats_empty_title),
+                text = stringResource(
+                    if (groupsEmpty) R.string.open_groups_empty_title else R.string.chats_empty_title
+                ),
                 style = MaterialTheme.typography.titleLarge,
                 color = Color.White,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.chats_empty_description),
+                text = stringResource(
+                    if (groupsEmpty) R.string.open_groups_empty_description else R.string.chats_empty_description
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.88f),
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(24.dp))
             Button(
-                onClick = onCreateGroup,
+                onClick = if (groupsEmpty && onCreateGroup != null) onCreateGroup else onOpenChats,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp),
@@ -507,7 +518,9 @@ private fun EmptyChats(
                 Icon(Icons.Filled.GroupAdd, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.create_group_button),
+                    text = stringResource(
+                        if (groupsEmpty) R.string.create_group_button else R.string.open_groups_button
+                    ),
                     textAlign = TextAlign.Center,
                 )
             }

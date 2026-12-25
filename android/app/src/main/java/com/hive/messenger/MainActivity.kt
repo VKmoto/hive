@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -388,6 +389,7 @@ fun RoyApp() {
     }
 
     val chatsState = rememberChatsState(storage, dmStore, selfDmAddress, groupVault)
+    var showWelcome by remember { mutableStateOf(chatsState.items.value.isEmpty()) }
 
     // Keystore-ключ устройства: используется для шифрования приватных ключей
     // в [IdentityStore] и KEM-секретов пар в [dmStore] (dm_shared_secrets).
@@ -547,7 +549,7 @@ fun RoyApp() {
 
     val atWelcome = openChatId == null && openDmPeerId == null &&
         !showCreateGroup && !showJoinGroup && !showSettings &&
-        chatsState.items.value.isEmpty()
+        showWelcome
     Box(modifier = Modifier.fillMaxSize()) {
     if (!atWelcome) RoyWallpaper()
     Column(modifier = Modifier.fillMaxSize()) {
@@ -565,16 +567,19 @@ fun RoyApp() {
             openChatId = null
             chatsState.refresh()
         }
-        BackHandler(
-            enabled = currentDmPeer != null || showJoinGroup ||
-                showCreateGroup || showSettings || currentChatId != null,
-        ) {
-            when {
-                currentDmPeer != null -> backFromDm()
-                showJoinGroup -> backFromJoin()
-                showCreateGroup -> showCreateGroup = false
-                showSettings -> showSettings = false
-                currentChatId != null -> backFromChat()
+        val backTarget = royBackTarget(
+            showWelcome, currentChatId, currentDmPeer,
+            showCreateGroup, showJoinGroup, showSettings,
+        )
+        BackHandler(enabled = backTarget != RoyBackTarget.EXIT_TO_SYSTEM) {
+            when (backTarget) {
+                RoyBackTarget.CLOSE_DM -> backFromDm()
+                RoyBackTarget.CLOSE_JOIN -> backFromJoin()
+                RoyBackTarget.CLOSE_CREATE -> showCreateGroup = false
+                RoyBackTarget.CLOSE_SETTINGS -> showSettings = false
+                RoyBackTarget.CHATS -> backFromChat()
+                RoyBackTarget.WELCOME -> showWelcome = true
+                RoyBackTarget.EXIT_TO_SYSTEM -> Unit
             }
         }
         if (currentDmPeer != null) {
@@ -627,6 +632,7 @@ fun RoyApp() {
                     state = joinGroupState,
                     onJoined = { groupId ->
                         showJoinGroup = false
+                        showWelcome = false
                         openChatId = groupId
                         chatsState.refresh()
                     },
@@ -693,11 +699,17 @@ fun RoyApp() {
         } else if (currentChatId == null) {
             ChatsScreen(
                 state = chatsState,
+                showWelcome = showWelcome,
+                onOpenChats = { showWelcome = false },
                 onOpenChat = { chatId ->
+                    showWelcome = false
                     openChatId = chatId
                 },
                 onOpenDm = { peerId -> openDmPeerId = peerId },
-                onCreateGroup = { showCreateGroup = true },
+                onCreateGroup = {
+                    showWelcome = false
+                    showCreateGroup = true
+                },
                 onJoinGroup = {
                     showJoinGroup = true
                     if (!cameraPermissionGranted) requestCameraForJoin()
