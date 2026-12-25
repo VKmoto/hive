@@ -67,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -185,6 +186,12 @@ import com.hive.messenger.ui.components.TransportModeSelector
 import androidx.compose.foundation.Image
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
+
+private const val MAX_PHOTO_SOURCE_TOTAL_BYTES = 50 * 1024 * 1024
+private const val PHOTO_COMPRESS_THRESHOLD_BYTES = 1_500_000
+private const val MAX_PHOTO_OUTPUT_BYTES = 280_000
+
+private data class PendingPhoto(val bytes: ByteArray, val originalBytes: Int)
 
 /** Ожидающее membership-предложение для UI: подписанное событие DAG и
  *  подсчитанные по явным Vote-событиям голоса действующих участников. */
@@ -3829,14 +3836,40 @@ private fun MessageInput(
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
 
-    var pendingPhotos by remember { mutableStateOf<List<ByteArray>>(emptyList()) }
+    val coroutineScope = rememberCoroutineScope()
+    var pendingPhotos by remember { mutableStateOf<List<PendingPhoto>>(emptyList()) }
 
-    // Мультивыбор фото через Photo Picker без запроса доступа ко всей галерее.
+    // Мультивыбор без фиксированного числа: общий лимит исходников 50 МиБ.
     val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(10),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
-        val loaded = uris.map { readPhotoForSend(context, it) }.filter { it.isNotEmpty() }
-        pendingPhotos = (pendingPhotos + loaded).take(10)
+        coroutineScope.launch {
+            val currentTotal = pendingPhotos.sumOf { it.originalBytes }
+            var total = currentTotal
+            var skippedForLimit = false
+            val loaded = withContext(Dispatchers.IO) {
+                val result = mutableListOf<PendingPhoto>()
+                for (uri in uris) {
+                    val raw = readBytes(context, uri)
+                    if (raw.isEmpty()) continue
+                    if (total + raw.size > MAX_PHOTO_SOURCE_TOTAL_BYTES) {
+                        skippedForLimit = true
+                        continue
+                    }
+                    total += raw.size
+                    result += PendingPhoto(preparePhotoForSend(raw), raw.size)
+                }
+                result
+            }
+            pendingPhotos = pendingPhotos + loaded
+            if (skippedForLimit) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.photo_batch_limit),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
     // Выбор файла: SAF GetContent (без разрешения READ_EXTERNAL_STORAGE).
     val filePicker = rememberLauncherForActivityResult(
@@ -3848,7 +3881,7 @@ private fun MessageInput(
     var emojiPickerVisible by remember { mutableStateOf(false) }
     val sendCurrent: () -> Unit = {
         if (pendingPhotos.isNotEmpty()) {
-            if (onSendPhotos(pendingPhotos, value)) {
+            if (onSendPhotos(pendingPhotos.map { it.bytes }, value)) {
                 pendingPhotos = emptyList()
                 onValueChange("")
             }
@@ -4080,14 +4113,15 @@ private fun EmojiPickerDialog(
 }
 
 @Composable
-private fun PendingPhotosRow(photos: List<ByteArray>, onRemove: (Int) -> Unit) {
+private fun PendingPhotosRow(photos: List<PendingPhoto>, onRemove: (Int) -> Unit) {
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        itemsIndexed(photos) { index, photo ->
+        itemsIndexed(photos) { index, pending ->
+            val photo = pending.bytes
             Box(
                 modifier = Modifier
                     .size(72.dp)
@@ -4131,38 +4165,33 @@ private fun readBytes(context: android.content.Context, uri: Uri): ByteArray =
         ByteArray(0)
     }
 
-/** Фото из галереи сжимается заранее: outbox ограничен 2 МиБ, а исходный
- *  PNG-скриншот может один занимать больше. 10 × ≤170 КБ влезают вместе
- *  с подписью и служебными кадрами. */
-private fun readPhotoForSend(context: Context, uri: Uri): ByteArray {
-    val resolver = context.contentResolver
+/** До 1,5 МБ исходник отправляется как есть. Большее фото сжимается в JPEG
+ *  примерно до 280 КБ; если декодировать не удалось — возвращаем оригинал
+ *  (его допустимый размер ограничен общим лимитом подборки 50 МиБ). */
+private fun preparePhotoForSend(raw: ByteArray): ByteArray {
+    if (raw.isEmpty() || raw.size <= PHOTO_COMPRESS_THRESHOLD_BYTES) return raw
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    try {
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    } catch (_: Exception) {
-        return ByteArray(0)
-    }
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ByteArray(0)
+    BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return raw
     var sampleSize = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 1600) sampleSize *= 2
     var bitmap = try {
-        resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(
-                it,
-                null,
-                BitmapFactory.Options().apply { inSampleSize = sampleSize },
-            )
-        }
+        BitmapFactory.decodeByteArray(
+            raw,
+            0,
+            raw.size,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize },
+        )
     } catch (_: Exception) {
         null
-    } ?: return ByteArray(0)
+    } ?: return raw
     val output = ByteArrayOutputStream()
     var quality = 82
     try {
         while (true) {
             output.reset()
             bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, output)
-            if (output.size() <= 170_000 || quality <= 45 && bitmap.width <= 320) break
+            if (output.size() <= MAX_PHOTO_OUTPUT_BYTES || quality <= 45 && bitmap.width <= 320) break
             if (quality > 45) {
                 quality -= 10
             } else {
@@ -4178,9 +4207,9 @@ private fun readPhotoForSend(context: Context, uri: Uri): ByteArray {
             }
         }
     } catch (_: Exception) {
-        return ByteArray(0)
+        return raw
     } finally {
         if (!bitmap.isRecycled) bitmap.recycle()
     }
-    return output.toByteArray()
+    return if (output.size() > 0) output.toByteArray() else raw
 }

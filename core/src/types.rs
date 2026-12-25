@@ -92,8 +92,9 @@ pub mod limits {
 
     /// 500 сообщений на устройство (раздел 5.1).
     pub const MAX_MESSAGES_PER_DEVICE: usize = 500;
-    /// 2 МиБ на устройство (раздел 5.1).
-    pub const MAX_BYTES_PER_DEVICE: u64 = 2 * 1024 * 1024;
+/// 256 МиБ на устройство (раздел 5.1): вмещает фото/подборки до 50 МиБ
+/// и разумный запас других сообщений в очереди.
+pub const MAX_BYTES_PER_DEVICE: u64 = 256 * 1024 * 1024;
     /// 50 сообщений на одного получателя (раздел 5.1).
     pub const MAX_MESSAGES_PER_RECIPIENT: usize = 50;
     /// TTL очереди отправителя: 7 дней (раздел 5.1).
@@ -145,7 +146,7 @@ mod tests {
     #[test]
     fn defaults_match_spec_v2_1() {
         assert_eq!(limits::MAX_MESSAGES_PER_DEVICE, 500);
-        assert_eq!(limits::MAX_BYTES_PER_DEVICE, 2 * 1024 * 1024);
+        assert_eq!(limits::MAX_BYTES_PER_DEVICE, 256 * 1024 * 1024);
         assert_eq!(limits::MAX_MESSAGES_PER_RECIPIENT, 50);
         assert_eq!(limits::SENDER_QUEUE_TTL.as_secs(), 7 * 24 * 3600);
         assert_eq!(limits::RELAY_TTL.as_secs(), 72 * 3600);
