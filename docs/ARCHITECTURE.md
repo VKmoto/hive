@@ -720,8 +720,10 @@ split-brain, см. `SECURITY_DEBT.md` SD-3).
   `WssTransport.PendingSend` имеет once‑callback и `stop()` завершает
   отложенные jitter‑отправки ошибкой (не залипает `transportSendInFlight`);
   scheduler пересоздаётся при повторном `start()`. Payload вне лимита relay
-  `1..196608` байт получает `PermanentSendException` → удаляется из outbox и
-  показывается `FAILED`, без вечных `SENT`/ретраев. В Rust outbox добавлена
+  `1..196500` байт (реальный предел JSON+base64 до padded-корзины 262144;
+  relay‑лимит 196608 сам по себе недостижим) получает `PermanentSendException`
+  → удаляется из outbox и показывается `FAILED`, без вечных `SENT`/ретраев.
+  В Rust outbox добавлена
   отдельная колонка `ack_attempts` с безопасной миграцией: ACK‑расписание
   больше не наследует mesh‑`attempt_count`; тесты смешанных ошибок и миграции
   зелёные. `WssTransport.onStartSuccess` вызывается после каждой успешной

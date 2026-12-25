@@ -9,7 +9,7 @@ class WssPayloadLimitTest {
     fun relay_bounds_are_enforced_before_framing() {
         assertFalse(isRelayPayloadSizeValid(0))
         assertTrue(isRelayPayloadSizeValid(1))
-        assertTrue(isRelayPayloadSizeValid(MAX_RELAY_PAYLOAD_BYTES))
-        assertFalse(isRelayPayloadSizeValid(MAX_RELAY_PAYLOAD_BYTES + 1))
+        assertTrue(isRelayPayloadSizeValid(MAX_WSS_PUBLISH_PAYLOAD_BYTES))
+        assertFalse(isRelayPayloadSizeValid(MAX_WSS_PUBLISH_PAYLOAD_BYTES + 1))
     }
 }

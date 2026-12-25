@@ -39,10 +39,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PermanentSendException(message: String) : Exception(message)
 
-internal const val MAX_RELAY_PAYLOAD_BYTES = 196_608
+// Практический предел application-payload до base64/JSON. Relay принимает
+// до 196608 байт, но padded-кадр ограничен 262144 байтами: JSON-обёртка
+// publish + base64262076 и topic занимают 64 байта. 196500 оставляет запас.
+internal const val MAX_WSS_PUBLISH_PAYLOAD_BYTES = 196_500
 
 internal fun isRelayPayloadSizeValid(size: Int): Boolean =
-    size in 1..MAX_RELAY_PAYLOAD_BYTES
+    size in 1..MAX_WSS_PUBLISH_PAYLOAD_BYTES
 
 class WssTransport(
     relayUrls: List<String>,
