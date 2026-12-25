@@ -63,6 +63,7 @@ import com.hive.messenger.ui.chat.ChatScreen
 import com.hive.messenger.ui.chat.rememberChatState
 import com.hive.messenger.ui.chats.ChatsScreen
 import com.hive.messenger.ui.chats.rememberChatsState
+import com.hive.messenger.ui.components.RoyWallpaper
 import com.hive.messenger.ui.create.CreateGroupScreen
 import com.hive.messenger.ui.create.rememberCreateGroupState
 import com.hive.messenger.ui.dm.DmScreen
@@ -544,6 +545,11 @@ fun RoyApp() {
         wss.setTopics(topics)
     }
 
+    val atWelcome = openChatId == null && openDmPeerId == null &&
+        !showCreateGroup && !showJoinGroup && !showSettings &&
+        chatsState.items.value.isEmpty()
+    Box(modifier = Modifier.fillMaxSize()) {
+    if (!atWelcome) RoyWallpaper()
     Column(modifier = Modifier.fillMaxSize()) {
         val currentChatId = openChatId
         val currentDmPeer = openDmPeerId
@@ -744,6 +750,7 @@ fun RoyApp() {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(8.dp),
         )
+    }
     }
 }
 

@@ -308,7 +308,7 @@ private fun ChatsTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (overPhoto) Color.Transparent else MaterialTheme.colorScheme.surface)
+            .background(Color.Transparent)
             .padding(horizontal = 8.dp),
     ) {
         Row(
