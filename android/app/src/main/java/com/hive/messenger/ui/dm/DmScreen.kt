@@ -347,10 +347,9 @@ private fun DmBubble(
  * Форматирует Unix-время (секунды) в ЧЧ:ММ для пузыря DM.
  */
 private fun formatTime(epochSeconds: ULong): String {
-    val totalSeconds = epochSeconds.toLong()
-    val hours = (totalSeconds / 3600) % 24
-    val minutes = (totalSeconds / 60) % 60
-    return "%02d:%02d".format(hours, minutes)
+    return java.time.Instant.ofEpochSecond(epochSeconds.toLong())
+        .atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
 }
 
 /**

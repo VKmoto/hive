@@ -733,7 +733,7 @@ private fun avatarColor(id: String): Color {
  * Форматирует Unix-время (секунды) в ЧЧ:ММ для списка чатов.
  */
 private fun formatTime(epochSeconds: Long): String {
-    val hours = (epochSeconds / 3600) % 24
-    val minutes = (epochSeconds / 60) % 60
-    return "%02d:%02d".format(hours, minutes)
+    return java.time.Instant.ofEpochSecond(epochSeconds)
+        .atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
 }

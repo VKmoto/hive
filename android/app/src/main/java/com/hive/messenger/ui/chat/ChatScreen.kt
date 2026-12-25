@@ -1323,6 +1323,11 @@ class ChatState(
                             }
                         } else {
                             outbox.removeSent(message.id)
+                            // Без ожидаемых ACK-пиров транспорт уже принял
+                            // кадр: не оставлять локальный статус SENDING (↗).
+                            if (requiresDeliveryAckType(message.messageType)) {
+                                updateLocalDeliveryStatus(message.id, DeliveryStatus.SENT)
+                            }
                         }
                     } catch (_: Exception) {
                         // Запись останется в очереди; дедуп получателя
@@ -3549,10 +3554,9 @@ private fun DeliveryStatusIcon(
  * Форматирует Unix-время (секунды) в ЧЧ:ММ для пузыря сообщения.
  */
 private fun formatTime(epochSeconds: ULong): String {
-    val totalSeconds = epochSeconds.toLong()
-    val hours = (totalSeconds / 3600) % 24
-    val minutes = (totalSeconds / 60) % 60
-    return "%02d:%02d".format(hours, minutes)
+    return java.time.Instant.ofEpochSecond(epochSeconds.toLong())
+        .atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
 }
 
 /**
