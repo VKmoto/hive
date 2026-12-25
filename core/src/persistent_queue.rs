@@ -910,17 +910,11 @@ mod tests {
         // Две mesh-неудачи отправки (2 с, 4 с) расходуют только глобальный
         // счётчик attempt_count.
         assert_eq!(outbox.record_send_failure("m1", now).expect("fail1"), 2);
-        assert_eq!(
-            outbox.record_send_failure("m1", now + 2).expect("fail2"),
-            4
-        );
+        assert_eq!(outbox.record_send_failure("m1", now + 2).expect("fail2"), 4);
         // После принятия транспорта первый ACK-таймаут обязан следовать
         // документированному ACK-расписанию (5 с), а не наследовать
         // счётчик mesh-неудач.
-        assert_eq!(
-            outbox.record_ack_timeout("m1", now + 6).expect("ack1"),
-            5
-        );
+        assert_eq!(outbox.record_ack_timeout("m1", now + 6).expect("ack1"), 5);
         {
             let conn = outbox.lock().expect("lock");
             let global: i64 = conn
@@ -941,10 +935,7 @@ mod tests {
             assert_eq!(acks, 1);
         }
         // Счётчик ACK продолжает свой собственный ряд: второй таймаут — 10 с.
-        assert_eq!(
-            outbox.record_ack_timeout("m1", now + 11).expect("ack2"),
-            10
-        );
+        assert_eq!(outbox.record_ack_timeout("m1", now + 11).expect("ack2"), 10);
         // Последующая mesh-неудача по-прежнему идёт по своему расписанию
         // (третья попытка → 8 с), не сбиваясь на ACK-ряд.
         assert_eq!(
@@ -996,10 +987,7 @@ mod tests {
         let outbox = PersistentOutbox::open(path.to_str().expect("utf8 path"))
             .expect("open migrated database");
         assert_eq!(outbox.len().expect("len"), 1);
-        assert_eq!(
-            outbox.record_ack_timeout("old1", 1_000).expect("ack"),
-            5
-        );
+        assert_eq!(outbox.record_ack_timeout("old1", 1_000).expect("ack"), 5);
         {
             let conn = outbox.lock().expect("lock");
             let acks: i64 = conn
