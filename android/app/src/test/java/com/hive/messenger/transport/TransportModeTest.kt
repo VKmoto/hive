@@ -8,9 +8,9 @@ import org.junit.Test
 class TransportModeTest {
     @Test
     fun auto_preserves_all_real_availability() {
-        const val ble = true
-        const val wifi = true
-        const val wss = true
+        val ble = true
+        val wifi = true
+        val wss = true
         assertEquals(
             EffectiveTransportAvailability(ble, wifi, wss),
             TransportMode.AUTO.effectiveAvailability(ble, wifi, wss),
