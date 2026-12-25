@@ -62,8 +62,8 @@ enum class CreateGroupError {
 private fun groupFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = MaterialTheme.colorScheme.onSurface,
     unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-    focusedContainerColor = MaterialTheme.colorScheme.surface,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     focusedBorderColor = MaterialTheme.colorScheme.primary,
     unfocusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
     focusedLabelColor = MaterialTheme.colorScheme.primary,
@@ -184,24 +184,44 @@ fun CreateGroupScreen(state: CreateGroupState, onCreated: (String) -> Unit = {})
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Text(
+            text = stringResource(R.string.group_name_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(
             value = state.groupName,
             onValueChange = { state.groupName = it },
-            label = { Text(stringResource(R.string.group_name_hint)) },
+            placeholder = { Text(stringResource(R.string.group_name_hint)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
             colors = groupFieldColors(),
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
+        Text(
+            text = stringResource(R.string.group_password_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp),
+        )
+        Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(
             value = state.password,
             onValueChange = { state.password = it },
-            label = { Text(stringResource(R.string.group_password_hint)) },
+            placeholder = { Text(stringResource(R.string.group_password_hint)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
             colors = groupFieldColors(),
         )
         Spacer(modifier = Modifier.height(16.dp))
