@@ -58,14 +58,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build perl pkg-config clang libclang-dev
           cargo install cargo-ndk --locked
-      - name: Cross-compile arm64 wreq WebSocket probe
+      - name: Cross-compile arm64 wreq WebSocket and fingerprint probes
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-          cargo ndk -t arm64-v8a --platform 26 build --release --bin wreq-prototype
+          cargo ndk -t arm64-v8a --platform 26 build --release --bins
       - name: Verify Android binary
         run: |
           BIN=target/aarch64-linux-android/release/wreq-prototype
+          FP=target/aarch64-linux-android/release/fingerprint
           test -f "$BIN"
+          test -f "$FP"
           file "$BIN"
+          file "$FP"
           ls -lh "$BIN"
+          ls -lh "$FP"
+      - name: Upload arm64 wreq probes
+        uses: actions/upload-artifact@v7
+        with:
+          name: wreq-android-arm64-probes
+          path: |
+            spikes/wreq-prototype/target/aarch64-linux-android/release/wreq-prototype
+            spikes/wreq-prototype/target/aarch64-linux-android/release/fingerprint
+          if-no-files-found: error
