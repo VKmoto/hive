@@ -91,9 +91,9 @@ pub use moderation::{
     encode_moderation_request_payload, encode_moderation_unmute_payload,
     encode_moderation_vote_payload, moderation_decision_rule, moderation_mechanism,
     moderation_timeout_ms, removal_ban_duration_ms, select_three_judges, stacked_mute_until,
-    ModerationAction, ModerationBanPayload, ModerationDecisionRule, ModerationMechanism,
-    ModerationMutePayload, ModerationRequestPayload, ModerationUnmutePayload,
-    ModerationVotePayload,
+    ModerationAction, ModerationBanPayload, ModerationDecisionRule, ModerationDenial,
+    ModerationError, ModerationLedger, ModerationMechanism, ModerationMutePayload,
+    ModerationRequestPayload, ModerationUnmutePayload, ModerationVotePayload,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

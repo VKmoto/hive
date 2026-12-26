@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::sync::{Arc, Mutex};
 
 pub const MUTE_DURATION_MS: u64 = 60 * 60 * 1000;
 pub const MUTE_STACK_CAP_MS: u64 = 24 * 60 * 60 * 1000;
@@ -10,6 +12,9 @@ pub const VOTE_REMOVE_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 pub const JUDGE_MUTE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 pub const JUDGE_REMOVE_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+pub const MUTE_REQUEST_COOLDOWN_MS: u64 = 30 * 60 * 1000;
+pub const FAILED_REQUEST_COOLDOWN_MS: u64 = 60 * 60 * 1000;
+pub const REMOVE_TARGET_COOLDOWN_MS: u64 = 7 * DAY_MS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum ModerationAction {
@@ -200,6 +205,244 @@ macro_rules! moderation_payload_codec {
     };
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ModerationDenial {
+    GroupTooSmall,
+    NotActiveMember,
+    SelfTarget,
+    DailyLimit,
+    TargetCooldown { until_ms: u64 },
+    InitiatorCooldown { until_ms: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum ModerationError {
+    Database(String),
+    InvalidState(String),
+}
+
+impl std::fmt::Display for ModerationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Database(message) => write!(f, "moderation database error: {message}"),
+            Self::InvalidState(message) => write!(f, "invalid moderation state: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ModerationError {}
+
+impl From<rusqlite::Error> for ModerationError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error.to_string())
+    }
+}
+
+#[derive(Debug, uniffi::Object)]
+pub struct ModerationLedger {
+    conn: Mutex<Connection>,
+}
+
+#[uniffi::export]
+impl ModerationLedger {
+    #[uniffi::constructor]
+    pub fn open(path: &str) -> Result<Arc<Self>, ModerationError> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS moderation_cases (
+                case_id TEXT PRIMARY KEY,
+                group_id TEXT NOT NULL,
+                initiator TEXT NOT NULL,
+                target TEXT NOT NULL,
+                action TEXT NOT NULL,
+                mechanism TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                decided_at INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_moderation_group_created
+                ON moderation_cases (group_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_moderation_target
+                ON moderation_cases (group_id, target);",
+        )?;
+        Ok(Arc::new(Self {
+            conn: Mutex::new(conn),
+        }))
+    }
+
+    /// Проверяет лимиты §25 и атомарно создаёт открытое дело.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_request(
+        &self,
+        group_id: &str,
+        case_id: &str,
+        initiator: &str,
+        target: &str,
+        action: ModerationAction,
+        active_members: Vec<String>,
+        now_ms: u64,
+    ) -> Result<Option<ModerationDenial>, ModerationError> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| ModerationError::InvalidState("ledger mutex poisoned".into()))?;
+        let transaction = conn.transaction()?;
+        let mechanism = moderation_mechanism(active_members.len() as u32);
+        let denial = if mechanism == ModerationMechanism::None {
+            Some(ModerationDenial::GroupTooSmall)
+        } else if !active_members.iter().any(|p| p == initiator)
+            || !active_members.iter().any(|p| p == target)
+        {
+            Some(ModerationDenial::NotActiveMember)
+        } else if initiator == target {
+            Some(ModerationDenial::SelfTarget)
+        } else {
+            self.check_limits(&transaction, group_id, initiator, target, action, now_ms)?
+        };
+        if let Some(denial) = denial {
+            transaction.commit()?;
+            return Ok(Some(denial));
+        }
+        let action_key = if action == ModerationAction::Mute {
+            "mute"
+        } else {
+            "remove"
+        };
+        let mechanism_key = if mechanism == ModerationMechanism::Majority {
+            "majority"
+        } else {
+            "three_judges"
+        };
+        transaction.execute(
+            "INSERT INTO moderation_cases (
+                case_id, group_id, initiator, target, action, mechanism, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                case_id,
+                group_id,
+                initiator,
+                target,
+                action_key,
+                mechanism_key,
+                now_ms as i64
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(None)
+    }
+
+    pub fn finish_case(
+        &self,
+        case_id: &str,
+        outcome: &str,
+        decided_at_ms: u64,
+    ) -> Result<(), ModerationError> {
+        if !["passed", "rejected", "expired"].contains(&outcome) {
+            return Err(ModerationError::InvalidState("unknown outcome".into()));
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE moderation_cases SET status = ?1, decided_at = ?2 WHERE case_id = ?3",
+            params![outcome, decided_at_ms as i64, case_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn prior_removals(
+        &self,
+        group_id: &str,
+        target: &str,
+    ) -> Result<u64, ModerationError> {
+        let conn = self.lock()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM moderation_cases
+             WHERE group_id = ?1 AND target = ?2 AND action = 'remove' AND status = 'passed'",
+            params![group_id, target],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as u64)
+    }
+}
+
+impl ModerationLedger {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, ModerationError> {
+        self.conn
+            .lock()
+            .map_err(|_| ModerationError::InvalidState("ledger mutex poisoned".into()))
+    }
+
+    fn check_limits(
+        &self,
+        conn: &Connection,
+        group_id: &str,
+        initiator: &str,
+        target: &str,
+        action: ModerationAction,
+        now_ms: u64,
+    ) -> Result<Option<ModerationDenial>, ModerationError> {
+        let failed_since = now_ms.saturating_sub(FAILED_REQUEST_COOLDOWN_MS) as i64;
+        let failed_until: Option<i64> = conn
+            .query_row(
+                "SELECT MAX(decided_at) + ?1 FROM moderation_cases
+                 WHERE group_id = ?2 AND initiator = ?3
+                   AND status IN ('rejected', 'expired') AND decided_at > ?4",
+                params![
+                    FAILED_REQUEST_COOLDOWN_MS as i64,
+                    group_id,
+                    initiator,
+                    failed_since
+                ],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(until) = failed_until {
+            if until as u64 > now_ms {
+                return Ok(Some(ModerationDenial::InitiatorCooldown {
+                    until_ms: until as u64,
+                }));
+            }
+        }
+        let (action_key, daily_limit, target_window) = match action {
+            ModerationAction::Mute => ("mute", 3_i64, MUTE_REQUEST_COOLDOWN_MS),
+            ModerationAction::Remove => ("remove", 1_i64, REMOVE_TARGET_COOLDOWN_MS),
+        };
+        let mut statement = conn.prepare(
+            "SELECT COUNT(*), MAX(created_at) FROM moderation_cases
+             WHERE group_id = ?1 AND initiator = ?2 AND action = ?3 AND created_at > ?4",
+        )?;
+        let (daily_count, _): (i64, Option<i64>) = statement.query_row(
+            params![
+                group_id,
+                initiator,
+                action_key,
+                now_ms.saturating_sub(DAY_MS) as i64
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if daily_count >= daily_limit {
+            return Ok(Some(ModerationDenial::DailyLimit));
+        }
+        let target_since = now_ms.saturating_sub(target_window) as i64;
+        let last_target: Option<i64> = conn
+            .query_row(
+                "SELECT MAX(created_at) FROM moderation_cases
+                 WHERE group_id = ?1 AND target = ?2 AND action = ?3 AND created_at > ?4",
+                params![group_id, target, action_key, target_since],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if let Some(created) = last_target {
+            let until_ms = (created as u64).saturating_add(target_window);
+            if until_ms > now_ms {
+                return Ok(Some(ModerationDenial::TargetCooldown { until_ms }));
+            }
+        }
+        Ok(None)
+    }
+}
+
 moderation_payload_codec!(
     encode_moderation_request_payload,
     decode_moderation_request_payload,
@@ -354,5 +597,146 @@ mod tests {
             decode_moderation_ban_payload(&encode_moderation_ban_payload(&ban)),
             Some(ban)
         );
+    }
+
+    fn members5() -> Vec<String> {
+        ["alice", "bob", "carol", "dave", "erin"]
+            .map(str::to_string)
+            .to_vec()
+    }
+
+    #[test]
+    fn ledger_limits_and_target_cooldowns_are_persistent() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members = members5();
+        let now = 10 * DAY_MS;
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "c0", "alice", "bob", ModerationAction::Mute,
+                    members.clone(), now
+                )
+                .expect("begin"),
+            None
+        );
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "c1", "alice", "bob", ModerationAction::Mute,
+                    members.clone(), now + 1
+                )
+                .expect("begin"),
+            Some(ModerationDenial::TargetCooldown {
+                until_ms: now + MUTE_REQUEST_COOLDOWN_MS
+            })
+        );
+        ledger
+            .begin_request(
+                "g", "c2", "alice", "carol", ModerationAction::Mute,
+                members.clone(), now + 100
+            )
+            .expect("begin");
+        ledger
+            .begin_request(
+                "g", "c3", "alice", "dave", ModerationAction::Mute,
+                members.clone(), now + 200
+            )
+            .expect("begin");
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "c4", "alice", "erin", ModerationAction::Mute,
+                    members.clone(), now + 300
+                )
+                .expect("begin"),
+            Some(ModerationDenial::DailyLimit)
+        );
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "c5", "alice", "erin", ModerationAction::Mute,
+                    vec!["alice".into(), "bob".into()], now + 400
+                )
+                .expect("begin"),
+            Some(ModerationDenial::GroupTooSmall)
+        );
+    }
+
+    #[test]
+    fn rejected_case_creates_hour_long_initiator_cooldown() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members = members5();
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "c1", "alice", "bob", ModerationAction::Mute, members.clone(), now,
+            )
+            .expect("begin");
+        ledger
+            .finish_case("c1", "rejected", now + 100)
+            .expect("finish");
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "c2", "alice", "carol", ModerationAction::Mute,
+                    members.clone(), now + 200
+                )
+                .expect("begin"),
+            Some(ModerationDenial::InitiatorCooldown {
+                until_ms: now + 100 + FAILED_REQUEST_COOLDOWN_MS
+            })
+        );
+        assert!(ledger
+            .begin_request(
+                "g", "c3", "alice", "carol", ModerationAction::Mute,
+                members, now + 100 + FAILED_REQUEST_COOLDOWN_MS + 1
+            )
+            .expect("begin")
+            .is_none());
+    }
+
+    #[test]
+    fn removal_limits_and_escalation_count_are_enforced() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members = members5();
+        let now = 10 * DAY_MS;
+        assert!(ledger
+            .begin_request(
+                "g", "r1", "alice", "bob", ModerationAction::Remove, members.clone(), now
+            )
+            .expect("begin")
+            .is_none());
+        ledger.finish_case("r1", "passed", now).expect("finish");
+        assert_eq!(
+            ledger.prior_removals("g", "bob").expect("count"),
+            1
+        );
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "r2", "alice", "carol", ModerationAction::Remove,
+                    members.clone(), now + 100
+                )
+                .expect("begin"),
+            Some(ModerationDenial::DailyLimit)
+        );
+        assert_eq!(
+            ledger
+                .begin_request(
+                    "g", "r3", "carol", "bob", ModerationAction::Remove,
+                    members.clone(), now + 100
+                )
+                .expect("begin"),
+            Some(ModerationDenial::TargetCooldown {
+                until_ms: now + REMOVE_TARGET_COOLDOWN_MS
+            })
+        );
+        assert!(ledger
+            .begin_request(
+                "g", "r4", "alice", "carol", ModerationAction::Remove,
+                members, now + DAY_MS + 1
+            )
+            .expect("begin")
+            .is_none());
     }
 }
