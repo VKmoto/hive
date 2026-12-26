@@ -3489,32 +3489,6 @@ private fun ReactionChips(
                     )
                 }
             }
-            if (state.moderationCaseIds.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.moderation_open_cases),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                for (caseId in state.moderationCaseIds) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = caseId.takeLast(8),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = {
-                            state.castModerationVote(caseId, true)
-                        }) {
-                            Text(stringResource(R.string.moderation_vote_approve))
-                        }
-                        TextButton(onClick = {
-                            state.castModerationVote(caseId, false)
-                        }) {
-                            Text(stringResource(R.string.moderation_vote_reject))
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -3738,6 +3712,32 @@ private fun MembershipPanel(state: ChatState, onOpenDm: (String) -> Unit) {
                                 state.memberLabel(member),
                             )
                         )
+                    }
+                }
+            }
+        }
+        if (state.moderationCaseIds.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.moderation_open_cases),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            for (caseId in state.moderationCaseIds) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = caseId.takeLast(8),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        state.castModerationVote(caseId, true)
+                    }) {
+                        Text(stringResource(R.string.moderation_vote_approve))
+                    }
+                    TextButton(onClick = {
+                        state.castModerationVote(caseId, false)
+                    }) {
+                        Text(stringResource(R.string.moderation_vote_reject))
                     }
                 }
             }
