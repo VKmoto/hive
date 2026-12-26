@@ -1884,4 +1884,45 @@ mod tests {
             0
         );
     }
+
+    #[test]
+    fn judge_replacement_and_fallback_to_majority() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "j-case", "a", "b", ModerationAction::Mute, members.clone(), now,
+            )
+            .expect("begin");
+        let judges = ledger.case_judges("j-case").expect("judges");
+        assert_eq!(judges.len(), 3);
+        let absent = judges[0].clone();
+        let replacement = ledger
+            .replace_judge(
+                "j-case",
+                &absent,
+                members.clone(),
+                vec![1, 2, 3],
+                now + JUDGE_MUTE_TIMEOUT_MS,
+            )
+            .expect("replace")
+            .expect("replacement exists");
+        let new_judges = ledger.case_judges("j-case").expect("new judges");
+        assert!(!new_judges.contains(&absent));
+        assert!(new_judges.contains(&replacement));
+        assert!(ledger
+            .fallback_to_majority("j-case", now + JUDGE_MUTE_TIMEOUT_MS + 1)
+            .expect("too early")
+            == false);
+        assert!(ledger
+            .fallback_to_majority("j-case", now + 2 * JUDGE_MUTE_TIMEOUT_MS + 1)
+            .expect("fallback"));
+        assert!(!ledger
+            .fallback_to_majority("j-case", now + 3 * JUDGE_MUTE_TIMEOUT_MS)
+            .expect("already majority"));
+    }
 }
