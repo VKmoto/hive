@@ -50,12 +50,8 @@ pub fn moderation_timeout_ms(
     match (mechanism, action) {
         (ModerationMechanism::None, _) => None,
         (ModerationMechanism::Majority, ModerationAction::Mute) => Some(VOTE_MUTE_TIMEOUT_MS),
-        (ModerationMechanism::Majority, ModerationAction::Remove) => {
-            Some(VOTE_REMOVE_TIMEOUT_MS)
-        }
-        (ModerationMechanism::ThreeJudges, ModerationAction::Mute) => {
-            Some(JUDGE_MUTE_TIMEOUT_MS)
-        }
+        (ModerationMechanism::Majority, ModerationAction::Remove) => Some(VOTE_REMOVE_TIMEOUT_MS),
+        (ModerationMechanism::ThreeJudges, ModerationAction::Mute) => Some(JUDGE_MUTE_TIMEOUT_MS),
         (ModerationMechanism::ThreeJudges, ModerationAction::Remove) => {
             Some(JUDGE_REMOVE_TIMEOUT_MS)
         }
@@ -132,10 +128,7 @@ pub fn select_three_judges(
     salt: Vec<u8>,
     excluded: Vec<String>,
 ) -> Vec<String> {
-    let excluded: Vec<String> = excluded
-        .into_iter()
-        .chain([plaintiff, target])
-        .collect();
+    let excluded: Vec<String> = excluded.into_iter().chain([plaintiff, target]).collect();
     let mut candidates: Vec<String> = active_members
         .into_iter()
         .filter(|peer| !excluded.contains(peer))
@@ -186,15 +179,9 @@ mod tests {
         let now = 10_000_000;
         assert_eq!(stacked_mute_until(now, 0), now + MUTE_DURATION_MS);
         let active = now + 30 * 60 * 1000;
-        assert_eq!(
-            stacked_mute_until(now, active),
-            active + MUTE_DURATION_MS
-        );
+        assert_eq!(stacked_mute_until(now, active), active + MUTE_DURATION_MS);
         let near_cap = now + MUTE_STACK_CAP_MS - 1;
-        assert_eq!(
-            stacked_mute_until(now, near_cap),
-            now + MUTE_STACK_CAP_MS
-        );
+        assert_eq!(stacked_mute_until(now, near_cap), now + MUTE_STACK_CAP_MS);
     }
 
     #[test]
