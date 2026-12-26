@@ -731,6 +731,94 @@ impl ModerationLedger {
         Ok(result)
     }
 
+    /// Одно продление таймаута суда трёх после истечения первого срока.
+    pub fn extend_judge_timeout(
+        &self,
+        case_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<u64>, ModerationError> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT mechanism, status, created_at, action, extended
+                 FROM moderation_cases WHERE case_id = ?1",
+                params![case_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
+        if row.0 != "three_judges" || row.1 != "open" || row.4 != 0 {
+            return Ok(None);
+        }
+        let action = if row.3 == "mute" {
+            ModerationAction::Mute
+        } else {
+            ModerationAction::Remove
+        };
+        let timeout = moderation_timeout_ms(ModerationMechanism::ThreeJudges, action)
+            .ok_or_else(|| ModerationError::InvalidState("no judge timeout".into()))?;
+        let first_deadline = (row.2.max(0) as u64).saturating_add(timeout);
+        if now_ms < first_deadline {
+            return Ok(None);
+        }
+        conn.execute(
+            "UPDATE moderation_cases SET extended = 1 WHERE case_id = ?1",
+            params![case_id],
+        )?;
+        Ok(Some(first_deadline.saturating_add(timeout)))
+    }
+
+    /// Помечает истёкшими просроченные открытые дела большинства.
+    pub fn expire_overdue(&self, now_ms: u64) -> Result<u32, ModerationError> {
+        let conn = self.lock()?;
+        let mut statement = conn.prepare(
+            "SELECT case_id, action, mechanism, created_at, extended
+             FROM moderation_cases WHERE status = 'open'",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut expired = 0u32;
+        for row in rows {
+            let (case_id, action, mechanism, created_at, extended) = row?;
+            if mechanism != "majority" {
+                continue;
+            }
+            let action = if action == "mute" {
+                ModerationAction::Mute
+            } else {
+                ModerationAction::Remove
+            };
+            let timeout = moderation_timeout_ms(ModerationMechanism::Majority, action)
+                .unwrap_or_default();
+            let deadline = (created_at.max(0) as u64)
+                .saturating_add(timeout.saturating_mul(1 + extended as u64));
+            if now_ms > deadline {
+                conn.execute(
+                    "UPDATE moderation_cases SET status = 'expired', decided_at = ?1
+                     WHERE case_id = ?2",
+                    params![now_ms as i64, case_id],
+                )?;
+                expired += 1;
+            }
+        }
+        Ok(expired)
+    }
+
     /// Применяет подписанное событие DAG (подпись проверяет вызывающий слой).
     /// Возвращает false для не-модерационных и уже применённых событий.
     pub fn apply_event(

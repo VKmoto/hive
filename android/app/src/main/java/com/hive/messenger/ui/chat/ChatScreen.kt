@@ -1058,6 +1058,10 @@ class ChatState(
     fun refreshModerationStatus() {
         val now = System.currentTimeMillis().toULong()
         try {
+            moderationLedger?.expireOverdue(now)
+            moderationLedger?.openCaseIds(chatId, now).orEmpty().forEach { caseId ->
+                moderationLedger?.extendJudgeTimeout(caseId, now)
+            }
             selfMutedUntilSec = moderationLedger
                 ?.mutedUntil(chatId, selfPeerId, now)?.toLong()
             selfBannedUntilSec = moderationLedger
