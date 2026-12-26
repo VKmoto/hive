@@ -243,6 +243,21 @@ pub struct ModerationLedger {
     conn: Mutex<Connection>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ModerationVoteOutcome {
+    Pending,
+    Passed,
+    Rejected,
+    Expired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ModerationTally {
+    pub approvals: u32,
+    pub rejections: u32,
+    pub outcome: ModerationVoteOutcome,
+}
+
 #[uniffi::export]
 impl ModerationLedger {
     #[uniffi::constructor]
@@ -256,15 +271,46 @@ impl ModerationLedger {
                 target TEXT NOT NULL,
                 action TEXT NOT NULL,
                 mechanism TEXT NOT NULL,
+                member_count INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'open',
-                decided_at INTEGER
+                decided_at INTEGER,
+                judges TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_moderation_group_created
                 ON moderation_cases (group_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_moderation_target
-                ON moderation_cases (group_id, target);",
+                ON moderation_cases (group_id, target);
+            CREATE TABLE IF NOT EXISTS moderation_votes (
+                case_id TEXT NOT NULL,
+                voter TEXT NOT NULL,
+                approve INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (case_id, voter)
+            );",
         )?;
+        let has_judges: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('moderation_cases') WHERE name = 'judges'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_judges == 0 {
+            conn.execute(
+                "ALTER TABLE moderation_cases ADD COLUMN judges TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        let has_member_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('moderation_cases') WHERE name = 'member_count'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_member_count == 0 {
+            conn.execute(
+                "ALTER TABLE moderation_cases ADD COLUMN member_count INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         Ok(Arc::new(Self {
             conn: Mutex::new(conn),
         }))
@@ -315,8 +361,8 @@ impl ModerationLedger {
         };
         transaction.execute(
             "INSERT INTO moderation_cases (
-                case_id, group_id, initiator, target, action, mechanism, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                case_id, group_id, initiator, target, action, mechanism, member_count, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 case_id,
                 group_id,
@@ -324,6 +370,7 @@ impl ModerationLedger {
                 target,
                 action_key,
                 mechanism_key,
+                active_members.len() as i64,
                 now_ms as i64
             ],
         )?;
@@ -348,6 +395,140 @@ impl ModerationLedger {
         Ok(())
     }
 
+    pub fn assign_judges(
+        &self,
+        case_id: &str,
+        judges: Vec<String>,
+    ) -> Result<(), ModerationError> {
+        if judges.len() != 3
+            || judges.iter().any(|j| j.is_empty())
+            || judges[0] == judges[1]
+            || judges[0] == judges[2]
+            || judges[1] == judges[2]
+        {
+            return Err(ModerationError::InvalidState(
+                "exactly three distinct judges required".into(),
+            ));
+        }
+        let conn = self.lock()?;
+        let mechanism: String = conn.query_row(
+            "SELECT mechanism FROM moderation_cases WHERE case_id = ?1",
+            params![case_id],
+            |row| row.get(0),
+        )?;
+        if mechanism != "three_judges" {
+            return Err(ModerationError::InvalidState(
+                "case does not use three judges".into(),
+            ));
+        }
+        conn.execute(
+            "UPDATE moderation_cases SET judges = ?1 WHERE case_id = ?2 AND status = 'open'",
+            params![judges.join(","), case_id],
+        )?;
+        Ok(())
+    }
+
+    /// Записывает голос и автоматически применяет исход по §25.
+    pub fn record_vote(
+        &self,
+        case_id: &str,
+        voter: &str,
+        approve: bool,
+        now_ms: u64,
+    ) -> Result<ModerationTally, ModerationError> {
+        if voter.is_empty() {
+            return Err(ModerationError::InvalidState("empty voter".into()));
+        }
+        let mut conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT target, action, mechanism, member_count, created_at, status, judges
+                 FROM moderation_cases WHERE case_id = ?1",
+                params![case_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
+        if row.5 != "open" {
+            return Err(ModerationError::InvalidState("case already closed".into()));
+        }
+        let action = if row.1 == "mute" {
+            ModerationAction::Mute
+        } else {
+            ModerationAction::Remove
+        };
+        let mechanism = if row.2 == "majority" {
+            ModerationMechanism::Majority
+        } else {
+            ModerationMechanism::ThreeJudges
+        };
+        let rule = moderation_decision_rule(row.3.max(0) as u32, action)
+            .ok_or_else(|| ModerationError::InvalidState("no decision rule".into()))?;
+        if now_ms as i64 > row.4.saturating_add(rule.timeout_ms as i64) {
+            conn.execute(
+                "UPDATE moderation_cases SET status = 'expired', decided_at = ?1
+                 WHERE case_id = ?2",
+                params![now_ms as i64, case_id],
+            )?;
+            let (approvals, rejections) = tally_counts(&conn, case_id)?;
+            return Ok(ModerationTally {
+                approvals,
+                rejections,
+                outcome: ModerationVoteOutcome::Expired,
+            });
+        }
+        let allowed = if mechanism == ModerationMechanism::ThreeJudges {
+            row.6.split(',').any(|judge| judge == voter)
+        } else {
+            voter != row.0
+        };
+        if !allowed {
+            return Err(ModerationError::InvalidState(
+                "voter is not eligible for this case".into(),
+            ));
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO moderation_votes (case_id, voter, approve, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![case_id, voter, approve as i64, now_ms as i64],
+        )?;
+        let (approvals, rejections) = tally_counts(&conn, case_id)?;
+        let votes = approvals + rejections;
+        let outcome = if approvals >= rule.approvals_needed && votes >= rule.quorum {
+            ModerationVoteOutcome::Passed
+        } else if rejections > rule.eligible_voters.saturating_sub(rule.approvals_needed) {
+            ModerationVoteOutcome::Rejected
+        } else {
+            ModerationVoteOutcome::Pending
+        };
+        if outcome != ModerationVoteOutcome::Pending {
+            let status = if outcome == ModerationVoteOutcome::Passed {
+                "passed"
+            } else {
+                "rejected"
+            };
+            conn.execute(
+                "UPDATE moderation_cases SET status = ?1, decided_at = ?2 WHERE case_id = ?3",
+                params![status, now_ms as i64, case_id],
+            )?;
+        }
+        Ok(ModerationTally {
+            approvals,
+            rejections,
+            outcome,
+        })
+    }
+
     pub fn prior_removals(&self, group_id: &str, target: &str) -> Result<u64, ModerationError> {
         let conn = self.lock()?;
         let count: i64 = conn.query_row(
@@ -358,6 +539,17 @@ impl ModerationLedger {
         )?;
         Ok(count.max(0) as u64)
     }
+}
+
+fn tally_counts(conn: &Connection, case_id: &str) -> Result<(u32, u32), ModerationError> {
+    let (approved, total): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(approve), 0), COUNT(*) FROM moderation_votes WHERE case_id = ?1",
+        params![case_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let approvals = approved.max(0) as u32;
+    let rejections = (total - approved).max(0) as u32;
+    Ok((approvals, rejections))
 }
 
 impl ModerationLedger {
@@ -798,5 +990,91 @@ mod tests {
             )
             .expect("begin")
             .is_none());
+    }
+
+    #[test]
+    fn majority_votes_require_threshold_and_full_conviction_quorum() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members = members5();
+        let now = 10 * DAY_MS;
+        assert!(ledger
+            .begin_request(
+                "g", "c1", "alice", "bob", ModerationAction::Mute,
+                members.clone(), now
+            )
+            .expect("begin")
+            .is_none());
+        for (voter, at) in [("alice", 1), ("carol", 2), ("dave", 3)] {
+            let tally = ledger
+                .record_vote("c1", voter, true, now + at)
+                .expect("vote");
+            assert_eq!(tally.outcome, ModerationVoteOutcome::Pending);
+        }
+        assert!(ledger.record_vote("c1", "bob", true, now + 4).is_err());
+        let passed = ledger
+            .record_vote("c1", "erin", true, now + 5)
+            .expect("fourth vote");
+        assert_eq!(
+            passed,
+            ModerationTally {
+                approvals: 4,
+                rejections: 0,
+                outcome: ModerationVoteOutcome::Passed,
+            }
+        );
+        assert_eq!(
+            ledger.record_vote("c1", "carol", false, now + 6).expect_err("closed").to_string(),
+            "invalid moderation state: case already closed"
+        );
+    }
+
+    #[test]
+    fn three_judges_need_two_of_three_and_rejection_is_final() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "j1", "a", "b", ModerationAction::Remove, members, now,
+            )
+            .expect("begin");
+        ledger
+            .assign_judges("j1", vec!["c".into(), "d".into(), "e".into()])
+            .expect("judges");
+        assert!(ledger.record_vote("j1", "f", true, now + 1).is_err());
+        assert_eq!(
+            ledger.record_vote("j1", "c", true, now + 2).expect("vote").outcome,
+            ModerationVoteOutcome::Pending
+        );
+        assert_eq!(
+            ledger.record_vote("j1", "d", true, now + 3).expect("vote").outcome,
+            ModerationVoteOutcome::Pending
+        );
+        assert_eq!(
+            ledger.record_vote("j1", "e", true, now + 4).expect("vote").outcome,
+            ModerationVoteOutcome::Passed
+        );
+    }
+
+    #[test]
+    fn late_vote_marks_case_expired() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "exp1", "alice", "bob", ModerationAction::Mute,
+                members5(), now
+            )
+            .expect("begin");
+        let tally = ledger
+            .record_vote("exp1", "alice", true, now + VOTE_MUTE_TIMEOUT_MS + 1)
+            .expect("expired");
+        assert_eq!(tally.outcome, ModerationVoteOutcome::Expired);
+        let replay = ledger
+            .record_vote("exp1", "alice", true, now + VOTE_MUTE_TIMEOUT_MS + 2);
+        assert!(replay.is_err());
     }
 }

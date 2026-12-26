@@ -93,7 +93,8 @@ pub use moderation::{
     moderation_timeout_ms, removal_ban_duration_ms, select_three_judges, stacked_mute_until,
     ModerationAction, ModerationBanPayload, ModerationDecisionRule, ModerationDenial,
     ModerationError, ModerationLedger, ModerationMechanism, ModerationMutePayload,
-    ModerationRequestPayload, ModerationUnmutePayload, ModerationVotePayload,
+    ModerationRequestPayload, ModerationTally, ModerationUnmutePayload, ModerationVoteOutcome,
+    ModerationVotePayload,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{
