@@ -53,7 +53,8 @@ pub use groups::{
     KeyRotation, QrError, QrMatrix, INVITE_TTL_SECONDS,
 };
 pub use identity::{
-    build_public_key_exchange_payload_v2, derive_dm_key_ecdh_pair, derive_dm_key_hybrid_pair,
+    build_public_key_exchange_payload_v2, build_public_key_exchange_payload_v3,
+    derive_dm_key_ecdh_pair, derive_dm_key_hybrid_pair,
     derive_group_peer_id, derive_shared_secret, generate_identity_keypair,
     parse_public_key_exchange, public_keys_from_identity, IdentityKeyPair, ParsedPublicKeyExchange,
     PublicKeys,
