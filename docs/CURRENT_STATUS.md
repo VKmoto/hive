@@ -376,3 +376,15 @@ Infinix X6837 A; копия для второго телефона лежит в
 - Коммит `5bc49a6`: полный CI `51948792646` success — Rust core/relay,
   supply chain, Relay Docker image, wreq JNI all ABI, Android debug и signed
   release. Device‑проверка не выполнялась (телефон отключён).
+
+### Этап 7: создание запроса модерации из UI группы
+- В панели активных участников группы 5+ у другого участника добавлены
+  кнопки «Замьютить: имя» и «Запросить удаление: имя». Для 2–4 их нет.
+- `ChatState.proposeModeration(action,target)` формирует подписанный
+  `DagEventKind.MODERATION_REQUEST` с ModerationRequestPayload
+  (case_id, target, action, reason, salt), применяет его к ledger и шлёт
+  DAG sync. Ledger проверяет лимиты/создаёт дело; для 8+ применение
+  автоматически назначает судей. При отказе ledger событие может остаться
+  в DAG, но права не меняются; UI голосования/списка дел пока отсутствует.
+- Коммит `ce5fbd3`; на момент записи Android CI ещё не завершён, поэтому
+  компиляция новых UniFFI‑имён/DagEventKind и UI не подтверждена.
