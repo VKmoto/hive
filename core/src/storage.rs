@@ -262,10 +262,7 @@ impl Storage {
     /// Удаляет локальную историю одного чата, не трогая другие чаты.
     pub fn clear_chat(&self, chat_id: &str) -> Result<u64, StorageError> {
         let conn = self.lock()?;
-        let deleted = conn.execute(
-            "DELETE FROM messages WHERE chat_id = ?1",
-            params![chat_id],
-        )?;
+        let deleted = conn.execute("DELETE FROM messages WHERE chat_id = ?1", params![chat_id])?;
         Ok(deleted as u64)
     }
 

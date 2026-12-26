@@ -561,7 +561,15 @@ mod tests {
         let (secret, _) = test_device_keys();
         for (id, peer, at) in [("dm1", "bob", 1000), ("dm2", "carol", 2000)] {
             store
-                .insert(id, "alice", peer, b"x".to_vec(), at, DeliveryStatus::Delivered, &secret)
+                .insert(
+                    id,
+                    "alice",
+                    peer,
+                    b"x".to_vec(),
+                    at,
+                    DeliveryStatus::Delivered,
+                    &secret,
+                )
                 .expect("insert");
         }
         assert_eq!(store.clear_conversation("bob").expect("clear"), 1);
