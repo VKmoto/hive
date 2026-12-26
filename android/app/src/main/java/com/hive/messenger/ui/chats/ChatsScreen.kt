@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -65,8 +67,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
+import com.hive.messenger.deriveGroupPeerId
+import com.hive.messenger.directByteBuffer
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.GroupVault
+import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.Storage
 import com.hive.messenger.transport.TransportMode
 import com.hive.messenger.transport.TransportStatus
@@ -85,6 +90,7 @@ sealed interface ChatItem {
         val chatId: String,
         val messageCount: Long,
         val lastMessageAt: Long,
+        val leftBySelf: Boolean = false,
     ) : ChatItem
 
     /** DM-партнёр. */
@@ -94,6 +100,8 @@ sealed interface ChatItem {
         val lastMessageAt: Long,
     ) : ChatItem
 }
+
+private enum class ChatContextAction { CLEAR_HISTORY, DELETE_LEFT_GROUP }
 
 /**
  * Состояние списка чатов: сводки групповых чатов из [Storage.list_chats]
@@ -105,6 +113,8 @@ class ChatsState(
     private val dmStore: DirectMessageStore,
     private val selfPeerId: String,
     private val groupVault: GroupVault? = null,
+    private val membershipLog: MembershipLog? = null,
+    private val identityPublicKey: ByteArray? = null,
 ) {
     val items = mutableStateOf<List<ChatItem>>(emptyList())
 
@@ -126,6 +136,7 @@ class ChatsState(
                 id,
                 summary?.messageCount?.toLong() ?: 0L,
                 summary?.lastMessageAt?.toLong() ?: 0L,
+                leftBySelf(id),
             )
         }.sortedWith(compareByDescending<ChatItem.GroupChat> { it.lastMessageAt }.thenBy { it.chatId })
         val dmPeers = dmStore.listPeers(selfPeerId).map { peer ->
@@ -139,6 +150,46 @@ class ChatsState(
         // сообщения — сортировка внутри каждого источника уже есть).
         items.value = groupChats + dmPeers
     }
+
+    private fun leftBySelf(chatId: String): Boolean {
+        return try {
+            val publicKey = identityPublicKey ?: return false
+            val self = deriveGroupPeerId(chatId, directByteBuffer(publicKey))
+            val members = membershipLog?.state(chatId)?.members.orEmpty()
+            members.isNotEmpty() && self.isNotEmpty() && self !in members
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun clearGroupHistory(chatId: String): Boolean = try {
+        storage.clearChat(chatId)
+        refresh()
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    fun clearDmHistory(peerId: String): Boolean = try {
+        dmStore.clearConversation(peerId)
+        refresh()
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Удаляет локальные credentials и историю только вышедшей группы. */
+    fun removeLeftGroup(chatId: String): Boolean {
+        return try {
+            if (!leftBySelf(chatId)) return false
+            groupVault?.remove(chatId)
+            storage.clearChat(chatId)
+            refresh()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 }
 
 @Composable
@@ -147,9 +198,12 @@ fun rememberChatsState(
     dmStore: DirectMessageStore,
     selfPeerId: String,
     groupVault: GroupVault? = null,
+    membershipLog: MembershipLog? = null,
+    identityPublicKey: ByteArray? = null,
 ): ChatsState {
-    return remember(storage, dmStore, selfPeerId, groupVault) {
-        ChatsState(storage, dmStore, selfPeerId, groupVault).also { it.refresh() }
+    return remember(storage, dmStore, selfPeerId, groupVault, membershipLog, identityPublicKey) {
+        ChatsState(storage, dmStore, selfPeerId, groupVault, membershipLog, identityPublicKey)
+            .also { it.refresh() }
     }
 }
 
@@ -179,6 +233,10 @@ fun ChatsScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showActions by remember { mutableStateOf(false) }
+    var contextItem by remember { mutableStateOf<ChatItem?>(null) }
+    var confirmAction by remember {
+        mutableStateOf<Pair<ChatItem, ChatContextAction>?>(null)
+    }
     val normalizedQuery = query.trim()
     val filteredItems = remember(items, normalizedQuery) {
         if (normalizedQuery.isEmpty()) {
@@ -255,12 +313,14 @@ fun ChatsScreen(
                                 messageCount = item.messageCount,
                                 lastMessageAt = item.lastMessageAt,
                                 onClick = { onOpenChat(item.chatId) },
+                                onLongClick = { contextItem = item },
                             )
                             is ChatItem.DmPeer -> ChatRow(
                                 title = item.peerId,
                                 messageCount = item.messageCount,
                                 lastMessageAt = item.lastMessageAt,
                                 onClick = { onOpenDm(item.peerId) },
+                                onLongClick = { contextItem = item },
                             )
                         }
                     }
@@ -300,6 +360,107 @@ fun ChatsScreen(
                     onDismiss = { showActions = false },
                 )
             }
+        }
+        contextItem?.let { item ->
+            ModalBottomSheet(onDismissRequest = { contextItem = null }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = when (item) {
+                            is ChatItem.GroupChat -> item.chatId
+                            is ChatItem.DmPeer -> item.peerId
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    TextButton(
+                        onClick = {
+                            confirmAction = item to ChatContextAction.CLEAR_HISTORY
+                            contextItem = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.chats_clear_history))
+                    }
+                    if (item is ChatItem.GroupChat && item.leftBySelf) {
+                        TextButton(
+                            onClick = {
+                                confirmAction = item to ChatContextAction.DELETE_LEFT_GROUP
+                                contextItem = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.chats_delete_left_group))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+        }
+        confirmAction?.let { (item, action) ->
+            AlertDialog(
+                onDismissRequest = { confirmAction = null },
+                title = {
+                    Text(
+                        stringResource(
+                            when (action) {
+                                ChatContextAction.CLEAR_HISTORY ->
+                                    R.string.chats_clear_history_confirm_title
+                                ChatContextAction.DELETE_LEFT_GROUP ->
+                                    R.string.chats_delete_left_group_confirm_title
+                            }
+                        )
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            when (action) {
+                                ChatContextAction.CLEAR_HISTORY ->
+                                    R.string.chats_clear_history_confirm_message
+                                ChatContextAction.DELETE_LEFT_GROUP ->
+                                    R.string.chats_delete_left_group_confirm_message
+                            }
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            when (action) {
+                                ChatContextAction.CLEAR_HISTORY -> when (item) {
+                                    is ChatItem.GroupChat -> state.clearGroupHistory(item.chatId)
+                                    is ChatItem.DmPeer -> state.clearDmHistory(item.peerId)
+                                }
+                                ChatContextAction.DELETE_LEFT_GROUP ->
+                                    if (item is ChatItem.GroupChat) {
+                                        state.removeLeftGroup(item.chatId)
+                                    }
+                            }
+                            confirmAction = null
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                when (action) {
+                                    ChatContextAction.CLEAR_HISTORY -> R.string.action_clear
+                                    ChatContextAction.DELETE_LEFT_GROUP -> R.string.action_delete
+                                }
+                            )
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmAction = null }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
         }
     }
 }
@@ -670,19 +831,21 @@ private fun NewChatAction(
  * время в первой строке, краткая сводка во второй. Разделитель начинается
  * после аватара, а не от края экрана.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRow(
     title: String,
     messageCount: Long,
     lastMessageAt: Long,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 72.dp)
-                .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

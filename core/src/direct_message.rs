@@ -278,6 +278,16 @@ impl DirectMessageStore {
         Ok(count as u64)
     }
 
+    /// Удаляет локальную историю переписки с одним DM-собеседником.
+    pub fn clear_conversation(&self, peer_id: &str) -> Result<u64, DirectMessageStoreError> {
+        let conn = self.lock()?;
+        let deleted = conn.execute(
+            "DELETE FROM direct_messages WHERE sender = ?1 OR recipient = ?1",
+            params![peer_id],
+        )?;
+        Ok(deleted as u64)
+    }
+
     /// Обновляет статус доставки DM по идентификатору (раздел 5.5: ✓ → ✓✓
     /// после получения DeliveryAck от получателя). Возвращает false, если
     /// сообщение с таким id не найдено.
@@ -543,5 +553,21 @@ mod tests {
         assert_eq!(peers[0].last_message_at, 2000);
         assert_eq!(peers[1].peer_id, "bob");
         assert_eq!(peers[1].last_message_at, 1000);
+    }
+
+    #[test]
+    fn clear_conversation_removes_only_selected_peer() {
+        let store = store();
+        let (secret, _) = test_device_keys();
+        for (id, peer, at) in [("dm1", "bob", 1000), ("dm2", "carol", 2000)] {
+            store
+                .insert(id, "alice", peer, b"x".to_vec(), at, DeliveryStatus::Delivered, &secret)
+                .expect("insert");
+        }
+        assert_eq!(store.clear_conversation("bob").expect("clear"), 1);
+        let peers = store.list_peers("alice").expect("list peers");
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].peer_id, "carol");
+        assert_eq!(store.count().expect("count"), 1);
     }
 }

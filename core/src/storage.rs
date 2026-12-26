@@ -259,6 +259,16 @@ impl Storage {
         Ok(count as u64)
     }
 
+    /// Удаляет локальную историю одного чата, не трогая другие чаты.
+    pub fn clear_chat(&self, chat_id: &str) -> Result<u64, StorageError> {
+        let conn = self.lock()?;
+        let deleted = conn.execute(
+            "DELETE FROM messages WHERE chat_id = ?1",
+            params![chat_id],
+        )?;
+        Ok(deleted as u64)
+    }
+
     /// Обновляет статус доставки сообщения по идентификатору (раздел 5.5:
     /// ✓ → ✓✓ после получения DeliveryAck от получателя). Возвращает false,
     /// если сообщение с таким id не найдено.
@@ -601,5 +611,32 @@ mod tests {
     fn list_chats_empty_when_no_messages() {
         let storage = storage();
         assert!(storage.list_chats().expect("list_chats").is_empty());
+    }
+
+    #[test]
+    fn clear_chat_removes_only_selected_history() {
+        let storage = storage();
+        storage
+            .insert(
+                &message("m1", "me", "g1"),
+                Direction::Out,
+                "chat-1",
+                1000,
+                DeliveryStatus::Sent,
+            )
+            .expect("insert chat1");
+        storage
+            .insert(
+                &message("m2", "me", "g2"),
+                Direction::Out,
+                "chat-2",
+                2000,
+                DeliveryStatus::Sent,
+            )
+            .expect("insert chat2");
+        assert_eq!(storage.clear_chat("chat-1").expect("clear"), 1);
+        assert!(storage.list("chat-1", 10).expect("list cleared").is_empty());
+        assert_eq!(storage.list("chat-2", 10).expect("list other").len(), 1);
+        assert_eq!(storage.clear_chat("missing").expect("missing"), 0);
     }
 }

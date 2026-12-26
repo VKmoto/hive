@@ -388,7 +388,14 @@ fun RoyApp() {
         }
     }
 
-    val chatsState = rememberChatsState(storage, dmStore, selfDmAddress, groupVault)
+    val chatsState = rememberChatsState(
+        storage,
+        dmStore,
+        selfDmAddress,
+        groupVault,
+        membershipLog,
+        identityKeyPair?.publicKey,
+    )
     var showWelcome by remember { mutableStateOf(chatsState.items.value.isEmpty()) }
 
     // Keystore-ключ устройства: используется для шифрования приватных ключей

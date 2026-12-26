@@ -53,6 +53,15 @@
     <string name="chat_placeholder_title">Групповой чат</string>
     <string name="create_group_button">Создать группу</string>
     <string name="open_group_tap_hint">Сохранённая группа · нажмите, чтобы открыть</string>
+    <string name="chats_clear_history">Очистить историю</string>
+    <string name="chats_clear_history_confirm_title">Очистить историю чата?</string>
+    <string name="chats_clear_history_confirm_message">Локальная история этого чата будет удалена. Другие чаты не изменятся.</string>
+    <string name="chats_delete_left_group">Удалить группу из списка</string>
+    <string name="chats_delete_left_group_confirm_title">Удалить вышедшую группу?</string>
+    <string name="chats_delete_left_group_confirm_message">Сохранённое название и локальная история этой группы будут удалены с устройства. Вы уже не её участник.</string>
+    <string name="action_clear">Очистить</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_cancel">Отмена</string>
     <string name="open_groups_button">Открыть группы</string>
     <string name="open_groups_empty_title">Групп пока нет</string>
     <string name="open_groups_empty_description">Создайте группу или присоединитесь по QR-коду.</string>
