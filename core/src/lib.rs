@@ -22,6 +22,7 @@ pub mod identity;
 pub mod identity_store;
 pub mod internet;
 pub mod media;
+pub mod moderation;
 pub mod membership;
 pub mod message;
 pub mod persistent_queue;
@@ -68,6 +69,11 @@ pub use internet::{
 pub use media::{
     build_file_message, build_photo_message, build_video_message, parse_video_payload, MediaError,
     ParsedVideoPayload,
+};
+pub use moderation::{
+    moderation_decision_rule, moderation_mechanism, moderation_timeout_ms,
+    removal_ban_duration_ms, select_three_judges, stacked_mute_until, ModerationAction,
+    ModerationDecisionRule, ModerationMechanism,
 };
 pub use membership::{
     decode_membership_payload, decode_membership_vote_payload, encode_membership_payload,
