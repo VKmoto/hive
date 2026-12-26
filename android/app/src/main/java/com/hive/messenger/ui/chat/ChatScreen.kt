@@ -3246,7 +3246,7 @@ private fun ReactionPickerDialog(
                     )
                 }
                 // Посмотрели (только для исходящих).
-        if (onViewed != null) {
+                if (onViewed != null) {
                     Text(
                         text = stringResource(R.string.reaction_viewed),
                         style = MaterialTheme.typography.bodyMedium,
@@ -3254,6 +3254,19 @@ private fun ReactionPickerDialog(
                         modifier = Modifier
                             .combinedClickable(
                                 onClick = onViewed,
+                                onLongClick = {},
+                            )
+                            .padding(vertical = 4.dp),
+                    )
+                }
+                if (onMessageAuthor != null) {
+                    Text(
+                        text = stringResource(R.string.message_write_dm_author),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .combinedClickable(
+                                onClick = onMessageAuthor,
                                 onLongClick = {},
                             )
                             .padding(vertical = 4.dp),
@@ -3407,19 +3420,6 @@ private fun MembershipPanel(state: ChatState, onOpenDm: (String) -> Unit) {
                 text = stringResource(R.string.membership_pending_title),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (onMessageAuthor != null) {
-            Text(
-                text = stringResource(R.string.message_write_dm_author),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .combinedClickable(
-                        onClick = onMessageAuthor,
-                        onLongClick = {},
-                    )
-                    .padding(vertical = 4.dp),
             )
         }
         for (proposal in proposals) {
