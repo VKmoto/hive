@@ -81,6 +81,7 @@ import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.MembershipLog
+import com.hive.messenger.core.ModerationLedger
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
 import com.hive.messenger.core.generateMlDsaKeypair
@@ -296,6 +297,9 @@ fun RoyApp() {
         val dbPath = context.getDatabasePath("roy_dag.db").absolutePath
         DagStore.open(dbPath)
     }
+    val moderationLedger = remember {
+        ModerationLedger.open(context.getDatabasePath("roy_moderation.db").absolutePath)
+    }
 
     // Sender Keys участников (этап 17): ключи шифруются Android Keystore
     // перед записью в SQLite; ядро хранит непрозрачные blob'ы.
@@ -428,6 +432,7 @@ fun RoyApp() {
         identityKeyPair = identityKeyPair,
         deliveryRegistry = deliveryRegistry,
         dagStore = dagStore,
+        moderationLedger = moderationLedger,
         senderKeysStore = senderKeysStore,
         membershipLog = membershipLog,
         profileStore = profileStore,

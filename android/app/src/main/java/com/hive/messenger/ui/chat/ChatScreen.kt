@@ -143,6 +143,7 @@ import com.hive.messenger.core.DagEventInput
 import com.hive.messenger.core.DagEventKind
 import com.hive.messenger.core.DagManifest
 import com.hive.messenger.core.MembershipLog
+import com.hive.messenger.core.ModerationLedger
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.SenderKeyDistributionInput
 import com.hive.messenger.core.SenderMessageContext
@@ -241,6 +242,7 @@ class ChatState(
     private val deliveryRegistry: DeliveryRegistry? = null,
     private val dagStore: DagStore? = null,
     private val membershipLog: MembershipLog? = null,
+    private val moderationLedger: ModerationLedger? = null,
     private val profileStore: ProfileStore? = null,
     private val senderKeysStore: SenderKeysStore? = null,
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
@@ -1032,7 +1034,18 @@ class ChatState(
      *
      *  Перед постановкой в очередь сообщение шифруется ключом группы
      *  (spec §7), если ключ доступен. */
+    private fun isAllowedToSend(): Boolean = try {
+        moderationLedger?.canSend(
+            chatId,
+            selfPeerId,
+            System.currentTimeMillis(),
+        ) ?: true
+    } catch (_: Exception) {
+        false
+    }
+
     private fun enqueue(message: Message): Boolean {
+        if (requiresDeliveryAckType(message.messageType) && !isAllowedToSend()) return false
         val nowSec = System.currentTimeMillis() / 1000
         // Шифрование ключом группы (spec §7): payload заменяется зашифрованным
         // пакетом, метаданные (id, sender, recipient) остаются открытыми для
@@ -2079,6 +2092,7 @@ class ChatState(
         if (!validSignature) return false
         // Досылка событий: проверяем подписи по ключам автора из
         // IdentityStore и вставляем в DagStore.
+        val acceptedEvents = mutableListOf<DagEvent>()
         for (event in parsed.events) {
             if (event.groupId != parsed.groupId) continue
             val authorKeys = try {
@@ -2101,9 +2115,23 @@ class ChatState(
             } catch (_: Exception) {
                 // Ошибка вставки (дубликат, БД) — пропускаем.
             }
+            acceptedEvents.add(event)
         }
         // Применяем membership-события с кворумом и обновляем состав (этап 17).
         applyPendingMembers()
+        // Модерационные события применяем только после member update и
+        // проверки подписи; ledger идемпотентно игнорирует повторы event_id.
+        for (event in acceptedEvents) {
+            try {
+                moderationLedger?.applyEvent(
+                    event,
+                    members.value,
+                    System.currentTimeMillis(),
+                )
+            } catch (_: Exception) {
+                // Недопустимое/устаревшее событие не влияет на права.
+            }
+        }
         // В ответ на запрос досылаем только известные нам события этой
         // группы; неизвестные id молча игнорируются.
         if (parsed.requestedEventIds.isNotEmpty()) {
@@ -2800,6 +2828,7 @@ fun rememberChatState(
     deliveryRegistry: DeliveryRegistry? = null,
     dagStore: DagStore? = null,
     membershipLog: MembershipLog? = null,
+    moderationLedger: ModerationLedger? = null,
     profileStore: ProfileStore? = null,
     senderKeysStore: SenderKeysStore? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
@@ -2807,7 +2836,7 @@ fun rememberChatState(
     wssTransport: Transport? = null,
     transportModeProvider: () -> TransportMode = { TransportMode.AUTO },
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, wssTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore, profileStore) {
+    return remember(storage, chatId, transport, wifiTransport, wssTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore, profileStore, moderationLedger) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -2826,6 +2855,7 @@ fun rememberChatState(
             deliveryRegistry = deliveryRegistry,
             dagStore = dagStore,
             membershipLog = membershipLog,
+            moderationLedger = moderationLedger,
             profileStore = profileStore,
             senderKeysStore = senderKeysStore,
             keystoreEncrypt = keystoreEncrypt,
