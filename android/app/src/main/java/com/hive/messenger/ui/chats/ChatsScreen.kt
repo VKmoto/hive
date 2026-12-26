@@ -67,10 +67,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
-import com.hive.messenger.deriveGroupPeerId
 import com.hive.messenger.directByteBuffer
 import com.hive.messenger.ProfileStore
 import com.hive.messenger.core.DirectMessageStore
+import com.hive.messenger.core.deriveGroupPeerId
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.Storage
