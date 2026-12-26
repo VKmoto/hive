@@ -389,3 +389,16 @@ Infinix X6837 A; копия для второго телефона лежит в
 - Коммит `ce5fbd3`: полный CI `51952203484` success — Rust core/relay,
   supply chain, Relay Docker image, wreq JNI all ABI, Android debug и signed
   release. На устройстве UI инициирования модерации ещё НЕ проверялся.
+
+### Этап 7: открытые дела и голосование в UI
+- Ledger получил `open_case_ids(group, now)` и миграцию `extended` для
+  будущего продления суда. ChatState обновляет `moderationCaseIds` вместе
+  со статусом ограничения; `castModerationVote(caseId, approve)` создаёт
+  подписанный `MODERATION_VOTE`, применяет его к ledger, шлёт DAG sync и
+  обновляет список.
+- В `MembershipPanel` показываются открытые дела (короткий ID) с кнопками
+  «За» и «Против». После closed исхода дело исчезает из списка.
+- Первый Android-прогон `d0278f2` упал: UI‑блок случайно вставлен в
+  `ReactionChips` (`state` не в области видимости). Исправление `347fcb3`
+  переносит блок в `MembershipPanel`. Rust core на `d0278f2` успешен;
+  Android CI для `347fcb3` на момент записи ещё выполнялся.
