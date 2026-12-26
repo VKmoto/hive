@@ -361,3 +361,19 @@ Infinix X6837 A; копия для второго телефона лежит в
 - `882bda9`: полный CI success — Rust core/relay, supply chain, Relay Docker,
   wreq JNI all ABI, Android debug и signed release. На устройстве
   модерационные события/ограничения ещё НЕ проверялись.
+
+### Этап 7: UI-статус и enforcement модерации в Android (CI в процессе)
+- Ledger: `muted_until` / `banned_until` возвращают активный until.
+  ChatState хранит `selfMutedUntilSec/selfBannedUntilSec`, обновляет их
+  раз в секунду и после `apply_event`.
+- В открытом чате показывается плашка «Вы замьючены до HH:mm» или
+  «Вы удалены из группы до dd.MM HH:mm»; поле ввода, скрепка, emoji и
+  отправка отключены. Начатую голосовую запись можно остановить.
+- `enqueue` и drain: собственные пользовательские сообщения не ставятся в
+  очередь и не уходят из уже стоящей очереди при активном ограничении.
+  `sendReaction` также блокируется. DM и capability‑брокер пока вне этого
+  пути.
+- Коммит `5bc49a6`: Rust core fmt+clippy+tests успешен; полный CI
+  `51948792646` на момент записи ещё выполнял wreq JNI all ABI и Android
+  debug/release. Успешность Android‑компиляции этой партии ещё НЕ подтверждена;
+  device‑проверка не выполнялась.
