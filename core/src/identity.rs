@@ -469,7 +469,8 @@ pub fn build_public_key_exchange_payload_v3(
     );
     let classical_sig = signing_key.sign(&signed).to_bytes();
     let pq_sig = ml_dsa_sign(&keypair.secret_signing_key_pq, &signed).map_err(pq_error)?;
-    let mut payload = Vec::with_capacity(EXCHANGE_V3_MAGIC.len() + signed.len() + 64 + pq_sig.len());
+    let mut payload =
+        Vec::with_capacity(EXCHANGE_V3_MAGIC.len() + signed.len() + 64 + pq_sig.len());
     payload.extend_from_slice(EXCHANGE_V3_MAGIC);
     payload.extend_from_slice(&signed);
     payload.extend_from_slice(&classical_sig);
@@ -494,7 +495,9 @@ fn parse_public_key_exchange_v3(payload: &[u8]) -> Option<ParsedPublicKeyExchang
         return None;
     }
     let signed = &payload[EXCHANGE_V3_MAGIC.len()..EXCHANGE_V3_MAGIC.len() + signed_len];
-    let display_name = std::str::from_utf8(&signed[2..2 + name_len]).ok()?.to_string();
+    let display_name = std::str::from_utf8(&signed[2..2 + name_len])
+        .ok()?
+        .to_string();
     let key_material = &signed[2 + name_len..];
     let sig_start = EXCHANGE_V3_MAGIC.len() + signed_len;
     let classical_sig = &payload[sig_start..sig_start + ed25519_dalek::SIGNATURE_LENGTH];
