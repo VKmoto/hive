@@ -1920,12 +1920,9 @@ mod tests {
         let new_judges = ledger.case_judges("j-case").expect("new judges");
         assert!(!new_judges.contains(&absent));
         assert!(new_judges.contains(&replacement));
-        assert!(
-            ledger
-                .fallback_to_majority("j-case", now + JUDGE_MUTE_TIMEOUT_MS + 1)
-                .expect("too early")
-                == false
-        );
+        assert!(!ledger
+            .fallback_to_majority("j-case", now + JUDGE_MUTE_TIMEOUT_MS + 1)
+            .expect("too early"));
         assert!(ledger
             .fallback_to_majority("j-case", now + 2 * JUDGE_MUTE_TIMEOUT_MS + 1)
             .expect("fallback"));
