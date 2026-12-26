@@ -1710,6 +1710,20 @@ mod tests {
             }
         );
         assert!(!ledger.can_send("g", "bob", now + 1).expect("can send"));
+        assert!(ledger
+            .allows_capability("g", "bob", ModerationCapability::Read, now + 1)
+            .expect("read allowed"));
+        for capability in [
+            ModerationCapability::SendMessage,
+            ModerationCapability::SendMedia,
+            ModerationCapability::React,
+            ModerationCapability::DirectMessage,
+            ModerationCapability::PluginAction,
+        ] {
+            assert!(!ledger
+                .allows_capability("g", "bob", capability, now + 1)
+                .expect("action denied during mute"));
+        }
         ledger
             .apply_ban("g", "bob", now + 100_000, "repeat")
             .expect("ban");
