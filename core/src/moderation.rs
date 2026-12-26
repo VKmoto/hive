@@ -1922,7 +1922,7 @@ mod tests {
                 &absent,
                 members.clone(),
                 vec![1, 2, 3],
-                now + JUDGE_MUTE_TIMEOUT_MS,
+                now + JUDGE_MUTE_TIMEOUT_MS + 1,
             )
             .expect("replace")
             .expect("replacement exists");
