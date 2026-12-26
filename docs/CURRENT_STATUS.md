@@ -419,3 +419,21 @@ Infinix X6837 A; копия для второго телефона лежит в
   Android debug и signed release. На устройстве не проверялось.
 - НЕ сделано: fallback суда трёх на обычное голосование после второго
   таймаута, автоматическая замена судьи, capability‑брокер, device‑приёмка.
+
+### Этап 7: замена судьи и fallback суда трёх
+- Ledger: `case_judges(case_id)`; `replace_judge(case_id, absent_judge,
+  active_members, salt, now_ms)` заменяет выбывшего судью после deadline,
+  исключая истца, объект и действующих судей; возвращает нового судью.
+  `fallback_to_majority(case_id, now_ms)` после второго истечения срока
+  удаляет голоса судей, меняет mechanism на majority, сбрасывает extended и
+  запускает новый срок обычного голосования.
+- Android секундный тик вызывает `fallback_to_majority` для открытых
+  судейских дел перед попыткой продления.
+- Тест `judge_replacement_and_fallback_to_majority` подтверждает назначение
+  судей, замену после deadline, отсутствие fallback до второго срока,
+  переход в majority и отсутствие повторного fallback.
+- Коммиты: `2247bbf`, `06cdfbd`, `1bf70de`, `c3f5f28`, `e6d0006`, `9dce938`,
+  `2749c25`. CI `51966757050` полностью success — Rust core/relay, supply
+  chain, Relay Docker image, wreq JNI all ABI, Android debug и signed release.
+- На устройстве не проверялось. Capability‑брокер для плагинов остаётся
+  отдельным пробелом; device‑приёмка не выполнена.
