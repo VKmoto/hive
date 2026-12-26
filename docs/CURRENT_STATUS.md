@@ -463,6 +463,20 @@ Infinix X6837 A; копия для второго телефона лежит в
   Docker image, wreq JNI all ABI, Android debug и signed release. Device
   acceptance по-прежнему не выполнялась.
 
+### Этап 7: runtime-автозамена неявившегося судьи
+- Ledger хранит `request_salt` (миграция), сохраняет его при обработке
+  ModerationRequest. `replace_absent_judge(case_id,active_members,now_ms)` на
+  первом deadline судейского дела до продления находит судью без записи в
+  moderation_votes, выбирает следующего кандидата по salt, исключая истца,
+  объект и текущих судей, обновляет тройку и выставляет extended=1.
+- Android секундный тик вызывает replaceAbsentJudge до extendJudgeTimeout;
+  ручной replace_judge API и тест сохранены.
+- Коммиты `616ba2f`,`a6224e3`. CI `51979878181` полностью success (Rust
+  core/relay, supply chain, Relay Docker image, wreq JNI all ABI, Android
+  debug и signed release). Отдельный тест `3b5f1fc` добавлен после этого
+  прогона; его Rust CI ещё не проверен на момент записи. Device acceptance
+  не выполнялась.
+
 ### Этап 7: автоматическая эмиссия Mute/Ban после passed
 - Ledger: `ModerationPassedDecision {case_id,target,action,mechanism,
   until_ms,reason}` и таблица `moderation_decision_emitted`.
