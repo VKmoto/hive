@@ -85,9 +85,15 @@ pub use message::{
     SenderKeyDistributionData, SenderKeyDistributionInput,
 };
 pub use moderation::{
-    moderation_decision_rule, moderation_mechanism, moderation_timeout_ms, removal_ban_duration_ms,
-    select_three_judges, stacked_mute_until, ModerationAction, ModerationDecisionRule,
-    ModerationMechanism,
+    decode_moderation_ban_payload, decode_moderation_mute_payload,
+    decode_moderation_request_payload, decode_moderation_unmute_payload,
+    decode_moderation_vote_payload, encode_moderation_ban_payload,
+    encode_moderation_mute_payload, encode_moderation_request_payload,
+    encode_moderation_unmute_payload, encode_moderation_vote_payload, moderation_decision_rule,
+    moderation_mechanism, moderation_timeout_ms, removal_ban_duration_ms, select_three_judges,
+    stacked_mute_until, ModerationAction, ModerationBanPayload, ModerationDecisionRule,
+    ModerationMechanism, ModerationMutePayload, ModerationRequestPayload,
+    ModerationUnmutePayload, ModerationVotePayload,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

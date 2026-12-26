@@ -1,6 +1,7 @@
 //! Авторитетные правила модерации §25: чистые функции без состояния.
 
 use sha2::{Digest, Sha256};
+use serde::{Deserialize, Serialize};
 
 pub const MUTE_DURATION_MS: u64 = 60 * 60 * 1000;
 pub const MUTE_STACK_CAP_MS: u64 = 24 * 60 * 60 * 1000;
@@ -10,13 +11,13 @@ pub const JUDGE_MUTE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 pub const JUDGE_REMOVE_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum ModerationAction {
     Mute,
     Remove,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum ModerationMechanism {
     /// Группы 2–4: только добровольный выход.
     None,
@@ -146,6 +147,85 @@ pub fn select_three_judges(
     candidates
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ModerationRequestPayload {
+    pub case_id: String,
+    pub target: String,
+    pub action: ModerationAction,
+    pub reason: String,
+    pub salt: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ModerationVotePayload {
+    pub case_id: String,
+    pub approve: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ModerationMutePayload {
+    pub case_id: String,
+    pub target: String,
+    pub until_ms: u64,
+    pub decided_by: ModerationMechanism,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ModerationUnmutePayload {
+    pub target: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ModerationBanPayload {
+    pub case_id: String,
+    pub target: String,
+    pub until_ms: u64,
+    pub decided_by: ModerationMechanism,
+    pub reason: String,
+}
+
+macro_rules! moderation_payload_codec {
+    ($encode:ident, $decode:ident, $payload:ty) => {
+        #[uniffi::export]
+        pub fn $encode(payload: &$payload) -> Vec<u8> {
+            serde_json::to_vec(payload).unwrap_or_default()
+        }
+
+        #[uniffi::export]
+        pub fn $decode(bytes: &[u8]) -> Option<$payload> {
+            serde_json::from_slice(bytes).ok()
+        }
+    };
+}
+
+moderation_payload_codec!(
+    encode_moderation_request_payload,
+    decode_moderation_request_payload,
+    ModerationRequestPayload
+);
+moderation_payload_codec!(
+    encode_moderation_vote_payload,
+    decode_moderation_vote_payload,
+    ModerationVotePayload
+);
+moderation_payload_codec!(
+    encode_moderation_mute_payload,
+    decode_moderation_mute_payload,
+    ModerationMutePayload
+);
+moderation_payload_codec!(
+    encode_moderation_unmute_payload,
+    decode_moderation_unmute_payload,
+    ModerationUnmutePayload
+);
+moderation_payload_codec!(
+    encode_moderation_ban_payload,
+    decode_moderation_ban_payload,
+    ModerationBanPayload
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +300,59 @@ mod tests {
                 b"salt".to_vec(),
                 vec![]
             )
+        );
+    }
+
+    #[test]
+    fn moderation_payloads_roundtrip() {
+        let request = ModerationRequestPayload {
+            case_id: "case-1".into(),
+            target: "bob".into(),
+            action: ModerationAction::Mute,
+            reason: "spam".into(),
+            salt: vec![1, 2, 3],
+        };
+        assert_eq!(
+            decode_moderation_request_payload(&encode_moderation_request_payload(&request)),
+            Some(request)
+        );
+        let vote = ModerationVotePayload {
+            case_id: "case-1".into(),
+            approve: true,
+        };
+        assert_eq!(
+            decode_moderation_vote_payload(&encode_moderation_vote_payload(&vote)),
+            Some(vote)
+        );
+        let mute = ModerationMutePayload {
+            case_id: "case-1".into(),
+            target: "bob".into(),
+            until_ms: 123_456,
+            decided_by: ModerationMechanism::Majority,
+            reason: "spam".into(),
+        };
+        assert_eq!(
+            decode_moderation_mute_payload(&encode_moderation_mute_payload(&mute)),
+            Some(mute)
+        );
+        let unmute = ModerationUnmutePayload {
+            target: "bob".into(),
+            reason: "appeal".into(),
+        };
+        assert_eq!(
+            decode_moderation_unmute_payload(&encode_moderation_unmute_payload(&unmute)),
+            Some(unmute)
+        );
+        let ban = ModerationBanPayload {
+            case_id: "case-1".into(),
+            target: "bob".into(),
+            until_ms: 999_999,
+            decided_by: ModerationMechanism::ThreeJudges,
+            reason: "repeat".into(),
+        };
+        assert_eq!(
+            decode_moderation_ban_payload(&encode_moderation_ban_payload(&ban)),
+            Some(ban)
         );
     }
 }

@@ -62,6 +62,16 @@ pub enum DagEventKind {
     /// Голос за/против membership-предложения (этап 17): автор события —
     /// голосующий; payload — [`crate::membership::MembershipVotePayload`].
     Vote,
+    /// Запрос модерационной меры (§25): payload ModerationRequestPayload.
+    ModerationRequest,
+    /// Голос за/против модерационной меры: ModerationVotePayload.
+    ModerationVote,
+    /// Применённый мьют до абсолютного времени: ModerationMutePayload.
+    Mute,
+    /// Снятие мьюта: ModerationUnmutePayload.
+    Unmute,
+    /// Временный бан (удаление) до until: ModerationBanPayload.
+    Ban,
 }
 
 impl DagEventKind {
@@ -75,6 +85,11 @@ impl DagEventKind {
             Self::Rotate => 3,
             Self::Schedule => 4,
             Self::Vote => 5,
+            Self::ModerationRequest => 6,
+            Self::ModerationVote => 7,
+            Self::Mute => 8,
+            Self::Unmute => 9,
+            Self::Ban => 10,
         }
     }
 
@@ -87,6 +102,11 @@ impl DagEventKind {
             3 => Some(Self::Rotate),
             4 => Some(Self::Schedule),
             5 => Some(Self::Vote),
+            6 => Some(Self::ModerationRequest),
+            7 => Some(Self::ModerationVote),
+            8 => Some(Self::Mute),
+            9 => Some(Self::Unmute),
+            10 => Some(Self::Ban),
             _ => None,
         }
     }
