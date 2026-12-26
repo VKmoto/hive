@@ -274,3 +274,21 @@ Infinix X6837 A; копия для второго телефона лежит в
 - `8533d2a`: Rust core job fmt+clippy+tests успешен. Остальные jobs
   последнего полного прогона на момент записи ещё выполнялись; код Android
   не менялся после полного зелёного `1ba1984`.
+
+### Этап 7: персистентный ModerationLedger
+- В `moderation.rs` добавлен UniFFI-объект `ModerationLedger` (SQLite,
+  таблица `moderation_cases`): `open(path)`, `begin_request(...)`,
+  `finish_case(case_id, outcome, decided_at_ms)`, `prior_removals(group,target)`.
+- `begin_request` атомарно проверяет границу размера, активное членство обоих
+  участников, `initiator != target`, cooldown инициатора 1 час после
+  rejected/expired, суточный лимит 3 мьюта / 1 удаление, cooldown против
+  одного участника 30 минут для мьюта и 7 дней для удаления. При отказе дело
+  не создаётся; при разрешении записывается открытое дело с mechanism.
+- `prior_removals` считает только passed‑удаления — основа эскалации
+  7/30/180 дней. `finish_case` принимает только passed/rejected/expired.
+- Тесты: лимит 3 мьюта и запрет повторов, rejected → часовой cooldown,
+  дневной лимит удаления и 7‑дневный target cooldown, prior_removals.
+- `66e556c`: Rust core job fmt+clippy+tests успешен. Ещё не подключено:
+  автоматическое создание/завершение дел из DAG, подсчёт голосов/решения,
+  таймеры и замена судьи/fallback, применение мер к членству/отправке, UI,
+  capability-брокер и device-проверка.
