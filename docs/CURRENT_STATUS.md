@@ -327,3 +327,22 @@ Infinix X6837 A; копия для второго телефона лежит в
   подключены к отправке сообщений/UI и к приёму подписанных DAG‑событий;
   автоматические таймеры, замена судьи/fallback и Android‑UI остаются
   следующими шагами.
+
+### Этап 7: применение подписанных DAG-событий к ModerationLedger
+- Добавлена таблица `moderation_applied_events(event_id PRIMARY KEY, applied_at)`;
+  `apply_event(event, active_members, now_ms)` возвращает false для
+  не‑модерационных и уже применённых event_id.
+- `ModerationRequest`: берёт автора как инициатора, payload target/action/
+  case_id, проходит `begin_request`; для 8+ автоматически выбирает трёх
+  судей детерминированным SHA-256 по salt/case_id и назначает их.
+- `ModerationVote`: применяет голос автора события через `record_vote`.
+- `Mute`: требует, чтобы дело было passed, target/action/mechanism совпали с
+  payload; затем `apply_mute`. `Ban`: аналогично passed removal → `apply_ban`.
+- `Unmute`: снимает мьют. Автор любого модерационного события должен быть
+  активным участником; подписи DAG проверяются вызывающим слоем.
+- Тест: request → четыре approve голоса (majority) → Mute → проверка
+  ограничения → Unmute; повтор request event_id проигнорирован.
+- `b64e3af`: Rust core job fmt+clippy+tests успешен. Ещё НЕ подключено:
+  вызов apply_event из Android ChatState после проверки подписи DAG,
+  таймеры/продление/замена судьи/fallback, проверка can_send при отправке и
+  в capability‑брокере, UI-метки, device‑проверка.
