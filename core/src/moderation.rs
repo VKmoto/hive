@@ -1184,6 +1184,14 @@ impl ModerationLedger {
             DagEventKind::Unmute => {
                 let payload = decode_moderation_unmute_payload(&event.payload)
                     .ok_or_else(|| ModerationError::InvalidState("bad unmute payload".into()))?;
+                if matches!(
+                    self.restriction(&event.group_id, &payload.target, now_ms)?,
+                    ModerationRestriction::Muted { .. }
+                ) {
+                    return Err(ModerationError::InvalidState(
+                        "active mute can only expire by its until deadline".into(),
+                    ));
+                }
                 self.lift_mute(&event.group_id, &payload.target)?;
             }
             DagEventKind::Ban => {
@@ -1963,11 +1971,14 @@ mod tests {
             }),
         );
         assert!(ledger
-            .apply_event(&unmute, members, now + 60)
-            .expect("unmute event"));
+            .apply_event(&unmute, members.clone(), now + 60)
+            .is_err());
+        assert!(ledger
+            .apply_event(&unmute, members, now + 2 * MUTE_DURATION_MS + 1)
+            .expect("expired unmute event"));
         assert_eq!(
             ledger
-                .restriction("g", "bob", now + 61)
+                .restriction("g", "bob", now + 2 * MUTE_DURATION_MS + 2)
                 .expect("restriction"),
             ModerationRestriction::None
         );

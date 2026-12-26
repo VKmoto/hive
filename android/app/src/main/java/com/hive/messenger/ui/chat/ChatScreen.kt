@@ -2392,6 +2392,7 @@ class ChatState(
     /** Создаёт подписанный запрос модерации §25 и рассылает его в DAG. */
     fun proposeModeration(action: ModerationAction, targetPeerId: String): Boolean {
         val ledger = moderationLedger ?: return false
+        if (!isAllowedToSend()) return false
         if (selfPeerId !in members.value || targetPeerId == selfPeerId) return false
         val caseId = "mod-${nextMessageId()}"
         val salt = ByteArray(16)
