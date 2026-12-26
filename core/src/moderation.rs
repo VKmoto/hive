@@ -722,8 +722,8 @@ impl ModerationLedger {
             let Some(timeout) = moderation_timeout_ms(mechanism, action) else {
                 continue;
             };
-            let deadline = (created_at as u64)
-                .saturating_add(timeout.saturating_mul(1 + extended as u64));
+            let deadline =
+                (created_at as u64).saturating_add(timeout.saturating_mul(1 + extended as u64));
             if now_ms <= deadline {
                 result.push(case_id);
             }
