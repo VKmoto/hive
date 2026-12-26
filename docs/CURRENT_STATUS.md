@@ -346,3 +346,18 @@ Infinix X6837 A; копия для второго телефона лежит в
   вызов apply_event из Android ChatState после проверки подписи DAG,
   таймеры/продление/замена судьи/fallback, проверка can_send при отправке и
   в capability‑брокере, UI-метки, device‑проверка.
+
+### Этап 7: Android-интеграция ModerationLedger
+- MainActivity открывает `ModerationLedger` в `roy_moderation.db` и передаёт
+  его в `rememberChatState`.
+- `handleDagSync`: валидные события после проверки подписи вставляются в
+  DagStore; после `applyPendingMembers()` для каждого принятого события
+  вызывается `moderationLedger.applyEvent(event, members.value, nowMs)`.
+  Ошибки/запрещённые ledger события игнорируются и не меняют права.
+- Before enqueue пользовательского группового сообщения ChatState проверяет
+  `moderationLedger.canSend(chatId, selfPeerId, nowMs)`; при false сообщение
+  не ставится в outbox. Проверка пока покрывает путь enqueue; DM/reactions и
+  уже поставленные в очередь сообщения, а также UI-метки ещё не обработаны.
+- `882bda9`: полный CI success — Rust core/relay, supply chain, Relay Docker,
+  wreq JNI all ABI, Android debug и signed release. На устройстве
+  модерационные события/ограничения ещё НЕ проверялись.
