@@ -874,8 +874,8 @@ impl ModerationLedger {
         };
         let timeout = moderation_timeout_ms(ModerationMechanism::ThreeJudges, action)
             .ok_or_else(|| ModerationError::InvalidState("no judge timeout".into()))?;
-        let deadline = (row.4.max(0) as u64)
-            .saturating_add(timeout.saturating_mul(1 + row.6 as u64));
+        let deadline =
+            (row.4.max(0) as u64).saturating_add(timeout.saturating_mul(1 + row.6 as u64));
         if now_ms < deadline {
             return Ok(None);
         }
