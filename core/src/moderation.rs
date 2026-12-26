@@ -2248,8 +2248,13 @@ mod tests {
         let now = 10 * DAY_MS;
         ledger
             .begin_request(
-                "g", "auto-judge", "a", "b", ModerationAction::Mute,
-                members.clone(), now
+                "g",
+                "auto-judge",
+                "a",
+                "b",
+                ModerationAction::Mute,
+                members.clone(),
+                now,
             )
             .expect("begin");
         let salt = vec![9, 8, 7];
@@ -2261,7 +2266,9 @@ mod tests {
             salt.clone(),
             vec![],
         );
-        ledger.assign_judges("auto-judge", chosen.clone()).expect("assign");
+        ledger
+            .assign_judges("auto-judge", chosen.clone())
+            .expect("assign");
         ledger
             .record_request_salt("auto-judge", salt)
             .expect("salt");
@@ -2269,7 +2276,11 @@ mod tests {
             .record_vote("auto-judge", &chosen[0], true, now + 1)
             .expect("one judge votes");
         assert!(ledger
-            .replace_absent_judge("auto-judge", members.clone(), now + JUDGE_MUTE_TIMEOUT_MS - 1)
+            .replace_absent_judge(
+                "auto-judge",
+                members.clone(),
+                now + JUDGE_MUTE_TIMEOUT_MS - 1
+            )
             .expect("too early")
             .is_none());
         let replacement = ledger
