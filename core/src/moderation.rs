@@ -1895,7 +1895,13 @@ mod tests {
         let now = 10 * DAY_MS;
         ledger
             .begin_request(
-                "g", "j-case", "a", "b", ModerationAction::Mute, members.clone(), now,
+                "g",
+                "j-case",
+                "a",
+                "b",
+                ModerationAction::Mute,
+                members.clone(),
+                now,
             )
             .expect("begin");
         let judges = ledger.case_judges("j-case").expect("judges");
@@ -1914,10 +1920,12 @@ mod tests {
         let new_judges = ledger.case_judges("j-case").expect("new judges");
         assert!(!new_judges.contains(&absent));
         assert!(new_judges.contains(&replacement));
-        assert!(ledger
-            .fallback_to_majority("j-case", now + JUDGE_MUTE_TIMEOUT_MS + 1)
-            .expect("too early")
-            == false);
+        assert!(
+            ledger
+                .fallback_to_majority("j-case", now + JUDGE_MUTE_TIMEOUT_MS + 1)
+                .expect("too early")
+                == false
+        );
         assert!(ledger
             .fallback_to_majority("j-case", now + 2 * JUDGE_MUTE_TIMEOUT_MS + 1)
             .expect("fallback"));
