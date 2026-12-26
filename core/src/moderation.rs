@@ -4,6 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
+use crate::dag::{DagEvent, DagEventKind};
 
 pub const MUTE_DURATION_MS: u64 = 60 * 60 * 1000;
 pub const MUTE_STACK_CAP_MS: u64 = 24 * 60 * 60 * 1000;
@@ -302,6 +303,10 @@ impl ModerationLedger {
                 until_ms INTEGER NOT NULL,
                 reason TEXT NOT NULL,
                 PRIMARY KEY (group_id, target, action)
+            );
+            CREATE TABLE IF NOT EXISTS moderation_applied_events (
+                event_id TEXT PRIMARY KEY,
+                applied_at INTEGER NOT NULL
             );",
         )?;
         let has_judges: i64 = conn.query_row(
@@ -643,6 +648,125 @@ impl ModerationLedger {
     ) -> Result<bool, ModerationError> {
         Ok(self.restriction(group_id, target, now_ms)? == ModerationRestriction::None)
     }
+
+    /// Применяет подписанное событие DAG (подпись проверяет вызывающий слой).
+    /// Возвращает false для не-модерационных и уже применённых событий.
+    pub fn apply_event(
+        &self,
+        event: &DagEvent,
+        active_members: Vec<String>,
+        now_ms: u64,
+    ) -> Result<bool, ModerationError> {
+        let is_moderation = matches!(
+            event.kind,
+            DagEventKind::ModerationRequest
+                | DagEventKind::ModerationVote
+                | DagEventKind::Mute
+                | DagEventKind::Unmute
+                | DagEventKind::Ban
+        );
+        if !is_moderation {
+            return Ok(false);
+        }
+        {
+            let conn = self.lock()?;
+            let seen: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM moderation_applied_events WHERE event_id = ?1",
+                params![event.event_id],
+                |row| row.get(0),
+            )?;
+            if seen > 0 {
+                return Ok(false);
+            }
+        }
+        if !active_members.iter().any(|member| member == &event.author) {
+            return Err(ModerationError::InvalidState(
+                "moderation author is not active".into(),
+            ));
+        }
+        match event.kind {
+            DagEventKind::ModerationRequest => {
+                let payload = decode_moderation_request_payload(&event.payload)
+                    .ok_or_else(|| ModerationError::InvalidState("bad request payload".into()))?;
+                let case_id = payload.case_id.clone();
+                if let Some(denial) = self.begin_request(
+                    &event.group_id,
+                    &case_id,
+                    &event.author,
+                    &payload.target,
+                    payload.action,
+                    active_members.clone(),
+                    now_ms,
+                )? {
+                    return Err(ModerationError::InvalidState(format!(
+                        "request denied: {denial:?}"
+                    )));
+                }
+                if moderation_mechanism(active_members.len() as u32)
+                    == ModerationMechanism::ThreeJudges
+                {
+                    let judges = select_three_judges(
+                        active_members,
+                        event.author.clone(),
+                        payload.target.clone(),
+                        case_id.clone(),
+                        payload.salt,
+                        vec![],
+                    );
+                    self.assign_judges(&case_id, judges)?;
+                }
+            }
+            DagEventKind::ModerationVote => {
+                let payload = decode_moderation_vote_payload(&event.payload)
+                    .ok_or_else(|| ModerationError::InvalidState("bad vote payload".into()))?;
+                self.record_vote(&payload.case_id, &event.author, payload.approve, now_ms)?;
+            }
+            DagEventKind::Mute => {
+                let payload = decode_moderation_mute_payload(&event.payload)
+                    .ok_or_else(|| ModerationError::InvalidState("bad mute payload".into()))?;
+                self.require_passed_decision(
+                    &payload.case_id,
+                    &payload.target,
+                    "mute",
+                    payload.decided_by,
+                )?;
+                self.apply_mute(
+                    &event.group_id,
+                    &payload.target,
+                    payload.until_ms,
+                    &payload.reason,
+                )?;
+            }
+            DagEventKind::Unmute => {
+                let payload = decode_moderation_unmute_payload(&event.payload)
+                    .ok_or_else(|| ModerationError::InvalidState("bad unmute payload".into()))?;
+                self.lift_mute(&event.group_id, &payload.target)?;
+            }
+            DagEventKind::Ban => {
+                let payload = decode_moderation_ban_payload(&event.payload)
+                    .ok_or_else(|| ModerationError::InvalidState("bad ban payload".into()))?;
+                self.require_passed_decision(
+                    &payload.case_id,
+                    &payload.target,
+                    "remove",
+                    payload.decided_by,
+                )?;
+                self.apply_ban(
+                    &event.group_id,
+                    &payload.target,
+                    payload.until_ms,
+                    &payload.reason,
+                )?;
+            }
+            _ => unreachable!(),
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO moderation_applied_events (event_id, applied_at) VALUES (?1, ?2)",
+            params![event.event_id, now_ms as i64],
+        )?;
+        Ok(true)
+    }
 }
 
 fn tally_counts(conn: &Connection, case_id: &str) -> Result<(u32, u32), ModerationError> {
@@ -661,6 +785,44 @@ impl ModerationLedger {
         self.conn
             .lock()
             .map_err(|_| ModerationError::InvalidState("ledger mutex poisoned".into()))
+    }
+
+    fn require_passed_decision(
+        &self,
+        case_id: &str,
+        target: &str,
+        action: &str,
+        decided_by: ModerationMechanism,
+    ) -> Result<(), ModerationError> {
+        let conn = self.lock()?;
+        let (status, stored_target, stored_action, mechanism): (
+            String,
+            String,
+            String,
+            String,
+        ) = conn
+            .query_row(
+                "SELECT status, target, action, mechanism FROM moderation_cases WHERE case_id = ?1",
+                params![case_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?
+            .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
+        let expected_mechanism = if decided_by == ModerationMechanism::Majority {
+            "majority"
+        } else {
+            "three_judges"
+        };
+        if status != "passed"
+            || stored_target != target
+            || stored_action != action
+            || mechanism != expected_mechanism
+        {
+            return Err(ModerationError::InvalidState(
+                "decision does not match a passed case".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn check_limits(
@@ -1261,6 +1423,97 @@ mod tests {
             ModerationRestriction::Muted {
                 until_ms: now + 60_000
             }
+        );
+    }
+
+    fn moderation_event(
+        id: &str,
+        kind: DagEventKind,
+        author: &str,
+        payload: Vec<u8>,
+    ) -> DagEvent {
+        DagEvent {
+            event_id: id.into(),
+            group_id: "g".into(),
+            kind,
+            author: author.into(),
+            lamport: 1,
+            parents: vec![],
+            payload,
+            sig_ed25519: vec![],
+            sig_mldsa: vec![],
+        }
+    }
+
+    #[test]
+    fn dag_request_votes_mute_unmute_are_applied_idempotently() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members = members5();
+        let now = 1_000_000;
+        let request = moderation_event(
+            "req1",
+            DagEventKind::ModerationRequest,
+            "alice",
+            encode_moderation_request_payload(&ModerationRequestPayload {
+                case_id: "case1".into(),
+                target: "bob".into(),
+                action: ModerationAction::Mute,
+                reason: "spam".into(),
+                salt: vec![1, 2, 3],
+            }),
+        );
+        assert!(ledger
+            .apply_event(&request, members.clone(), now)
+            .expect("request"));
+        assert!(!ledger
+            .apply_event(&request, members.clone(), now + 1)
+            .expect("duplicate request ignored"));
+        for (i, voter) in ["alice", "carol", "dave", "erin"].iter().enumerate() {
+            let event = moderation_event(
+                &format!("vote{i}"),
+                DagEventKind::ModerationVote,
+                voter,
+                encode_moderation_vote_payload(&ModerationVotePayload {
+                    case_id: "case1".into(),
+                    approve: true,
+                }),
+            );
+            assert!(ledger
+                .apply_event(&event, members.clone(), now + i as u64 + 10)
+                .expect("vote event"));
+        }
+        let mute = moderation_event(
+            "mute1",
+            DagEventKind::Mute,
+            "alice",
+            encode_moderation_mute_payload(&ModerationMutePayload {
+                case_id: "case1".into(),
+                target: "bob".into(),
+                until_ms: now + 2 * MUTE_DURATION_MS,
+                decided_by: ModerationMechanism::Majority,
+                reason: "spam".into(),
+            }),
+        );
+        assert!(ledger.apply_event(&mute, members.clone(), now + 50).expect("mute event"));
+        assert_eq!(
+            ledger.restriction("g", "bob", now + 51).expect("restriction"),
+            ModerationRestriction::Muted {
+                until_ms: now + 2 * MUTE_DURATION_MS
+            }
+        );
+        let unmute = moderation_event(
+            "unmute1",
+            DagEventKind::Unmute,
+            "alice",
+            encode_moderation_unmute_payload(&ModerationUnmutePayload {
+                target: "bob".into(),
+                reason: "appeal".into(),
+            }),
+        );
+        assert!(ledger.apply_event(&unmute, members, now + 60).expect("unmute event"));
+        assert_eq!(
+            ledger.restriction("g", "bob", now + 61).expect("restriction"),
+            ModerationRestriction::None
         );
     }
 }
