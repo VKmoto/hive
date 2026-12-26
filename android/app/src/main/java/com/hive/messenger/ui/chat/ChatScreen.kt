@@ -2003,6 +2003,8 @@ class ChatState(
         return if (peerId == selfPeerId) "Вы" else peerId.take(10)
     }
 
+    fun ownName(): String = profileStore?.ownName().orEmpty()
+
     /** DM-адрес участника, если его публичный ключ уже получен в группе. */
     fun dmAddressForMember(peerId: String): String? {
         val keys = try {
@@ -2817,6 +2819,10 @@ fun ChatScreen(
     onSelectTransportMode: (TransportMode) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val ownName = state.ownName()
+    LaunchedEffect(state.chatId, ownName) {
+        state.sendPublicKeyExchange()
+    }
     val listState = rememberLazyListState()
     val messages = state.messages.value
     val reactions = state.reactions.value
