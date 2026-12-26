@@ -2090,8 +2090,13 @@ mod tests {
         let now = 10 * DAY_MS;
         ledger
             .begin_request(
-                "g", "emit-case", "alice", "bob", ModerationAction::Mute,
-                members5(), now
+                "g",
+                "emit-case",
+                "alice",
+                "bob",
+                ModerationAction::Mute,
+                members5(),
+                now,
             )
             .expect("begin");
         for (voter, at) in [("alice", 1), ("carol", 2), ("dave", 3), ("erin", 4)] {
