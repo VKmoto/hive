@@ -1038,7 +1038,7 @@ class ChatState(
         moderationLedger?.canSend(
             chatId,
             selfPeerId,
-            System.currentTimeMillis(),
+            System.currentTimeMillis().toULong(),
         ) ?: true
     } catch (_: Exception) {
         false
@@ -2126,7 +2126,7 @@ class ChatState(
                 moderationLedger?.applyEvent(
                     event,
                     members.value,
-                    System.currentTimeMillis(),
+                    System.currentTimeMillis().toULong(),
                 )
             } catch (_: Exception) {
                 // Недопустимое/устаревшее событие не влияет на права.
