@@ -2083,4 +2083,35 @@ mod tests {
             .fallback_to_majority("j-case", now + 3 * JUDGE_MUTE_TIMEOUT_MS)
             .expect("already majority"));
     }
+
+    #[test]
+    fn passed_decision_is_emitted_once_with_stacked_mute_duration() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "emit-case", "alice", "bob", ModerationAction::Mute,
+                members5(), now
+            )
+            .expect("begin");
+        for (voter, at) in [("alice", 1), ("carol", 2), ("dave", 3), ("erin", 4)] {
+            ledger
+                .record_vote("emit-case", voter, true, now + at)
+                .expect("vote");
+        }
+        let pending = ledger
+            .pending_passed_decisions("g", now + 10)
+            .expect("pending");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].action, ModerationAction::Mute);
+        assert_eq!(pending[0].target, "bob");
+        assert_eq!(pending[0].until_ms, now + 10 + MUTE_DURATION_MS);
+        ledger
+            .mark_decision_emitted("emit-case", now + 11)
+            .expect("mark");
+        assert!(ledger
+            .pending_passed_decisions("g", now + 12)
+            .expect("second pending")
+            .is_empty());
+    }
 }
