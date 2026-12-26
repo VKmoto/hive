@@ -1,7 +1,7 @@
 //! Авторитетные правила модерации §25: чистые функции без состояния.
 
-use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const MUTE_DURATION_MS: u64 = 60 * 60 * 1000;
 pub const MUTE_STACK_CAP_MS: u64 = 24 * 60 * 60 * 1000;
