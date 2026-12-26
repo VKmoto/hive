@@ -404,3 +404,18 @@ Infinix X6837 A; копия для второго телефона лежит в
   completed success: Rust core/relay, supply chain, Relay Docker image,
   wreq JNI all ABI, Android debug и signed release. На устройстве UI
   голосования ещё не проверялся.
+
+### Этап 7: таймеры модерации
+- Ledger: `extend_judge_timeout` — одно продление после первого истечения
+  срока суда трёх; `expire_overdue` — закрывает просроченные majority‑дела
+  как expired; колонка extended уже была добавлена и теперь используется.
+- Android секундный тик: вызывает `expire_overdue` и `extend_judge_timeout`
+  для открытых судейских дел, затем перечитывает openCaseIds/ограничения.
+- Тест `majority_expires_and_judge_timeout_extends_once`: большинство
+  закрывается; суд получает ровно одно продление, повторное возвращает None,
+  `expire_overdue` судейские дела не закрывает.
+- Коммиты `bd9a807`, `d837fb5`, `c2a70cf`; CI `51961155009` полностью
+  success — Rust core/relay, supply chain, Relay Docker, wreq JNI all ABI,
+  Android debug и signed release. На устройстве не проверялось.
+- НЕ сделано: fallback суда трёх на обычное голосование после второго
+  таймаута, автоматическая замена судьи, capability‑брокер, device‑приёмка.
