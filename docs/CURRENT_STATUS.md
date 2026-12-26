@@ -469,5 +469,6 @@ Infinix X6837 A; копия для второго телефона лежит в
   4 одобрения → passed → pending Mute с until=now+1h → после mark список пуст.
 - Коммиты: `0795db6`,`8d282c7`; CI `51972924744` полностью success
   (Rust core/relay, supply chain, Relay Docker, wreq JNI, Android debug и
-  signed release). Тест `c0a9f57` добавлен после этого прогона; его CI
-  результат на момент записи ещё не проверен. На устройстве не проверялось.
+  signed release). Тест `c0a9f57` добавлен после этого прогона; `rustfmt`
+  исправлен `841205a`, Rust core этого коммита успешен. На устройстве не
+  проверялось.
