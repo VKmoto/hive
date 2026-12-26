@@ -88,7 +88,7 @@ pub fn moderation_decision_rule(
     let quorum = if member_count <= 7 {
         eligible_voters
     } else {
-        (member_count + 1) / 2
+        member_count.div_ceil(2)
     };
     Some(ModerationDecisionRule {
         eligible_voters,
