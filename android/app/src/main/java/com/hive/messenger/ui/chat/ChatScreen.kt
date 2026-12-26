@@ -3660,7 +3660,7 @@ private fun MessageBubble(
 private fun ShortVideoBubble(message: StoredMessage, contentColor: Color) {
     val parsed = remember(message.id, message.payload) {
         try {
-            parseVideoPayload(message.payload)
+            parseVideoPayload(com.hive.messenger.directByteBuffer(message.payload))
         } catch (_: Exception) {
             null
         }
@@ -3760,7 +3760,7 @@ private fun ShortVideoBubble(message: StoredMessage, contentColor: Color) {
                     stringResource(if (playing) R.string.video_pause else R.string.video_play)
                 )
             }
-            val seconds = parsed.durationMs / 1000
+            val seconds = parsed.durationMs.toLong() / 1000
             Text(
                 text = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
                 style = MaterialTheme.typography.labelMedium,
