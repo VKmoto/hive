@@ -13,6 +13,33 @@
 //!   но размер учитывается в `size_bytes` для ограничений очереди.
 
 use crate::message::Message;
+
+const VIDEO_PAYLOAD_MAGIC: &[u8; 8] = b"ROYVID1\0";
+
+/// Разобранный payload короткого видео: длительность и исходные байты файла.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ParsedVideoPayload {
+    pub duration_ms: u64,
+    pub video: Vec<u8>,
+}
+
+/// Разбирает payload `SHORT_VIDEO`. Возвращает `None` для повреждённого
+/// заголовка или превышения лимитов; произвольные байты не считаются видео.
+#[uniffi::export]
+pub fn parse_video_payload(payload: &[u8]) -> Option<ParsedVideoPayload> {
+    if payload.len() < 12 || &payload[..8] != VIDEO_PAYLOAD_MAGIC {
+        return None;
+    }
+    let duration_ms = u32::from_le_bytes(payload[8..12].try_into().ok()?) as u64;
+    if duration_ms > limits::MAX_VIDEO_DURATION.as_millis() as u64 {
+        return None;
+    }
+    let video = payload[12..].to_vec();
+    if video.is_empty() || video.len() as u64 > limits::MAX_VIDEO_BYTES {
+        return None;
+    }
+    Some(ParsedVideoPayload { duration_ms, video })
+}
 use crate::types::{limits, MessageType, PeerId};
 
 /// Ошибка медиа-сообщения. Plain-enum: uniffi экспортирует варианты
@@ -111,12 +138,16 @@ pub fn build_video_message(
     if size > limits::MAX_VIDEO_BYTES {
         return Err(MediaError::VideoTooLarge);
     }
+    let mut payload_with_meta = Vec::with_capacity(12 + payload.len());
+    payload_with_meta.extend_from_slice(VIDEO_PAYLOAD_MAGIC);
+    payload_with_meta.extend_from_slice(&(duration_ms as u32).to_le_bytes());
+    payload_with_meta.extend_from_slice(&payload);
     Ok(Message::new(
         id,
         sender,
         recipient,
         MessageType::ShortVideo,
-        payload,
+        payload_with_meta,
     ))
 }
 
@@ -154,6 +185,9 @@ mod tests {
         .expect("video");
         assert_eq!(msg.message_type, MessageType::ShortVideo);
         assert_eq!(msg.priority, Priority::Bulk);
+        let parsed = parse_video_payload(&msg.payload).expect("video envelope");
+        assert_eq!(parsed.duration_ms, 30_000);
+        assert_eq!(parsed.video, vec![0u8; 1024]);
     }
 
     #[test]
@@ -180,6 +214,21 @@ mod tests {
         )
         .expect_err("too large");
         assert_eq!(err, MediaError::VideoTooLarge);
+    }
+
+    #[test]
+    fn malformed_video_header_is_rejected() {
+        assert!(parse_video_payload(b"not-a-video").is_none());
+        let mut msg = build_video_message(
+            "v5".into(),
+            "a".into(),
+            "b".into(),
+            vec![1, 2, 3],
+            1_000,
+        )
+        .expect("video");
+        msg.payload[0] ^= 1;
+        assert!(parse_video_payload(&msg.payload).is_none());
     }
 
     #[test]

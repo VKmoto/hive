@@ -8,6 +8,9 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -79,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.input.ImeAction
@@ -132,6 +136,7 @@ import com.hive.messenger.core.ParsedPublicKeyExchange
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
 import com.hive.messenger.core.parsePublicKeyExchange
+import com.hive.messenger.core.parseVideoPayload
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
 import com.hive.messenger.core.DagEventInput
@@ -178,6 +183,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hive.messenger.ui.video.VideoCaptureScreen
+import com.hive.messenger.ui.video.MemoryMediaDataSource
 import com.hive.messenger.transport.Transport
 import com.hive.messenger.transport.TransportMode
 import com.hive.messenger.transport.effectiveAvailability
@@ -3607,6 +3613,7 @@ private fun MessageBubble(
                         contentColor = contentColor,
                         onPhotoClick = {},
                     )
+                    MessageType.SHORT_VIDEO -> ShortVideoBubble(message, contentColor)
                     else -> Text(
                         text = message.payload.toString(Charsets.UTF_8),
                         style = MaterialTheme.typography.bodyLarge,
@@ -3641,6 +3648,124 @@ private fun MessageBubble(
                     onToggleReaction = onToggleReaction,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Короткое видео: заголовок ROYVID1 уже расшифрован, файл читается
+ * MediaPlayer напрямую из памяти. Открытый видеофайл на диск не пишется.
+ */
+@Composable
+private fun ShortVideoBubble(message: StoredMessage, contentColor: Color) {
+    val parsed = remember(message.id, message.payload) {
+        try {
+            parseVideoPayload(message.payload)
+        } catch (_: Exception) {
+            null
+        }
+    }
+    if (parsed == null) {
+        Text(
+            text = stringResource(R.string.video_unavailable),
+            style = MaterialTheme.typography.bodyMedium,
+            color = contentColor,
+        )
+        return
+    }
+    val player = remember(message.id) { MediaPlayer() }
+    val source = remember(message.id, parsed) { MemoryMediaDataSource(parsed.video) }
+    var playing by remember(message.id) { mutableStateOf(false) }
+    var prepared by remember(message.id) { mutableStateOf(false) }
+    DisposableEffect(player) {
+        onDispose {
+            try {
+                if (player.isPlaying) player.stop()
+                player.reset()
+            } catch (_: Exception) {
+            }
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
+            source.close()
+        }
+    }
+    Column(modifier = Modifier.widthIn(max = 320.dp)) {
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black),
+            factory = { context ->
+                SurfaceView(context).also { view ->
+                    view.holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            try {
+                                player.setSurface(holder.surface)
+                                if (!prepared) {
+                                    player.setDataSource(source)
+                                    player.setOnPreparedListener { prepared = true }
+                                    player.setOnCompletionListener {
+                                        playing = false
+                                        try {
+                                            player.seekTo(0)
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                    player.prepareAsync()
+                                }
+                            } catch (_: Exception) {
+                                prepared = false
+                            }
+                        }
+
+                        override fun surfaceChanged(
+                            holder: SurfaceHolder,
+                            format: Int,
+                            width: Int,
+                            height: Int,
+                        ) = Unit
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            try {
+                                player.setSurface(null)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    })
+                }
+            },
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                enabled = prepared,
+                onClick = {
+                    try {
+                        if (player.isPlaying) {
+                            player.pause()
+                            playing = false
+                        } else {
+                            if (player.currentPosition >= player.duration - 100) player.seekTo(0)
+                            player.start()
+                            playing = true
+                        }
+                    } catch (_: Exception) {
+                        playing = false
+                    }
+                },
+            ) {
+                Text(
+                    stringResource(if (playing) R.string.video_pause else R.string.video_play)
+                )
+            }
+            val seconds = parsed.durationMs / 1000
+            Text(
+                text = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+            )
         }
     }
 }

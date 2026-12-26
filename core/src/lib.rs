@@ -65,7 +65,10 @@ pub use internet::{
     verify_relay_auth, wss_keepalive_interval_ms, wss_retry_delay_ms, wss_send_jitter_ms,
     InternetError, RelayAuthProof, WssEndpoint, INTERNET_FRAME_BUCKETS, INTERNET_MAX_FRAME_BYTES,
 };
-pub use media::{build_file_message, build_photo_message, build_video_message, MediaError};
+pub use media::{
+    build_file_message, build_photo_message, build_video_message, parse_video_payload, MediaError,
+    ParsedVideoPayload,
+};
 pub use membership::{
     decode_membership_payload, decode_membership_vote_payload, encode_membership_payload,
     encode_membership_vote_payload, membership_genesis_payload_for, membership_join_payload_for,

@@ -121,6 +121,9 @@
     <string name="video_record_button">Записать видео</string>
     <string name="video_recording_hint">Идёт запись видео… до 60 секунд</string>
     <string name="video_stop_button">Остановить и отправить</string>
+    <string name="video_play">Воспроизвести</string>
+    <string name="video_pause">Пауза</string>
+    <string name="video_unavailable">Не удалось прочитать видео</string>
     <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
     <string name="settings_title">Настройки</string>
     <string name="settings_queue_limits_title">Лимиты очереди отправки</string>
