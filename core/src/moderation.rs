@@ -1205,23 +1205,41 @@ mod tests {
     fn mute_and_ban_restrictions_expire_and_ban_has_priority() {
         let ledger = ModerationLedger::open(":memory:").expect("ledger");
         let now = 1_000_000;
-        ledger.apply_mute("g", "bob", now + 60_000, "spam").expect("mute");
+        ledger
+            .apply_mute("g", "bob", now + 60_000, "spam")
+            .expect("mute");
         assert_eq!(
-            ledger.restriction("g", "bob", now + 1).expect("restriction"),
-            ModerationRestriction::Muted { until_ms: now + 60_000 }
+            ledger
+                .restriction("g", "bob", now + 1)
+                .expect("restriction"),
+            ModerationRestriction::Muted {
+                until_ms: now + 60_000
+            }
         );
         assert!(!ledger.can_send("g", "bob", now + 1).expect("can send"));
-        ledger.apply_ban("g", "bob", now + 100_000, "repeat").expect("ban");
+        ledger
+            .apply_ban("g", "bob", now + 100_000, "repeat")
+            .expect("ban");
         assert_eq!(
-            ledger.restriction("g", "bob", now + 2).expect("restriction"),
-            ModerationRestriction::Banned { until_ms: now + 100_000 }
+            ledger
+                .restriction("g", "bob", now + 2)
+                .expect("restriction"),
+            ModerationRestriction::Banned {
+                until_ms: now + 100_000
+            }
         );
-        assert!(ledger.can_send("g", "bob", now + 100_001).expect("expired ban"));
+        assert!(ledger
+            .can_send("g", "bob", now + 100_001)
+            .expect("expired ban"));
         // Mute also expired by then; after lifting an active mute access returns.
-        ledger.apply_mute("g", "carol", now + 90_000, "spam").expect("mute2");
+        ledger
+            .apply_mute("g", "carol", now + 90_000, "spam")
+            .expect("mute2");
         ledger.lift_mute("g", "carol").expect("unmute");
         assert_eq!(
-            ledger.restriction("g", "carol", now + 3).expect("restriction"),
+            ledger
+                .restriction("g", "carol", now + 3)
+                .expect("restriction"),
             ModerationRestriction::None
         );
     }
@@ -1230,11 +1248,19 @@ mod tests {
     fn stacking_mute_does_not_shorten_existing_until() {
         let ledger = ModerationLedger::open(":memory:").expect("ledger");
         let now = 1_000_000;
-        ledger.apply_mute("g", "bob", now + 60_000, "first").expect("first");
-        ledger.apply_mute("g", "bob", now + 30_000, "shorter").expect("shorter");
+        ledger
+            .apply_mute("g", "bob", now + 60_000, "first")
+            .expect("first");
+        ledger
+            .apply_mute("g", "bob", now + 30_000, "shorter")
+            .expect("shorter");
         assert_eq!(
-            ledger.restriction("g", "bob", now + 1).expect("restriction"),
-            ModerationRestriction::Muted { until_ms: now + 60_000 }
+            ledger
+                .restriction("g", "bob", now + 1)
+                .expect("restriction"),
+            ModerationRestriction::Muted {
+                until_ms: now + 60_000
+            }
         );
     }
 }
