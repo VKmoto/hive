@@ -251,6 +251,13 @@ pub enum ModerationVoteOutcome {
     Expired,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ModerationRestriction {
+    None,
+    Muted { until_ms: u64 },
+    Banned { until_ms: u64 },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ModerationTally {
     pub approvals: u32,
@@ -287,6 +294,14 @@ impl ModerationLedger {
                 approve INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY (case_id, voter)
+            );
+            CREATE TABLE IF NOT EXISTS moderation_sanctions (
+                group_id TEXT NOT NULL,
+                target TEXT NOT NULL,
+                action TEXT NOT NULL,
+                until_ms INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                PRIMARY KEY (group_id, target, action)
             );",
         )?;
         let has_judges: i64 = conn.query_row(
@@ -534,6 +549,99 @@ impl ModerationLedger {
             |row| row.get(0),
         )?;
         Ok(count.max(0) as u64)
+    }
+
+    pub fn apply_mute(
+        &self,
+        group_id: &str,
+        target: &str,
+        until_ms: u64,
+        reason: &str,
+    ) -> Result<(), ModerationError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO moderation_sanctions (group_id, target, action, until_ms, reason)
+             VALUES (?1, ?2, 'mute', ?3, ?4)
+             ON CONFLICT(group_id, target, action) DO UPDATE SET
+                 until_ms = MAX(until_ms, excluded.until_ms),
+                 reason = excluded.reason",
+            params![group_id, target, until_ms as i64, reason],
+        )?;
+        Ok(())
+    }
+
+    pub fn apply_ban(
+        &self,
+        group_id: &str,
+        target: &str,
+        until_ms: u64,
+        reason: &str,
+    ) -> Result<(), ModerationError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO moderation_sanctions (group_id, target, action, until_ms, reason)
+             VALUES (?1, ?2, 'ban', ?3, ?4)
+             ON CONFLICT(group_id, target, action) DO UPDATE SET
+                 until_ms = MAX(until_ms, excluded.until_ms),
+                 reason = excluded.reason",
+            params![group_id, target, until_ms as i64, reason],
+        )?;
+        Ok(())
+    }
+
+    pub fn lift_mute(&self, group_id: &str, target: &str) -> Result<(), ModerationError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM moderation_sanctions
+             WHERE group_id = ?1 AND target = ?2 AND action = 'mute'",
+            params![group_id, target],
+        )?;
+        Ok(())
+    }
+
+    pub fn restriction(
+        &self,
+        group_id: &str,
+        target: &str,
+        now_ms: u64,
+    ) -> Result<ModerationRestriction, ModerationError> {
+        let conn = self.lock()?;
+        let ban: Option<i64> = conn
+            .query_row(
+                "SELECT until_ms FROM moderation_sanctions
+                 WHERE group_id = ?1 AND target = ?2 AND action = 'ban' AND until_ms > ?3",
+                params![group_id, target, now_ms as i64],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(until) = ban {
+            return Ok(ModerationRestriction::Banned {
+                until_ms: until as u64,
+            });
+        }
+        let mute: Option<i64> = conn
+            .query_row(
+                "SELECT until_ms FROM moderation_sanctions
+                 WHERE group_id = ?1 AND target = ?2 AND action = 'mute' AND until_ms > ?3",
+                params![group_id, target, now_ms as i64],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match mute {
+            Some(until) => ModerationRestriction::Muted {
+                until_ms: until as u64,
+            },
+            None => ModerationRestriction::None,
+        })
+    }
+
+    pub fn can_send(
+        &self,
+        group_id: &str,
+        target: &str,
+        now_ms: u64,
+    ) -> Result<bool, ModerationError> {
+        Ok(self.restriction(group_id, target, now_ms)? == ModerationRestriction::None)
     }
 }
 
@@ -1091,5 +1199,42 @@ mod tests {
         assert_eq!(tally.outcome, ModerationVoteOutcome::Expired);
         let replay = ledger.record_vote("exp1", "alice", true, now + VOTE_MUTE_TIMEOUT_MS + 2);
         assert!(replay.is_err());
+    }
+
+    #[test]
+    fn mute_and_ban_restrictions_expire_and_ban_has_priority() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let now = 1_000_000;
+        ledger.apply_mute("g", "bob", now + 60_000, "spam").expect("mute");
+        assert_eq!(
+            ledger.restriction("g", "bob", now + 1).expect("restriction"),
+            ModerationRestriction::Muted { until_ms: now + 60_000 }
+        );
+        assert!(!ledger.can_send("g", "bob", now + 1).expect("can send"));
+        ledger.apply_ban("g", "bob", now + 100_000, "repeat").expect("ban");
+        assert_eq!(
+            ledger.restriction("g", "bob", now + 2).expect("restriction"),
+            ModerationRestriction::Banned { until_ms: now + 100_000 }
+        );
+        assert!(ledger.can_send("g", "bob", now + 100_001).expect("expired ban"));
+        // Mute also expired by then; after lifting an active mute access returns.
+        ledger.apply_mute("g", "carol", now + 90_000, "spam").expect("mute2");
+        ledger.lift_mute("g", "carol").expect("unmute");
+        assert_eq!(
+            ledger.restriction("g", "carol", now + 3).expect("restriction"),
+            ModerationRestriction::None
+        );
+    }
+
+    #[test]
+    fn stacking_mute_does_not_shorten_existing_until() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let now = 1_000_000;
+        ledger.apply_mute("g", "bob", now + 60_000, "first").expect("first");
+        ledger.apply_mute("g", "bob", now + 30_000, "shorter").expect("shorter");
+        assert_eq!(
+            ledger.restriction("g", "bob", now + 1).expect("restriction"),
+            ModerationRestriction::Muted { until_ms: now + 60_000 }
+        );
     }
 }
