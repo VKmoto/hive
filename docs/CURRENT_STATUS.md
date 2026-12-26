@@ -256,3 +256,21 @@ Infinix X6837 A; копия для второго телефона лежит в
   новой модерации, таймеры/замена судьи/fallback, UI-метки и блокировка
   отправки сообщений замьюченному, capability-брокер, проверка при повторном
   входе. Это следующие рабочие шаги; device-проверка не выполнялась.
+
+### Этап 7: DAG-события модерации
+- `DagEventKind` расширен стабильными wire‑кодами:
+  `ModerationRequest=6`, `ModerationVote=7`, `Mute=8`, `Unmute=9`, `Ban=10`;
+  старые коды 0..5 не изменены. Неизвестные коды по‑прежнему отклоняются.
+- В `moderation.rs` добавлены подписываемые JSON‑payload‑типы:
+  `ModerationRequestPayload` (case_id, target, action, reason, salt),
+  `ModerationVotePayload` (case_id, approve),
+  `ModerationMutePayload` (case_id, target, until_ms, decided_by, reason),
+  `ModerationUnmutePayload` (target, reason),
+  `ModerationBanPayload` (case_id, target, until_ms, decided_by, reason).
+  Для каждого есть UniFFI encode/decode; тест roundtrip всех пяти.
+- Эти события входят в существующий DAG и подписываются/проверяются
+  Ed25519+ML-DSA через `build_dag_event`; Android‑интеграция применения
+  модерационных событий, ledger‑лимиты/cooldown и UI ещё НЕ сделаны.
+- `8533d2a`: Rust core job fmt+clippy+tests успешен. Остальные jobs
+  последнего полного прогона на момент записи ещё выполнялись; код Android
+  не менялся после полного зелёного `1ba1984`.
