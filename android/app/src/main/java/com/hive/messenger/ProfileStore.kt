@@ -10,6 +10,9 @@ import androidx.compose.runtime.setValue
  * групповой участник по-прежнему адресуется ключом, DM — X25519-адресом.
  */
 class ProfileStore(context: Context) {
+    // TODO(SD-5): локальные имена at-rest сейчас не зашифрованы.
+    // Сетевой конверт уже шифрует имя; локальную миграцию на Keystore сделать
+    // отдельной задачей по SECURITY_DEBT.md.
     private val prefs = context.getSharedPreferences("roy_profile", Context.MODE_PRIVATE)
     var revision by mutableStateOf(0)
         private set
