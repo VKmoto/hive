@@ -219,14 +219,9 @@ mod tests {
     #[test]
     fn malformed_video_header_is_rejected() {
         assert!(parse_video_payload(b"not-a-video").is_none());
-        let mut msg = build_video_message(
-            "v5".into(),
-            "a".into(),
-            "b".into(),
-            vec![1, 2, 3],
-            1_000,
-        )
-        .expect("video");
+        let mut msg =
+            build_video_message("v5".into(), "a".into(), "b".into(), vec![1, 2, 3], 1_000)
+                .expect("video");
         msg.payload[0] ^= 1;
         assert!(parse_video_payload(&msg.payload).is_none());
     }
