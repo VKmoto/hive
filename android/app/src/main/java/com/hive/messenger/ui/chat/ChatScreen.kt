@@ -147,6 +147,8 @@ import com.hive.messenger.core.ModerationLedger
 import com.hive.messenger.core.ModerationAction
 import com.hive.messenger.core.ModerationRequestPayload
 import com.hive.messenger.core.encodeModerationRequestPayload
+import com.hive.messenger.core.ModerationVotePayload
+import com.hive.messenger.core.encodeModerationVotePayload
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.SenderKeyDistributionInput
 import com.hive.messenger.core.SenderMessageContext
@@ -272,6 +274,8 @@ class ChatState(
     var selfMutedUntilSec by mutableStateOf<Long?>(null)
         private set
     var selfBannedUntilSec by mutableStateOf<Long?>(null)
+        private set
+    var moderationCaseIds by mutableStateOf<List<String>>(emptyList())
         private set
     @Volatile
     private var awaitingWssMailboxId: String? = null
@@ -1058,6 +1062,8 @@ class ChatState(
                 ?.mutedUntil(chatId, selfPeerId, now)?.toLong()
             selfBannedUntilSec = moderationLedger
                 ?.bannedUntil(chatId, selfPeerId, now)?.toLong()
+            moderationCaseIds = moderationLedger
+                ?.openCaseIds(chatId, now).orEmpty()
         } catch (_: Exception) {
             // При ошибке хранилища доступ не ослабляем: fail-closed ниже.
         }
@@ -2411,6 +2417,30 @@ class ChatState(
         }
     }
 
+    fun castModerationVote(caseId: String, approve: Boolean): Boolean {
+        val ledger = moderationLedger ?: return false
+        val payload = try {
+            encodeModerationVotePayload(
+                ModerationVotePayload(caseId = caseId, approve = approve)
+            )
+        } catch (_: Exception) {
+            return false
+        }
+        val event = appendDagEvent(
+            DagEventKind.MODERATION_VOTE,
+            payload,
+            emptyList(),
+        ) ?: return false
+        return try {
+            ledger.applyEvent(event, members.value, System.currentTimeMillis().toULong())
+            refreshModerationStatus()
+            sendDagSync(chatId, listOf(event.eventId))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Явный подписанный голос действующего участника по предложению.
      *  Повторный голос отклоняется до создания события. */
     fun voteMembership(proposalId: String, approve: Boolean): Boolean {
@@ -3457,6 +3487,32 @@ private fun ReactionChips(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (state.moderationCaseIds.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.moderation_open_cases),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for (caseId in state.moderationCaseIds) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = caseId.takeLast(8),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            state.castModerationVote(caseId, true)
+                        }) {
+                            Text(stringResource(R.string.moderation_vote_approve))
+                        }
+                        TextButton(onClick = {
+                            state.castModerationVote(caseId, false)
+                        }) {
+                            Text(stringResource(R.string.moderation_vote_reject))
+                        }
+                    }
                 }
             }
         }

@@ -283,7 +283,8 @@ impl ModerationLedger {
                 created_at INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'open',
                 decided_at INTEGER,
-                judges TEXT NOT NULL DEFAULT ''
+                judges TEXT NOT NULL DEFAULT '',
+                extended INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_moderation_group_created
                 ON moderation_cases (group_id, created_at);
@@ -328,6 +329,17 @@ impl ModerationLedger {
         if has_member_count == 0 {
             conn.execute(
                 "ALTER TABLE moderation_cases ADD COLUMN member_count INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        let has_extended: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('moderation_cases') WHERE name = 'extended'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_extended == 0 {
+            conn.execute(
+                "ALTER TABLE moderation_cases ADD COLUMN extended INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
         }
@@ -671,6 +683,52 @@ impl ModerationLedger {
             ModerationRestriction::Banned { until_ms } => Some(until_ms),
             _ => None,
         })
+    }
+
+    pub fn open_case_ids(
+        &self,
+        group_id: &str,
+        now_ms: u64,
+    ) -> Result<Vec<String>, ModerationError> {
+        let conn = self.lock()?;
+        let mut statement = conn.prepare(
+            "SELECT case_id, action, mechanism, created_at, extended
+             FROM moderation_cases
+             WHERE group_id = ?1 AND status = 'open'
+             ORDER BY created_at",
+        )?;
+        let rows = statement.query_map(params![group_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (case_id, action, mechanism, created_at, extended) = row?;
+            let action = if action == "mute" {
+                ModerationAction::Mute
+            } else {
+                ModerationAction::Remove
+            };
+            let mechanism = if mechanism == "majority" {
+                ModerationMechanism::Majority
+            } else {
+                ModerationMechanism::ThreeJudges
+            };
+            let Some(timeout) = moderation_timeout_ms(mechanism, action) else {
+                continue;
+            };
+            let deadline = (created_at as u64)
+                .saturating_add(timeout.saturating_mul(1 + extended as u64));
+            if now_ms <= deadline {
+                result.push(case_id);
+            }
+        }
+        Ok(result)
     }
 
     /// Применяет подписанное событие DAG (подпись проверяет вызывающий слой).
