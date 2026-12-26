@@ -1,8 +1,8 @@
 //! Авторитетные правила модерации §25: чистые функции без состояния.
 
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use rusqlite::{params, Connection, OptionalExtension};
 use std::sync::{Arc, Mutex};
 
 pub const MUTE_DURATION_MS: u64 = 60 * 60 * 1000;
@@ -348,11 +348,7 @@ impl ModerationLedger {
         Ok(())
     }
 
-    pub fn prior_removals(
-        &self,
-        group_id: &str,
-        target: &str,
-    ) -> Result<u64, ModerationError> {
+    pub fn prior_removals(&self, group_id: &str, target: &str) -> Result<u64, ModerationError> {
         let conn = self.lock()?;
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM moderation_cases
@@ -613,8 +609,13 @@ mod tests {
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "c0", "alice", "bob", ModerationAction::Mute,
-                    members.clone(), now
+                    "g",
+                    "c0",
+                    "alice",
+                    "bob",
+                    ModerationAction::Mute,
+                    members.clone(),
+                    now
                 )
                 .expect("begin"),
             None
@@ -622,8 +623,13 @@ mod tests {
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "c1", "alice", "bob", ModerationAction::Mute,
-                    members.clone(), now + 1
+                    "g",
+                    "c1",
+                    "alice",
+                    "bob",
+                    ModerationAction::Mute,
+                    members.clone(),
+                    now + 1
                 )
                 .expect("begin"),
             Some(ModerationDenial::TargetCooldown {
@@ -632,21 +638,36 @@ mod tests {
         );
         ledger
             .begin_request(
-                "g", "c2", "alice", "carol", ModerationAction::Mute,
-                members.clone(), now + 100
+                "g",
+                "c2",
+                "alice",
+                "carol",
+                ModerationAction::Mute,
+                members.clone(),
+                now + 100,
             )
             .expect("begin");
         ledger
             .begin_request(
-                "g", "c3", "alice", "dave", ModerationAction::Mute,
-                members.clone(), now + 200
+                "g",
+                "c3",
+                "alice",
+                "dave",
+                ModerationAction::Mute,
+                members.clone(),
+                now + 200,
             )
             .expect("begin");
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "c4", "alice", "erin", ModerationAction::Mute,
-                    members.clone(), now + 300
+                    "g",
+                    "c4",
+                    "alice",
+                    "erin",
+                    ModerationAction::Mute,
+                    members.clone(),
+                    now + 300
                 )
                 .expect("begin"),
             Some(ModerationDenial::DailyLimit)
@@ -654,8 +675,13 @@ mod tests {
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "c5", "alice", "erin", ModerationAction::Mute,
-                    vec!["alice".into(), "bob".into()], now + 400
+                    "g",
+                    "c5",
+                    "alice",
+                    "erin",
+                    ModerationAction::Mute,
+                    vec!["alice".into(), "bob".into()],
+                    now + 400
                 )
                 .expect("begin"),
             Some(ModerationDenial::GroupTooSmall)
@@ -669,7 +695,13 @@ mod tests {
         let now = 10 * DAY_MS;
         ledger
             .begin_request(
-                "g", "c1", "alice", "bob", ModerationAction::Mute, members.clone(), now,
+                "g",
+                "c1",
+                "alice",
+                "bob",
+                ModerationAction::Mute,
+                members.clone(),
+                now,
             )
             .expect("begin");
         ledger
@@ -678,8 +710,13 @@ mod tests {
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "c2", "alice", "carol", ModerationAction::Mute,
-                    members.clone(), now + 200
+                    "g",
+                    "c2",
+                    "alice",
+                    "carol",
+                    ModerationAction::Mute,
+                    members.clone(),
+                    now + 200
                 )
                 .expect("begin"),
             Some(ModerationDenial::InitiatorCooldown {
@@ -688,8 +725,13 @@ mod tests {
         );
         assert!(ledger
             .begin_request(
-                "g", "c3", "alice", "carol", ModerationAction::Mute,
-                members, now + 100 + FAILED_REQUEST_COOLDOWN_MS + 1
+                "g",
+                "c3",
+                "alice",
+                "carol",
+                ModerationAction::Mute,
+                members,
+                now + 100 + FAILED_REQUEST_COOLDOWN_MS + 1
             )
             .expect("begin")
             .is_none());
@@ -702,20 +744,28 @@ mod tests {
         let now = 10 * DAY_MS;
         assert!(ledger
             .begin_request(
-                "g", "r1", "alice", "bob", ModerationAction::Remove, members.clone(), now
+                "g",
+                "r1",
+                "alice",
+                "bob",
+                ModerationAction::Remove,
+                members.clone(),
+                now
             )
             .expect("begin")
             .is_none());
         ledger.finish_case("r1", "passed", now).expect("finish");
-        assert_eq!(
-            ledger.prior_removals("g", "bob").expect("count"),
-            1
-        );
+        assert_eq!(ledger.prior_removals("g", "bob").expect("count"), 1);
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "r2", "alice", "carol", ModerationAction::Remove,
-                    members.clone(), now + 100
+                    "g",
+                    "r2",
+                    "alice",
+                    "carol",
+                    ModerationAction::Remove,
+                    members.clone(),
+                    now + 100
                 )
                 .expect("begin"),
             Some(ModerationDenial::DailyLimit)
@@ -723,8 +773,13 @@ mod tests {
         assert_eq!(
             ledger
                 .begin_request(
-                    "g", "r3", "carol", "bob", ModerationAction::Remove,
-                    members.clone(), now + 100
+                    "g",
+                    "r3",
+                    "carol",
+                    "bob",
+                    ModerationAction::Remove,
+                    members.clone(),
+                    now + 100
                 )
                 .expect("begin"),
             Some(ModerationDenial::TargetCooldown {
@@ -733,8 +788,13 @@ mod tests {
         );
         assert!(ledger
             .begin_request(
-                "g", "r4", "alice", "carol", ModerationAction::Remove,
-                members, now + DAY_MS + 1
+                "g",
+                "r4",
+                "alice",
+                "carol",
+                ModerationAction::Remove,
+                members,
+                now + DAY_MS + 1
             )
             .expect("begin")
             .is_none());
