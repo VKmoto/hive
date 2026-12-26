@@ -167,6 +167,10 @@ class ChatsState(
     }
 
     fun clearGroupHistory(chatId: String): Boolean = try {
+        // После добровольного выхода очистка истории завершает удаление
+        // локальной записи группы: иначе пустое имя навсегда осталось бы
+        // в списке из-за credentials в GroupVault.
+        if (leftBySelf(chatId)) groupVault?.remove(chatId)
         storage.clearChat(chatId)
         refresh()
         true

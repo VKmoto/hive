@@ -56,7 +56,7 @@
     <string name="open_group_tap_hint">Saved group · tap to open</string>
     <string name="chats_clear_history">Clear history</string>
     <string name="chats_clear_history_confirm_title">Clear chat history?</string>
-    <string name="chats_clear_history_confirm_message">Local history of this chat will be deleted. Other chats are unchanged.</string>
+    <string name="chats_clear_history_confirm_message">Local history of this chat will be deleted. If you have already left the group, its saved name will disappear too. Other chats are unchanged.</string>
     <string name="chats_delete_left_group">Remove group from list</string>
     <string name="chats_delete_left_group_confirm_title">Remove left group?</string>
     <string name="chats_delete_left_group_confirm_message">The saved title and local history of this group will be removed from this device. You are no longer a member.</string>
