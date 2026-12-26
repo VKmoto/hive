@@ -459,7 +459,9 @@ Infinix X6837 A; копия для второго телефона лежит в
   очистка), иначе ledger возвращает ошибку; срок активного мьюта не может быть
   сокращён подписанным Unmute. Android `proposeModeration` также запрещает
   замьюченному/забаненному инициировать новые запросы. Коммит `6b8a225`,
-  Rust core CI `51976597240` success; Android для этого коммита ещё не проверен.
+  CI `51976597240` completed success — Rust core/relay, supply chain, Relay
+  Docker image, wreq JNI all ABI, Android debug и signed release. Device
+  acceptance по-прежнему не выполнялась.
 
 ### Этап 7: автоматическая эмиссия Mute/Ban после passed
 - Ledger: `ModerationPassedDecision {case_id,target,action,mechanism,
