@@ -435,7 +435,7 @@ impl ModerationLedger {
         if voter.is_empty() {
             return Err(ModerationError::InvalidState("empty voter".into()));
         }
-        let mut conn = self.lock()?;
+        let conn = self.lock()?;
         let row = conn
             .query_row(
                 "SELECT target, action, mechanism, member_count, created_at, status, judges
