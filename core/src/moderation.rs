@@ -803,8 +803,8 @@ impl ModerationLedger {
             } else {
                 ModerationAction::Remove
             };
-            let timeout = moderation_timeout_ms(ModerationMechanism::Majority, action)
-                .unwrap_or_default();
+            let timeout =
+                moderation_timeout_ms(ModerationMechanism::Majority, action).unwrap_or_default();
             let deadline = (created_at.max(0) as u64)
                 .saturating_add(timeout.saturating_mul(1 + extended as u64));
             if now_ms > deadline {
@@ -1682,6 +1682,47 @@ mod tests {
                 .restriction("g", "bob", now + 61)
                 .expect("restriction"),
             ModerationRestriction::None
+        );
+    }
+
+    #[test]
+    fn majority_expires_and_judge_timeout_extends_once() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "m-exp", "alice", "bob", ModerationAction::Mute,
+                members5(), now
+            )
+            .expect("majority begin");
+        assert_eq!(
+            ledger.expire_overdue(now + VOTE_MUTE_TIMEOUT_MS + 1).expect("expire"),
+            1
+        );
+        let members8: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        ledger
+            .begin_request(
+                "g", "j-exp", "a", "b", ModerationAction::Mute, members8, now,
+            )
+            .expect("judge begin");
+        assert_eq!(
+            ledger
+                .extend_judge_timeout("j-exp", now + JUDGE_MUTE_TIMEOUT_MS)
+                .expect("extend"),
+            Some(now + 2 * JUDGE_MUTE_TIMEOUT_MS)
+        );
+        assert_eq!(
+            ledger
+                .extend_judge_timeout("j-exp", now + 2 * JUDGE_MUTE_TIMEOUT_MS + 1)
+                .expect("second extend"),
+            None
+        );
+        assert_eq!(
+            ledger.expire_overdue(now + 10 * DAY_MS).expect("judges not expired"),
+            0
         );
     }
 }
