@@ -362,7 +362,7 @@ Infinix X6837 A; копия для второго телефона лежит в
   wreq JNI all ABI, Android debug и signed release. На устройстве
   модерационные события/ограничения ещё НЕ проверялись.
 
-### Этап 7: UI-статус и enforcement модерации в Android (CI в процессе)
+### Этап 7: UI-статус и enforcement модерации в Android
 - Ledger: `muted_until` / `banned_until` возвращают активный until.
   ChatState хранит `selfMutedUntilSec/selfBannedUntilSec`, обновляет их
   раз в секунду и после `apply_event`.
@@ -373,7 +373,6 @@ Infinix X6837 A; копия для второго телефона лежит в
   очередь и не уходят из уже стоящей очереди при активном ограничении.
   `sendReaction` также блокируется. DM и capability‑брокер пока вне этого
   пути.
-- Коммит `5bc49a6`: Rust core fmt+clippy+tests успешен; полный CI
-  `51948792646` на момент записи ещё выполнял wreq JNI all ABI и Android
-  debug/release. Успешность Android‑компиляции этой партии ещё НЕ подтверждена;
-  device‑проверка не выполнялась.
+- Коммит `5bc49a6`: полный CI `51948792646` success — Rust core/relay,
+  supply chain, Relay Docker image, wreq JNI all ABI, Android debug и signed
+  release. Device‑проверка не выполнялась (телефон отключён).
