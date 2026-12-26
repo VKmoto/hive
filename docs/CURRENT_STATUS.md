@@ -400,5 +400,7 @@ Infinix X6837 A; копия для второго телефона лежит в
   «За» и «Против». После closed исхода дело исчезает из списка.
 - Первый Android-прогон `d0278f2` упал: UI‑блок случайно вставлен в
   `ReactionChips` (`state` не в области видимости). Исправление `347fcb3`
-  переносит блок в `MembershipPanel`. Rust core на `d0278f2` успешен;
-  Android CI для `347fcb3` на момент записи ещё выполнялся.
+  переносит блок в `MembershipPanel`. CI `51957993849` для `347fcb3`
+  completed success: Rust core/relay, supply chain, Relay Docker image,
+  wreq JNI all ABI, Android debug и signed release. На устройстве UI
+  голосования ещё не проверялся.
