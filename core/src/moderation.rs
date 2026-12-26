@@ -1691,12 +1691,19 @@ mod tests {
         let now = 10 * DAY_MS;
         ledger
             .begin_request(
-                "g", "m-exp", "alice", "bob", ModerationAction::Mute,
-                members5(), now
+                "g",
+                "m-exp",
+                "alice",
+                "bob",
+                ModerationAction::Mute,
+                members5(),
+                now,
             )
             .expect("majority begin");
         assert_eq!(
-            ledger.expire_overdue(now + VOTE_MUTE_TIMEOUT_MS + 1).expect("expire"),
+            ledger
+                .expire_overdue(now + VOTE_MUTE_TIMEOUT_MS + 1)
+                .expect("expire"),
             1
         );
         let members8: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h"]
@@ -1705,7 +1712,13 @@ mod tests {
             .collect();
         ledger
             .begin_request(
-                "g", "j-exp", "a", "b", ModerationAction::Mute, members8, now,
+                "g",
+                "j-exp",
+                "a",
+                "b",
+                ModerationAction::Mute,
+                members8,
+                now,
             )
             .expect("judge begin");
         assert_eq!(
@@ -1721,7 +1734,9 @@ mod tests {
             None
         );
         assert_eq!(
-            ledger.expire_overdue(now + 10 * DAY_MS).expect("judges not expired"),
+            ledger
+                .expire_overdue(now + 10 * DAY_MS)
+                .expect("judges not expired"),
             0
         );
     }
