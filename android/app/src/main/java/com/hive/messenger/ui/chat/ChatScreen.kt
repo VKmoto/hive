@@ -1214,6 +1214,7 @@ class ChatState(
      *  (ECDH невозможен) или ошибке. DM **никогда** не отправляется
      *  открытым текстом. */
     fun sendDm(peer: String, payload: ByteArray): Boolean {
+        if (!isAllowedToSend()) return false
         if (payload.isEmpty()) return false
         val message = try {
             buildDirectMessage(nextMessageId(), selfDmAddress, peer, payload)

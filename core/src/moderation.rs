@@ -259,6 +259,16 @@ pub enum ModerationRestriction {
     Banned { until_ms: u64 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ModerationCapability {
+    Read,
+    SendMessage,
+    SendMedia,
+    React,
+    DirectMessage,
+    PluginAction,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ModerationTally {
     pub approvals: u32,
@@ -659,6 +669,21 @@ impl ModerationLedger {
         now_ms: u64,
     ) -> Result<bool, ModerationError> {
         Ok(self.restriction(group_id, target, now_ms)? == ModerationRestriction::None)
+    }
+
+    /// Единый gate для Android/плагинов: чтение всегда, действия — только
+    /// при отсутствии активного мьюта или бана в этой группе.
+    pub fn allows_capability(
+        &self,
+        group_id: &str,
+        target: &str,
+        capability: ModerationCapability,
+        now_ms: u64,
+    ) -> Result<bool, ModerationError> {
+        if capability == ModerationCapability::Read {
+            return Ok(true);
+        }
+        self.can_send(group_id, target, now_ms)
     }
 
     pub fn muted_until(
