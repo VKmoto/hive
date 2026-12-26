@@ -437,3 +437,20 @@ Infinix X6837 A; копия для второго телефона лежит в
   chain, Relay Docker image, wreq JNI all ABI, Android debug и signed release.
 - На устройстве не проверялось. Capability‑брокер для плагинов остаётся
   отдельным пробелом; device‑приёмка не выполнена.
+
+### Этап 7: capability gate и блокировка DM
+- Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
+  React, DirectMessage, PluginAction }` и `allows_capability(group,target,
+  capability,now)`. Read разрешён всегда; остальные capability разрешены
+  только при отсутствии активного мьюта/бана (делегирует can_send).
+- Android `sendDm` проверяет isAllowedToSend() до шифрования/outbox — DM не
+  отправляется при активном ограничении. sendReaction и очередь уже были
+  закрыты ранее.
+- Тест в restrictions: при мьюте Read=true, SendMessage/SendMedia/React/
+  DirectMessage/PluginAction=false.
+- Коммиты `2baf9cb`, `9beffe4`, `457e6f3`. CI `51970262857` completed
+  success — Rust core/relay, supply chain, Relay Docker image, wreq JNI all
+  ABI, Android debug и signed release. На устройстве не проверялось.
+- В проекте отсутствует полноценный plugin host/рантайм: PluginAction
+  представлен только авторитетным ledger API-gate, который будущий хост
+  обязан вызывать. Это ограничение реализации, а не device-проверка.
