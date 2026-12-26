@@ -878,7 +878,10 @@ impl ModerationLedger {
         let deadline =
             (row.4.max(0) as u64).saturating_add(timeout.saturating_mul(1 + row.6 as u64));
         if now_ms < deadline {
-            eprintln!("replace debug: early now={} deadline={} ext={}", now_ms, deadline, row.6);
+            eprintln!(
+                "replace debug: early now={} deadline={} ext={}",
+                now_ms, deadline, row.6
+            );
             return Ok(None);
         }
         let mut judges: Vec<String> = row
