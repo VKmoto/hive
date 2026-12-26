@@ -149,6 +149,10 @@ import com.hive.messenger.core.ModerationRequestPayload
 import com.hive.messenger.core.encodeModerationRequestPayload
 import com.hive.messenger.core.ModerationVotePayload
 import com.hive.messenger.core.encodeModerationVotePayload
+import com.hive.messenger.core.ModerationMutePayload
+import com.hive.messenger.core.ModerationBanPayload
+import com.hive.messenger.core.encodeModerationMutePayload
+import com.hive.messenger.core.encodeModerationBanPayload
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.SenderKeyDistributionInput
 import com.hive.messenger.core.SenderMessageContext
@@ -1069,6 +1073,7 @@ class ChatState(
                 ?.bannedUntil(chatId, selfPeerId, now)?.toLong()
             moderationCaseIds = moderationLedger
                 ?.openCaseIds(chatId, now).orEmpty()
+            emitPendingModerationDecisions()
         } catch (_: Exception) {
             // При ошибке хранилища доступ не ослабляем: fail-closed ниже.
         }
@@ -2444,6 +2449,54 @@ class ChatState(
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun emitPendingModerationDecisions() {
+        val ledger = moderationLedger ?: return
+        val now = System.currentTimeMillis().toULong()
+        val pending = try {
+            ledger.pendingPassedDecisions(chatId, now)
+        } catch (_: Exception) {
+            return
+        }
+        for (decision in pending) {
+            val kind: DagEventKind
+            val payload: ByteArray = try {
+                if (decision.action == ModerationAction.MUTE) {
+                    kind = DagEventKind.MUTE
+                    encodeModerationMutePayload(
+                        ModerationMutePayload(
+                            caseId = decision.caseId,
+                            target = decision.target,
+                            untilMs = decision.untilMs,
+                            decidedBy = decision.mechanism,
+                            reason = decision.reason,
+                        )
+                    )
+                } else {
+                    kind = DagEventKind.BAN
+                    encodeModerationBanPayload(
+                        ModerationBanPayload(
+                            caseId = decision.caseId,
+                            target = decision.target,
+                            untilMs = decision.untilMs,
+                            decidedBy = decision.mechanism,
+                            reason = decision.reason,
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+                continue
+            }
+            val event = appendDagEvent(kind, payload, emptyList()) ?: continue
+            try {
+                ledger.applyEvent(event, members.value, now)
+                ledger.markDecisionEmitted(decision.caseId, now)
+                sendDagSync(chatId, listOf(event.eventId))
+            } catch (_: Exception) {
+                continue
+            }
         }
     }
 

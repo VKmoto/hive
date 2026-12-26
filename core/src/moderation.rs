@@ -269,6 +269,16 @@ pub enum ModerationCapability {
     PluginAction,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ModerationPassedDecision {
+    pub case_id: String,
+    pub target: String,
+    pub action: ModerationAction,
+    pub mechanism: ModerationMechanism,
+    pub until_ms: u64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ModerationTally {
     pub approvals: u32,
@@ -318,6 +328,10 @@ impl ModerationLedger {
             CREATE TABLE IF NOT EXISTS moderation_applied_events (
                 event_id TEXT PRIMARY KEY,
                 applied_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS moderation_decision_emitted (
+                case_id TEXT PRIMARY KEY,
+                emitted_at INTEGER NOT NULL
             );",
         )?;
         let has_judges: i64 = conn.query_row(
@@ -983,6 +997,104 @@ impl ModerationLedger {
         )?;
         transaction.commit()?;
         Ok(true)
+    }
+
+    /// Параметры подписанных Mute/Ban для passed-дел, ещё не превращённых
+    /// Android-слоем в DAG-события.
+    pub fn pending_passed_decisions(
+        &self,
+        group_id: &str,
+        now_ms: u64,
+    ) -> Result<Vec<ModerationPassedDecision>, ModerationError> {
+        let conn = self.lock()?;
+        let mut statement = conn.prepare(
+            "SELECT c.case_id, c.target, c.action, c.mechanism
+             FROM moderation_cases c
+             LEFT JOIN moderation_decision_emitted e ON e.case_id = c.case_id
+             WHERE c.group_id = ?1 AND c.status = 'passed' AND e.case_id IS NULL
+             ORDER BY c.decided_at",
+        )?;
+        let rows = statement.query_map(params![group_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (case_id, target, action, mechanism) = row?;
+            let (action, mechanism) = if action == "mute" {
+                (
+                    ModerationAction::Mute,
+                    if mechanism == "majority" {
+                        ModerationMechanism::Majority
+                    } else {
+                        ModerationMechanism::ThreeJudges
+                    },
+                )
+            } else {
+                (
+                    ModerationAction::Remove,
+                    if mechanism == "majority" {
+                        ModerationMechanism::Majority
+                    } else {
+                        ModerationMechanism::ThreeJudges
+                    },
+                )
+            };
+            let until_ms = match action {
+                ModerationAction::Mute => {
+                    let current = conn
+                        .query_row(
+                            "SELECT until_ms FROM moderation_sanctions
+                             WHERE group_id = ?1 AND target = ?2 AND action = 'mute'
+                               AND until_ms > ?3",
+                            params![group_id, target, now_ms as i64],
+                            |row| row.get::<_, i64>(0),
+                        )
+                        .optional()?
+                        .map(|until| until.max(0) as u64)
+                        .unwrap_or(now_ms);
+                    stacked_mute_until(now_ms, current)
+                }
+                ModerationAction::Remove => {
+                    let passed: i64 = conn.query_row(
+                        "SELECT COUNT(*) FROM moderation_cases
+                         WHERE group_id = ?1 AND target = ?2 AND action = 'remove'
+                           AND status = 'passed'",
+                        params![group_id, target],
+                        |row| row.get(0),
+                    )?;
+                    let prior = (passed.max(0) as u64).saturating_sub(1);
+                    now_ms.saturating_add(removal_ban_duration_ms(prior as u32))
+                }
+            };
+            result.push(ModerationPassedDecision {
+                case_id,
+                target,
+                action,
+                mechanism,
+                until_ms,
+                reason: "moderation decision".into(),
+            });
+        }
+        Ok(result)
+    }
+
+    pub fn mark_decision_emitted(
+        &self,
+        case_id: &str,
+        now_ms: u64,
+    ) -> Result<(), ModerationError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO moderation_decision_emitted (case_id, emitted_at)
+             VALUES (?1, ?2)",
+            params![case_id, now_ms as i64],
+        )?;
+        Ok(())
     }
 
     /// Применяет подписанное событие DAG (подпись проверяет вызывающий слой).
