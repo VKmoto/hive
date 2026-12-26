@@ -67,6 +67,7 @@
     <string name="settings_display_name_hint">A signed label for participants. Not a unique login and not a replacement for the key.</string>
     <string name="settings_display_name_save">Save name</string>
     <string name="settings_display_name_saved">Name saved</string>
+    <string name="message_write_dm_author">Message privately</string>
     <string name="open_groups_button">Open groups</string>
     <string name="open_groups_empty_title">No groups yet</string>
     <string name="open_groups_empty_description">Create a group or join one by QR code.</string>

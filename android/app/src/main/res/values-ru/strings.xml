@@ -67,6 +67,7 @@
     <string name="settings_display_name_hint">Подписанная метка для участников. Не уникальный логин и не заменяет ключ.</string>
     <string name="settings_display_name_save">Сохранить имя</string>
     <string name="settings_display_name_saved">Имя сохранено</string>
+    <string name="message_write_dm_author">Написать в личку</string>
     <string name="open_groups_button">Открыть группы</string>
     <string name="open_groups_empty_title">Групп пока нет</string>
     <string name="open_groups_empty_description">Создайте группу или присоединитесь по QR-коду.</string>

@@ -2946,6 +2946,16 @@ fun ChatScreen(
             val selected = messages.firstOrNull { it.id == messageId }
             val isOutgoing = selected?.direction == Direction.OUT
             val canCopy = selected?.messageType == MessageType.TEXT
+            val dmAddress = selected?.takeIf {
+                it.direction == Direction.IN &&
+                    it.messageType in setOf(
+                        MessageType.TEXT,
+                        MessageType.VOICE,
+                        MessageType.PHOTO,
+                        MessageType.FILE,
+                        MessageType.SHORT_VIDEO,
+                    )
+            }?.let { state.dmAddressForMember(it.sender) }
             ReactionPickerDialog(
                 isOutgoing = isOutgoing,
                 canCopy = canCopy,
@@ -2971,6 +2981,12 @@ fun ChatScreen(
                     }
                 } else {
                     null
+                },
+                onMessageAuthor = dmAddress?.let { address ->
+                    {
+                        reactionTargetId = null
+                        onOpenDm(address)
+                    }
                 },
                 onDismiss = { reactionTargetId = null },
             )
@@ -3159,6 +3175,7 @@ private fun ReactionPickerDialog(
     onReaction: (String) -> Unit,
     onCopy: () -> Unit,
     onViewed: (() -> Unit)?,
+    onMessageAuthor: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -3205,7 +3222,7 @@ private fun ReactionPickerDialog(
                     )
                 }
                 // Посмотрели (только для исходящих).
-                if (onViewed != null) {
+        if (onViewed != null) {
                     Text(
                         text = stringResource(R.string.reaction_viewed),
                         style = MaterialTheme.typography.bodyMedium,
@@ -3366,6 +3383,19 @@ private fun MembershipPanel(state: ChatState, onOpenDm: (String) -> Unit) {
                 text = stringResource(R.string.membership_pending_title),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (onMessageAuthor != null) {
+            Text(
+                text = stringResource(R.string.message_write_dm_author),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .combinedClickable(
+                        onClick = onMessageAuthor,
+                        onLongClick = {},
+                    )
+                    .padding(vertical = 4.dp),
             )
         }
         for (proposal in proposals) {
