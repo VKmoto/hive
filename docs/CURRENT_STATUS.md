@@ -117,3 +117,34 @@ Infinix X6837 A; копия для второго телефона лежит в
   удаляется без последующих put/fetch. Relay job на `560b0f4` успешен.
   Отчёт/событие relay отправителю об истечении конкретного блоба ещё не
   реализованы (клиент использует локальный 72ч таймер outbox).
+
+## Production-приёмка этапа 6 на Infinix (2026-12-26)
+- Production relay обновлён образом из зелёного CI `ac51bf5`,
+  sha256:d306b051e6f80c3149d8943715e06148aa9bfc6bbff1d13d2ec0d9e6dd2d46bf.
+  Перед обновлением сохранён compose `/home/deploy/backups/roy-mailbox-20261226T063137Z`,
+  старое image помечено `roy-relay:pre-mailbox`. Добавлен volume
+  `/home/deploy/apps/roy/mailbox:/data/mailbox` (UID10001, mode700).
+  Контейнер `running`, restarts=0.
+- Публичный TLS/WSS two-client probe: AUTH_OK publisher/subscriber,
+  PUBLISHED_OK delivered=1, RECEIVED_OK bytes=35.
+- Свежий APK `ac51bf5` установлен fresh-install на Infinix
+  (192.168.1.105:37979 на момент приёмки), разрешения выданы. В логах:
+  TLS/WebSocket established -> auth -> authenticated -> subscription
+  acknowledged -> `publish acknowledged; mailbox accepted`.
+- В одночленной тестовой группе MailboxLive отправлен TEXT 3534 Б, когда
+  внешний Node-подписчик был выключен. Relay сохранил блоб; поздний Node
+  subscriber получил сохранённое сообщение.
+- После force-stop и повторного открытия группы relay воспроизвёл DAG_SYNC
+  4801 Б и TEXT 3534 Б; Android записал `message received bytes=4801`,
+  `message received bytes=3534`, `own echo ignored`; текст в истории остался
+  в одном экземпляре.
+- PHOTO 1 286 949 Б отправлен через prod WSS chunked (11 chunks). Relay
+  сохранил 10×120052 + 1×87001 Б непрозрачных данных. После reconnect
+  Android получил 11 `chunk received`, собрал `message received
+  bytes=1286949`, own echo ignored; фото в истории одно.
+- Тестовые blobs после проверки удалены, mailbox снова пуст.
+- НЕ проверено: реальный end-to-end DELIVERY_ACK и переход
+  `handed_to_mailbox` у отправителя. Созданная на одном телефоне группа
+  содержит только создателя, поэтому `awaitingAck=false`; для проверки нужен
+  второй участник/телефон. Остаток этапа 6 (relay expiry report, репликация,
+  courier) отложен по решению пользователя; далее — имена участников.
