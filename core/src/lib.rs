@@ -94,8 +94,8 @@ pub use moderation::{
     ModerationAction, ModerationBanPayload, ModerationCapability, ModerationDecisionRule,
     ModerationDenial, ModerationError, ModerationLedger, ModerationMechanism,
     ModerationMutePayload, ModerationPassedDecision, ModerationRequestPayload,
-    ModerationRestriction, ModerationTally,
-    ModerationUnmutePayload, ModerationVoteOutcome, ModerationVotePayload,
+    ModerationRestriction, ModerationTally, ModerationUnmutePayload, ModerationVoteOutcome,
+    ModerationVotePayload,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use post_quantum::{

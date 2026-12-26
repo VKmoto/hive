@@ -1083,11 +1083,7 @@ impl ModerationLedger {
         Ok(result)
     }
 
-    pub fn mark_decision_emitted(
-        &self,
-        case_id: &str,
-        now_ms: u64,
-    ) -> Result<(), ModerationError> {
+    pub fn mark_decision_emitted(&self, case_id: &str, now_ms: u64) -> Result<(), ModerationError> {
         let conn = self.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO moderation_decision_emitted (case_id, emitted_at)
