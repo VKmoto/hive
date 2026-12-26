@@ -144,6 +144,9 @@ import com.hive.messenger.core.DagEventKind
 import com.hive.messenger.core.DagManifest
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.ModerationLedger
+import com.hive.messenger.core.ModerationAction
+import com.hive.messenger.core.ModerationRequestPayload
+import com.hive.messenger.core.encodeModerationRequestPayload
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.SenderKeyDistributionInput
 import com.hive.messenger.core.SenderMessageContext
@@ -2369,6 +2372,45 @@ class ChatState(
         return true
     }
 
+    /** Создаёт подписанный запрос модерации §25 и рассылает его в DAG. */
+    fun proposeModeration(action: ModerationAction, targetPeerId: String): Boolean {
+        val ledger = moderationLedger ?: return false
+        if (selfPeerId !in members.value || targetPeerId == selfPeerId) return false
+        val caseId = "mod-${nextMessageId()}"
+        val salt = ByteArray(16)
+        java.security.SecureRandom().nextBytes(salt)
+        val payload = try {
+            encodeModerationRequestPayload(
+                ModerationRequestPayload(
+                    caseId = caseId,
+                    target = targetPeerId,
+                    action = action,
+                    reason = "user report",
+                    salt = salt,
+                )
+            )
+        } catch (_: Exception) {
+            return false
+        }
+        val event = appendDagEvent(
+            DagEventKind.MODERATION_REQUEST,
+            payload,
+            emptyList(),
+        ) ?: return false
+        return try {
+            ledger.applyEvent(
+                event,
+                members.value,
+                System.currentTimeMillis().toULong(),
+            )
+            refreshModerationStatus()
+            sendDagSync(chatId, listOf(event.eventId))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Явный подписанный голос действующего участника по предложению.
      *  Повторный голос отклоняется до создания события. */
     fun voteMembership(proposalId: String, approve: Boolean): Boolean {
@@ -3577,6 +3619,32 @@ private fun MembershipPanel(state: ChatState, onOpenDm: (String) -> Unit) {
                                 state.memberLabel(member),
                             )
                         )
+                    }
+                    if (members.size >= 5) {
+                        TextButton(
+                            onClick = {
+                                state.proposeModeration(ModerationAction.MUTE, member)
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.moderation_mute_member,
+                                    state.memberLabel(member),
+                                )
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                state.proposeModeration(ModerationAction.REMOVE, member)
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.moderation_remove_member_action,
+                                    state.memberLabel(member),
+                                )
+                            )
+                        }
                     }
                 }
                 item {
