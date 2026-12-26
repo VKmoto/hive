@@ -454,3 +454,20 @@ Infinix X6837 A; копия для второго телефона лежит в
 - В проекте отсутствует полноценный plugin host/рантайм: PluginAction
   представлен только авторитетным ledger API-gate, который будущий хост
   обязан вызывать. Это ограничение реализации, а не device-проверка.
+
+### Этап 7: автоматическая эмиссия Mute/Ban после passed
+- Ledger: `ModerationPassedDecision {case_id,target,action,mechanism,
+  until_ms,reason}` и таблица `moderation_decision_emitted`.
+  `pending_passed_decisions(group,now)` возвращает passed-дела без emitted;
+  для Mute срок считается через stacked_mute_until, для Remove — по числу
+  предыдущих passed-удалений (текущее вычитается).
+  `mark_decision_emitted(case_id,now)` фиксирует выдачу.
+- Android `emitPendingModerationDecisions` создаёт подписанные
+  Mute/Ban payload, appendDagEvent, apply_event, mark emitted, DAG sync;
+  вызывается из секундного тика и после голосования.
+- Тест `passed_decision_is_emitted_once_with_stacked_mute_duration`:
+  4 одобрения → passed → pending Mute с until=now+1h → после mark список пуст.
+- Коммиты: `0795db6`,`8d282c7`; CI `51972924744` полностью success
+  (Rust core/relay, supply chain, Relay Docker, wreq JNI, Android debug и
+  signed release). Тест `c0a9f57` добавлен после этого прогона; его CI
+  результат на момент записи ещё не проверен. На устройстве не проверялось.
