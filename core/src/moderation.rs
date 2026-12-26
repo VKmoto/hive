@@ -304,7 +304,8 @@ impl ModerationLedger {
                 status TEXT NOT NULL DEFAULT 'open',
                 decided_at INTEGER,
                 judges TEXT NOT NULL DEFAULT '',
-                extended INTEGER NOT NULL DEFAULT 0
+                extended INTEGER NOT NULL DEFAULT 0,
+                request_salt BLOB NOT NULL DEFAULT X''
             );
             CREATE INDEX IF NOT EXISTS idx_moderation_group_created
                 ON moderation_cases (group_id, created_at);
@@ -364,6 +365,17 @@ impl ModerationLedger {
         if has_extended == 0 {
             conn.execute(
                 "ALTER TABLE moderation_cases ADD COLUMN extended INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        let has_request_salt: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('moderation_cases') WHERE name = 'request_salt'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_request_salt == 0 {
+            conn.execute(
+                "ALTER TABLE moderation_cases ADD COLUMN request_salt BLOB NOT NULL DEFAULT X''",
                 [],
             )?;
         }
@@ -949,6 +961,105 @@ impl ModerationLedger {
     }
 
     /// После второго истечения срока суд трёх переходит к обычному голосованию.
+    pub fn record_request_salt(
+        &self,
+        case_id: &str,
+        salt: Vec<u8>,
+    ) -> Result<(), ModerationError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE moderation_cases SET request_salt = ?1 WHERE case_id = ?2",
+            params![salt, case_id],
+        )?;
+        Ok(())
+    }
+
+    /// При неявке судьи на первом deadline заменяет первого не голосовавшего
+    /// судью следующим детерминированным кандидатом и продлевает срок один раз.
+    pub fn replace_absent_judge(
+        &self,
+        case_id: &str,
+        active_members: Vec<String>,
+        now_ms: u64,
+    ) -> Result<Option<String>, ModerationError> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT mechanism, status, initiator, target, created_at, action,
+                        extended, judges, request_salt
+                 FROM moderation_cases WHERE case_id = ?1",
+                params![case_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, Vec<u8>>(8)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
+        if row.0 != "three_judges" || row.1 != "open" || row.6 != 0 || row.8.is_empty() {
+            return Ok(None);
+        }
+        let action = if row.5 == "mute" {
+            ModerationAction::Mute
+        } else {
+            ModerationAction::Remove
+        };
+        let timeout = moderation_timeout_ms(ModerationMechanism::ThreeJudges, action)
+            .ok_or_else(|| ModerationError::InvalidState("no judge timeout".into()))?;
+        if now_ms < (row.4.max(0) as u64).saturating_add(timeout) {
+            return Ok(None);
+        }
+        let mut judges: Vec<String> = row
+            .7
+            .split(',')
+            .filter(|judge| !judge.is_empty())
+            .map(str::to_string)
+            .collect();
+        let voters: Vec<String> = {
+            let mut statement = conn.prepare(
+                "SELECT voter FROM moderation_votes WHERE case_id = ?1",
+            )?;
+            let rows = statement.query_map(params![case_id], |row| row.get::<_, String>(0))?;
+            let mut voters = Vec::new();
+            for voter in rows {
+                voters.push(voter?);
+            }
+            voters
+        };
+        let Some(index) = judges.iter().position(|judge| !voters.contains(judge)) else {
+            return Ok(None);
+        };
+        let replacement = select_three_judges(
+            active_members,
+            row.2,
+            row.3,
+            case_id.to_string(),
+            row.8,
+            judges.clone(),
+        )
+        .into_iter()
+        .next();
+        let Some(replacement) = replacement else {
+            return Ok(None);
+        };
+        judges[index] = replacement.clone();
+        conn.execute(
+            "UPDATE moderation_cases SET judges = ?1, extended = 1 WHERE case_id = ?2",
+            params![judges.join(","), case_id],
+        )?;
+        Ok(Some(replacement))
+    }
+
+    /// После второго истечения срока суд трёх переходит к обычному голосованию.
     pub fn fallback_to_majority(
         &self,
         case_id: &str,
@@ -1146,6 +1257,7 @@ impl ModerationLedger {
                         "request denied: {denial:?}"
                     )));
                 }
+                self.record_request_salt(&case_id, payload.salt.clone())?;
                 if moderation_mechanism(active_members.len() as u32)
                     == ModerationMechanism::ThreeJudges
                 {
