@@ -1,10 +1,10 @@
 //! Авторитетные правила модерации §25: чистые функции без состояния.
 
+use crate::dag::{DagEvent, DagEventKind};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
-use crate::dag::{DagEvent, DagEventKind};
 
 pub const MUTE_DURATION_MS: u64 = 60 * 60 * 1000;
 pub const MUTE_STACK_CAP_MS: u64 = 24 * 60 * 60 * 1000;
@@ -795,13 +795,8 @@ impl ModerationLedger {
         decided_by: ModerationMechanism,
     ) -> Result<(), ModerationError> {
         let conn = self.lock()?;
-        let (status, stored_target, stored_action, mechanism): (
-            String,
-            String,
-            String,
-            String,
-        ) = conn
-            .query_row(
+        let (status, stored_target, stored_action, mechanism): (String, String, String, String) =
+            conn.query_row(
                 "SELECT status, target, action, mechanism FROM moderation_cases WHERE case_id = ?1",
                 params![case_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
@@ -1426,12 +1421,7 @@ mod tests {
         );
     }
 
-    fn moderation_event(
-        id: &str,
-        kind: DagEventKind,
-        author: &str,
-        payload: Vec<u8>,
-    ) -> DagEvent {
+    fn moderation_event(id: &str, kind: DagEventKind, author: &str, payload: Vec<u8>) -> DagEvent {
         DagEvent {
             event_id: id.into(),
             group_id: "g".into(),
@@ -1494,9 +1484,13 @@ mod tests {
                 reason: "spam".into(),
             }),
         );
-        assert!(ledger.apply_event(&mute, members.clone(), now + 50).expect("mute event"));
+        assert!(ledger
+            .apply_event(&mute, members.clone(), now + 50)
+            .expect("mute event"));
         assert_eq!(
-            ledger.restriction("g", "bob", now + 51).expect("restriction"),
+            ledger
+                .restriction("g", "bob", now + 51)
+                .expect("restriction"),
             ModerationRestriction::Muted {
                 until_ms: now + 2 * MUTE_DURATION_MS
             }
@@ -1510,9 +1504,13 @@ mod tests {
                 reason: "appeal".into(),
             }),
         );
-        assert!(ledger.apply_event(&unmute, members, now + 60).expect("unmute event"));
+        assert!(ledger
+            .apply_event(&unmute, members, now + 60)
+            .expect("unmute event"));
         assert_eq!(
-            ledger.restriction("g", "bob", now + 61).expect("restriction"),
+            ledger
+                .restriction("g", "bob", now + 61)
+                .expect("restriction"),
             ModerationRestriction::None
         );
     }
