@@ -2237,4 +2237,48 @@ mod tests {
             .expect("second pending")
             .is_empty());
     }
+
+    #[test]
+    fn absent_judge_is_replaced_from_stored_request_salt() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let members: Vec<String> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let now = 10 * DAY_MS;
+        ledger
+            .begin_request(
+                "g", "auto-judge", "a", "b", ModerationAction::Mute,
+                members.clone(), now
+            )
+            .expect("begin");
+        let salt = vec![9, 8, 7];
+        let chosen = select_three_judges(
+            members.clone(),
+            "a".into(),
+            "b".into(),
+            "auto-judge".into(),
+            salt.clone(),
+            vec![],
+        );
+        ledger.assign_judges("auto-judge", chosen.clone()).expect("assign");
+        ledger
+            .record_request_salt("auto-judge", salt)
+            .expect("salt");
+        ledger
+            .record_vote("auto-judge", &chosen[0], true, now + 1)
+            .expect("one judge votes");
+        assert!(ledger
+            .replace_absent_judge("auto-judge", members.clone(), now + JUDGE_MUTE_TIMEOUT_MS - 1)
+            .expect("too early")
+            .is_none());
+        let replacement = ledger
+            .replace_absent_judge("auto-judge", members, now + JUDGE_MUTE_TIMEOUT_MS)
+            .expect("replace absent")
+            .expect("replacement exists");
+        let after = ledger.case_judges("auto-judge").expect("judges");
+        assert!(after.contains(&chosen[0]));
+        assert!(!after.contains(&chosen[1]));
+        assert!(after.contains(&replacement));
+    }
 }
