@@ -46,6 +46,7 @@
     <string name="membership_reject_button">Reject</string>
     <string name="membership_waiting_approval">Awaiting approval by current members</string>
     <string name="membership_leave_button">Leave group</string>
+    <string name="membership_message_member">Message: %1$s</string>
     <string name="membership_leave_pending">Leave requested</string>
     <string name="membership_remove_member">Remove %1$s</string>
     <string name="message_input_hint">Message</string>
@@ -62,6 +63,10 @@
     <string name="action_clear">Clear</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
+    <string name="settings_display_name">Your name</string>
+    <string name="settings_display_name_hint">A signed label for participants. Not a unique login and not a replacement for the key.</string>
+    <string name="settings_display_name_save">Save name</string>
+    <string name="settings_display_name_saved">Name saved</string>
     <string name="open_groups_button">Open groups</string>
     <string name="open_groups_empty_title">No groups yet</string>
     <string name="open_groups_empty_description">Create a group or join one by QR code.</string>

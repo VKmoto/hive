@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
 import com.hive.messenger.deriveGroupPeerId
 import com.hive.messenger.directByteBuffer
+import com.hive.messenger.ProfileStore
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.GroupVault
 import com.hive.messenger.core.MembershipLog
@@ -98,6 +99,7 @@ sealed interface ChatItem {
         val peerId: String,
         val messageCount: Long,
         val lastMessageAt: Long,
+        val label: String = peerId.take(12),
     ) : ChatItem
 }
 
@@ -115,6 +117,7 @@ class ChatsState(
     private val groupVault: GroupVault? = null,
     private val membershipLog: MembershipLog? = null,
     private val identityPublicKey: ByteArray? = null,
+    private val profileStore: ProfileStore? = null,
 ) {
     val items = mutableStateOf<List<ChatItem>>(emptyList())
 
@@ -144,6 +147,7 @@ class ChatsState(
                 peer.peerId,
                 peer.messageCount.toLong(),
                 peer.lastMessageAt.toLong(),
+                profileStore?.dmPeerName(peer.peerId) ?: peer.peerId.take(12),
             )
         }
         // Групповые чаты первыми, затем DM-партнёры (по времени последнего
@@ -200,9 +204,10 @@ fun rememberChatsState(
     groupVault: GroupVault? = null,
     membershipLog: MembershipLog? = null,
     identityPublicKey: ByteArray? = null,
+    profileStore: ProfileStore? = null,
 ): ChatsState {
-    return remember(storage, dmStore, selfPeerId, groupVault, membershipLog, identityPublicKey) {
-        ChatsState(storage, dmStore, selfPeerId, groupVault, membershipLog, identityPublicKey)
+    return remember(storage, dmStore, selfPeerId, groupVault, membershipLog, identityPublicKey, profileStore) {
+        ChatsState(storage, dmStore, selfPeerId, groupVault, membershipLog, identityPublicKey, profileStore)
             .also { it.refresh() }
     }
 }
@@ -316,7 +321,7 @@ fun ChatsScreen(
                                 onLongClick = { contextItem = item },
                             )
                             is ChatItem.DmPeer -> ChatRow(
-                                title = item.peerId,
+                                title = item.label,
                                 messageCount = item.messageCount,
                                 lastMessageAt = item.lastMessageAt,
                                 onClick = { onOpenDm(item.peerId) },
@@ -371,7 +376,7 @@ fun ChatsScreen(
                     Text(
                         text = when (item) {
                             is ChatItem.GroupChat -> item.chatId
-                            is ChatItem.DmPeer -> item.peerId
+                            is ChatItem.DmPeer -> item.label
                         },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,

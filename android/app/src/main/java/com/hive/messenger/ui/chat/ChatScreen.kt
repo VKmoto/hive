@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hive.messenger.R
+import com.hive.messenger.ProfileStore
 import com.hive.messenger.audio.VoiceRecorder
 import com.hive.messenger.core.Direction
 import com.hive.messenger.core.DropEvent
@@ -130,6 +131,7 @@ import com.hive.messenger.core.PublicKeys
 import com.hive.messenger.core.ParsedPublicKeyExchange
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
+import com.hive.messenger.core.buildPublicKeyExchangePayloadV3
 import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
@@ -234,6 +236,7 @@ class ChatState(
     private val deliveryRegistry: DeliveryRegistry? = null,
     private val dagStore: DagStore? = null,
     private val membershipLog: MembershipLog? = null,
+    private val profileStore: ProfileStore? = null,
     private val senderKeysStore: SenderKeysStore? = null,
     private val keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     private val keystoreDecrypt: (ByteArray) -> ByteArray = { it },
@@ -1867,6 +1870,9 @@ class ChatState(
         return try {
             store.saveGroupPeerPublicKeys(chatId, message.sender, fullKeys)
             store.saveDmPeerPublicKeys(dmKeys)
+            parsed.displayName?.let { name ->
+                profileStore?.savePeerName(chatId, message.sender, dmAddr, name)
+            }
             if (message.sender in members.value) {
                 currentEpoch()?.let { ensureOwnSenderKey(it) }
             }
@@ -1960,7 +1966,12 @@ class ChatState(
         // + ML-DSA) с двойной подписью — аутентификация обмена на уровне
         // обоих наборов алгоритмов.
         val payload = try {
-            buildPublicKeyExchangePayloadV2(keyPair)
+            val name = profileStore?.ownName().orEmpty()
+            if (name.isNotBlank()) {
+                buildPublicKeyExchangePayloadV3(keyPair, name)
+            } else {
+                buildPublicKeyExchangePayloadV2(keyPair)
+            }
         } catch (_: Exception) {
             return
         }
@@ -1983,6 +1994,23 @@ class ChatState(
             return
         }
         drain()
+    }
+
+    /** Человекочитаемая метка участника; ключ остаётся идентификатором. */
+    fun memberLabel(peerId: String): String {
+        val name = profileStore?.groupPeerName(chatId, peerId)
+        if (!name.isNullOrBlank()) return name
+        return if (peerId == selfPeerId) "Вы" else peerId.take(10)
+    }
+
+    /** DM-адрес участника, если его публичный ключ уже получен в группе. */
+    fun dmAddressForMember(peerId: String): String? {
+        val keys = try {
+            identityStore?.getGroupPeerPublicKeys(chatId, peerId)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return dmAddress(keys.x25519Public)
     }
 
     /** Обрабатывает синхронизацию DAG ([MessageType.DAG_SYNC], этап 16,
@@ -2739,13 +2767,14 @@ fun rememberChatState(
     deliveryRegistry: DeliveryRegistry? = null,
     dagStore: DagStore? = null,
     membershipLog: MembershipLog? = null,
+    profileStore: ProfileStore? = null,
     senderKeysStore: SenderKeysStore? = null,
     keystoreEncrypt: (ByteArray) -> ByteArray = { it },
     keystoreDecrypt: (ByteArray) -> ByteArray = { it },
     wssTransport: Transport? = null,
     transportModeProvider: () -> TransportMode = { TransportMode.AUTO },
 ): ChatState {
-    return remember(storage, chatId, transport, wifiTransport, wssTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore) {
+    return remember(storage, chatId, transport, wifiTransport, wssTransport, outbox, dedup, groupVault, dmStore, identityStore, identityKeyPair, deliveryRegistry, dagStore, membershipLog, senderKeysStore, profileStore) {
         ChatState(
             storage = storage,
             chatId = chatId,
@@ -2764,6 +2793,7 @@ fun rememberChatState(
             deliveryRegistry = deliveryRegistry,
             dagStore = dagStore,
             membershipLog = membershipLog,
+            profileStore = profileStore,
             senderKeysStore = senderKeysStore,
             keystoreEncrypt = keystoreEncrypt,
             keystoreDecrypt = keystoreDecrypt,
@@ -2781,6 +2811,7 @@ fun rememberChatState(
 @Composable
 fun ChatScreen(
     state: ChatState,
+    onOpenDm: (String) -> Unit = {},
     selectedTransport: TransportMode = TransportMode.AUTO,
     transportStatus: TransportStatus = TransportStatus(false, false),
     onSelectTransportMode: (TransportMode) -> Unit = {},
@@ -2827,7 +2858,7 @@ fun ChatScreen(
         if (memberCount > 1) {
             MembersIndicator(memberCount)
         }
-        MembershipPanel(state)
+            MembershipPanel(state, onOpenDm)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -3314,7 +3345,7 @@ private fun MembersIndicator(count: Int) {
 /** Панель управления membership: ожидающие заявки с явными голосами,
  *  добровольный выход и предложения об удалении участника. */
 @Composable
-private fun MembershipPanel(state: ChatState) {
+private fun MembershipPanel(state: ChatState, onOpenDm: (String) -> Unit) {
     val members = state.members.value
     val proposals = state.membershipProposals.value
     val self = state.selfPeerId
@@ -3382,6 +3413,20 @@ private fun MembershipPanel(state: ChatState) {
                 it.kind == DagEventKind.LEAVE && it.targetPeerId == self
             }
             LazyRow(verticalAlignment = Alignment.CenterVertically) {
+                items(members.filter { it != self }) { member ->
+                    val dmAddress = state.dmAddressForMember(member)
+                    TextButton(
+                        enabled = dmAddress != null,
+                        onClick = { dmAddress?.let(onOpenDm) },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.membership_message_member,
+                                state.memberLabel(member),
+                            )
+                        )
+                    }
+                }
                 item {
                     TextButton(onClick = { state.createFreshInvite() }) {
                         Text(stringResource(R.string.membership_invite_button))
@@ -3411,7 +3456,12 @@ private fun MembershipPanel(state: ChatState) {
                             state.proposeMembership(DagEventKind.REMOVE, member)
                         },
                     ) {
-                        Text(stringResource(R.string.membership_remove_member, member))
+                        Text(
+                            stringResource(
+                                R.string.membership_remove_member,
+                                state.memberLabel(member),
+                            )
+                        )
                     }
                 }
             }

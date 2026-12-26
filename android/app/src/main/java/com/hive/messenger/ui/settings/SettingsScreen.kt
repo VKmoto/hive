@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hive.messenger.R
+import com.hive.messenger.ProfileStore
 import com.hive.messenger.diagnostics.DiagnosticsLog
 import com.hive.messenger.diagnostics.DiagnosticsUploader
 import com.hive.messenger.core.IdentityKeyPair
@@ -68,6 +69,7 @@ enum class SettingsError {
  */
 class SettingsState(
     private val outbox: PersistentOutbox,
+    private val profileStore: ProfileStore? = null,
 ) {
     private val defaults = defaultQueueLimits()
 
@@ -86,6 +88,12 @@ class SettingsState(
     var error by mutableStateOf<SettingsError?>(null)
     var saved by mutableStateOf(false)
     var droppedCount by mutableStateOf(0)
+    var displayNameText by mutableStateOf(profileStore?.ownName().orEmpty())
+    var nameSaved by mutableStateOf(false)
+
+    fun saveDisplayName() {
+        nameSaved = profileStore?.saveOwnName(displayNameText) == true
+    }
 
     /** Сохраняет лимиты: валидирует, применяет через [PersistentOutbox.setLimits]. */
     fun save() {
@@ -123,8 +131,11 @@ class SettingsState(
 }
 
 @Composable
-fun rememberSettingsState(outbox: PersistentOutbox): SettingsState {
-    return remember(outbox) { SettingsState(outbox) }
+fun rememberSettingsState(
+    outbox: PersistentOutbox,
+    profileStore: ProfileStore? = null,
+): SettingsState {
+    return remember(outbox, profileStore) { SettingsState(outbox, profileStore) }
 }
 
 /**
@@ -143,6 +154,34 @@ fun SettingsScreen(state: SettingsState, identityKeyPair: IdentityKeyPair? = nul
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        OutlinedTextField(
+            value = state.displayNameText,
+            onValueChange = {
+                state.displayNameText = it
+                state.nameSaved = false
+            },
+            label = { Text(stringResource(R.string.settings_display_name)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.settings_display_name_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(onClick = { state.saveDisplayName() }) {
+            Text(stringResource(R.string.settings_display_name_save))
+        }
+        if (state.nameSaved) {
+            Text(
+                text = stringResource(R.string.settings_display_name_saved),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = stringResource(R.string.settings_queue_limits_title),
             style = MaterialTheme.typography.titleMedium,

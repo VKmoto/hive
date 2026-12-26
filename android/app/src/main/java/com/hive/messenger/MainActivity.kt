@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RoyApp() {
     val context = LocalContext.current
+    val profileStore = remember { ProfileStore(context) }
     val preferences = remember {
         context.getSharedPreferences("roy_preferences", android.content.Context.MODE_PRIVATE)
     }
@@ -395,6 +396,7 @@ fun RoyApp() {
         groupVault,
         membershipLog,
         identityKeyPair?.publicKey,
+        profileStore,
     )
     var showWelcome by remember { mutableStateOf(chatsState.items.value.isEmpty()) }
 
@@ -428,6 +430,7 @@ fun RoyApp() {
         dagStore = dagStore,
         senderKeysStore = senderKeysStore,
         membershipLog = membershipLog,
+        profileStore = profileStore,
         keystoreEncrypt = { keystoreEncrypt(keystoreKey, it) },
         keystoreDecrypt = { keystoreDecrypt(keystoreKey, it) },
         wssTransport = wssTransport,
@@ -444,7 +447,7 @@ fun RoyApp() {
         dagStore = dagStore,
     )
     val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair)
-    val settingsState = rememberSettingsState(outbox)
+    val settingsState = rememberSettingsState(outbox, profileStore)
     val selectTransportMode: (TransportMode) -> Unit = { mode ->
         if (mode != transportMode) {
             transportMode = mode
@@ -603,7 +606,7 @@ fun RoyApp() {
                     )
                 }
                 Text(
-                    text = currentDmPeer,
+                    text = profileStore.dmPeerName(currentDmPeer) ?: currentDmPeer.take(12),
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -758,6 +761,10 @@ fun RoyApp() {
             }
             ChatScreen(
                 state = chatState,
+                onOpenDm = { address ->
+                    openDmPeerId = address
+                    chatsState.refresh()
+                },
                 selectedTransport = transportMode,
                 transportStatus = transportStatus.value,
                 onSelectTransportMode = selectTransportMode,
