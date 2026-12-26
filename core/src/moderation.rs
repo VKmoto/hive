@@ -819,6 +819,150 @@ impl ModerationLedger {
         Ok(expired)
     }
 
+    pub fn case_judges(&self, case_id: &str) -> Result<Vec<String>, ModerationError> {
+        let conn = self.lock()?;
+        let judges: String = conn.query_row(
+            "SELECT judges FROM moderation_cases WHERE case_id = ?1",
+            params![case_id],
+            |row| row.get(0),
+        )?;
+        Ok(judges
+            .split(',')
+            .filter(|judge| !judge.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    /// Заменяет выбывшего судью следующим детерминированным кандидатом.
+    pub fn replace_judge(
+        &self,
+        case_id: &str,
+        absent_judge: &str,
+        active_members: Vec<String>,
+        salt: Vec<u8>,
+        now_ms: u64,
+    ) -> Result<Option<String>, ModerationError> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT mechanism, status, initiator, target, created_at, action,
+                        extended, judges
+                 FROM moderation_cases WHERE case_id = ?1",
+                params![case_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, String>(7)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
+        if row.0 != "three_judges" || row.1 != "open" {
+            return Ok(None);
+        }
+        let action = if row.5 == "mute" {
+            ModerationAction::Mute
+        } else {
+            ModerationAction::Remove
+        };
+        let timeout = moderation_timeout_ms(ModerationMechanism::ThreeJudges, action)
+            .ok_or_else(|| ModerationError::InvalidState("no judge timeout".into()))?;
+        let deadline = (row.4.max(0) as u64)
+            .saturating_add(timeout.saturating_mul(1 + row.6 as u64));
+        if now_ms < deadline {
+            return Ok(None);
+        }
+        let mut judges: Vec<String> = row
+            .7
+            .split(',')
+            .filter(|judge| !judge.is_empty())
+            .map(str::to_string)
+            .collect();
+        let Some(index) = judges.iter().position(|judge| judge == absent_judge) else {
+            return Ok(None);
+        };
+        let replacement = select_three_judges(
+            active_members,
+            row.2,
+            row.3,
+            case_id.to_string(),
+            salt,
+            judges.clone(),
+        )
+        .into_iter()
+        .next();
+        let Some(replacement) = replacement else {
+            return Ok(None);
+        };
+        judges[index] = replacement.clone();
+        if !conn.execute(
+            "UPDATE moderation_cases SET judges = ?1, extended = 1 WHERE case_id = ?2",
+            params![judges.join(","), case_id],
+        )? > 0
+        {
+            return Ok(None);
+        }
+        Ok(Some(replacement))
+    }
+
+    /// После второго истечения срока суд трёх переходит к обычному голосованию.
+    pub fn fallback_to_majority(
+        &self,
+        case_id: &str,
+        now_ms: u64,
+    ) -> Result<bool, ModerationError> {
+        let mut conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT mechanism, status, created_at, action, extended
+                 FROM moderation_cases WHERE case_id = ?1",
+                params![case_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
+        if row.0 != "three_judges" || row.1 != "open" || row.4 != 1 {
+            return Ok(false);
+        }
+        let action = if row.3 == "mute" {
+            ModerationAction::Mute
+        } else {
+            ModerationAction::Remove
+        };
+        let timeout = moderation_timeout_ms(ModerationMechanism::ThreeJudges, action)
+            .ok_or_else(|| ModerationError::InvalidState("no judge timeout".into()))?;
+        if now_ms < (row.2.max(0) as u64).saturating_add(timeout.saturating_mul(2)) {
+            return Ok(false);
+        }
+        let transaction = conn.transaction()?;
+        transaction.execute(
+            "DELETE FROM moderation_votes WHERE case_id = ?1",
+            params![case_id],
+        )?;
+        transaction.execute(
+            "UPDATE moderation_cases SET mechanism = 'majority', extended = 0, created_at = ?1
+             WHERE case_id = ?2",
+            params![now_ms as i64, case_id],
+        )?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
     /// Применяет подписанное событие DAG (подпись проверяет вызывающий слой).
     /// Возвращает false для не-модерационных и уже применённых событий.
     pub fn apply_event(

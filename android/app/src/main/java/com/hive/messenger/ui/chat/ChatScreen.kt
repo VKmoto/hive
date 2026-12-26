@@ -1060,6 +1060,7 @@ class ChatState(
         try {
             moderationLedger?.expireOverdue(now)
             moderationLedger?.openCaseIds(chatId, now).orEmpty().forEach { caseId ->
+                moderationLedger?.fallbackToMajority(caseId, now)
                 moderationLedger?.extendJudgeTimeout(caseId, now)
             }
             selfMutedUntilSec = moderationLedger
