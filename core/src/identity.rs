@@ -139,8 +139,6 @@ pub struct ParsedPublicKeyExchange {
     pub signature_classical: Vec<u8>,
     /// Подпись ML-DSA (3309 байта). Пусто в формате v1 (подпись отсутствует).
     pub signature_post_quantum: Vec<u8>,
-    /// Подписанное отображаемое имя из формата v3. Не уникальный идентификатор.
-    pub display_name: Option<String>,
 }
 
 /// Генерирует новый полный набор ключей участника: X25519 + Ed25519 +
@@ -440,92 +438,6 @@ pub fn build_public_key_exchange_payload_v2(
     Ok(payload)
 }
 
-const EXCHANGE_V3_MAGIC: &[u8; 8] = b"ROYPKE3\0";
-const EXCHANGE_V3_NAME_MAX: usize = 64;
-
-/// Строит v3-обмен ключами с подписанным отображаемым именем владельца.
-/// Имя — метка, не глобальный идентификатор; identity остаётся ключом.
-#[uniffi::export]
-pub fn build_public_key_exchange_payload_v3(
-    keypair: &IdentityKeyPair,
-    display_name: &str,
-) -> Result<Vec<u8>, CryptoError> {
-    let name = display_name.trim();
-    if name.is_empty() || name.len() > EXCHANGE_V3_NAME_MAX {
-        return Err(CryptoError::KeyDerivation);
-    }
-    let v2 = build_public_key_exchange_payload_v2(keypair)?;
-    let key_material = &v2[..EXCHANGE_V2_KEY_MATERIAL_LEN];
-    let mut signed = Vec::with_capacity(2 + name.len() + key_material.len());
-    signed.extend_from_slice(&(name.len() as u16).to_le_bytes());
-    signed.extend_from_slice(name.as_bytes());
-    signed.extend_from_slice(key_material);
-    let signing_key = SigningKey::from_bytes(
-        keypair
-            .secret_signing_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::KeyDerivation)?,
-    );
-    let classical_sig = signing_key.sign(&signed).to_bytes();
-    let pq_sig = ml_dsa_sign(&keypair.secret_signing_key_pq, &signed).map_err(pq_error)?;
-    let mut payload =
-        Vec::with_capacity(EXCHANGE_V3_MAGIC.len() + signed.len() + 64 + pq_sig.len());
-    payload.extend_from_slice(EXCHANGE_V3_MAGIC);
-    payload.extend_from_slice(&signed);
-    payload.extend_from_slice(&classical_sig);
-    payload.extend_from_slice(&pq_sig);
-    Ok(payload)
-}
-
-fn parse_public_key_exchange_v3(payload: &[u8]) -> Option<ParsedPublicKeyExchange> {
-    if !payload.starts_with(EXCHANGE_V3_MAGIC) || payload.len() < 10 {
-        return None;
-    }
-    let name_len = usize::from(u16::from_le_bytes(payload[8..10].try_into().ok()?));
-    if name_len == 0 || name_len > EXCHANGE_V3_NAME_MAX {
-        return None;
-    }
-    let signed_len = 2 + name_len + EXCHANGE_V2_KEY_MATERIAL_LEN;
-    let expected = EXCHANGE_V3_MAGIC.len()
-        + signed_len
-        + ed25519_dalek::SIGNATURE_LENGTH
-        + crate::post_quantum::ML_DSA_SIGNATURE_LEN;
-    if payload.len() != expected {
-        return None;
-    }
-    let signed = &payload[EXCHANGE_V3_MAGIC.len()..EXCHANGE_V3_MAGIC.len() + signed_len];
-    let display_name = std::str::from_utf8(&signed[2..2 + name_len])
-        .ok()?
-        .to_string();
-    let key_material = &signed[2 + name_len..];
-    let sig_start = EXCHANGE_V3_MAGIC.len() + signed_len;
-    let classical_sig = &payload[sig_start..sig_start + ed25519_dalek::SIGNATURE_LENGTH];
-    let pq_sig = &payload[sig_start + ed25519_dalek::SIGNATURE_LENGTH..];
-    let ed25519_pk = &key_material[32 + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN
-        ..32 + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN + KEY_LEN];
-    let mldsa_vk =
-        &key_material[EXCHANGE_V2_KEY_MATERIAL_LEN - crate::post_quantum::ML_DSA_PUBLIC_KEY_LEN..];
-    if !verify_ed25519_signature(ed25519_pk, signed, classical_sig)
-        || !ml_dsa_verify(mldsa_vk, signed, pq_sig).unwrap_or(false)
-    {
-        return None;
-    }
-    Some(ParsedPublicKeyExchange {
-        public_keys: PublicKeys {
-            x25519_public: key_material[..KEY_LEN].to_vec(),
-            mlkem_public: key_material
-                [KEY_LEN..KEY_LEN + crate::post_quantum::ML_KEM_PUBLIC_KEY_LEN]
-                .to_vec(),
-            ed25519_public: ed25519_pk.to_vec(),
-            mldsa_public: mldsa_vk.to_vec(),
-        },
-        signature_classical: classical_sig.to_vec(),
-        signature_post_quantum: pq_sig.to_vec(),
-        display_name: Some(display_name),
-    })
-}
-
 /// Разбирает payload служебного сообщения `public_key_exchange` (форматы
 /// **v1** и **v2**).
 ///
@@ -542,9 +454,6 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
         + crate::post_quantum::ML_DSA_SIGNATURE_LEN;
     let v1_len = KEY_LEN * 2 + ed25519_dalek::SIGNATURE_LENGTH;
 
-    if payload.starts_with(EXCHANGE_V3_MAGIC) {
-        return parse_public_key_exchange_v3(payload);
-    }
     if payload.len() == v2_len {
         let key_material = &payload[..EXCHANGE_V2_KEY_MATERIAL_LEN];
         let classical_sig = &payload[EXCHANGE_V2_KEY_MATERIAL_LEN
@@ -570,7 +479,6 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
                 },
                 signature_classical: classical_sig.to_vec(),
                 signature_post_quantum: pq_sig.to_vec(),
-                display_name: None,
             })
         } else {
             None
@@ -592,7 +500,6 @@ pub fn parse_public_key_exchange(payload: &[u8]) -> Option<ParsedPublicKeyExchan
                 },
                 signature_classical: sig.to_vec(),
                 signature_post_quantum: vec![],
-                display_name: None,
             })
         } else {
             None
@@ -768,30 +675,6 @@ mod tests {
             parsed.signature_post_quantum.len(),
             crate::post_quantum::ML_DSA_SIGNATURE_LEN
         );
-    }
-
-    #[test]
-    fn exchange_v3_roundtrip_preserves_signed_display_name() {
-        let kp = generate_identity_keypair().expect("kp");
-        let payload = build_public_key_exchange_payload_v3(&kp, "  Алиса  ").expect("build v3");
-        let parsed = parse_public_key_exchange(&payload).expect("parse v3");
-        assert_eq!(parsed.public_keys.x25519_public, kp.public_key);
-        assert_eq!(parsed.display_name.as_deref(), Some("Алиса"));
-        assert_eq!(
-            parsed.signature_post_quantum.len(),
-            crate::post_quantum::ML_DSA_SIGNATURE_LEN
-        );
-        assert!(build_public_key_exchange_payload_v3(&kp, "   ").is_err());
-        assert!(build_public_key_exchange_payload_v3(&kp, &"я".repeat(33)).is_err());
-    }
-
-    #[test]
-    fn exchange_v3_tampered_display_name_rejected() {
-        let kp = generate_identity_keypair().expect("kp");
-        let mut payload = build_public_key_exchange_payload_v3(&kp, "Alice").expect("build v3");
-        let name_pos = EXCHANGE_V3_MAGIC.len() + 2;
-        payload[name_pos] = b'M';
-        assert!(parse_public_key_exchange(&payload).is_none());
     }
 
     #[test]

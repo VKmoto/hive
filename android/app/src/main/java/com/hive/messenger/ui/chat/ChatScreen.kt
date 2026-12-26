@@ -131,7 +131,6 @@ import com.hive.messenger.core.PublicKeys
 import com.hive.messenger.core.ParsedPublicKeyExchange
 import com.hive.messenger.core.IdentityKeyPair
 import com.hive.messenger.core.buildPublicKeyExchangePayloadV2
-import com.hive.messenger.core.buildPublicKeyExchangePayloadV3
 import com.hive.messenger.core.parsePublicKeyExchange
 import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.DagEvent
@@ -501,6 +500,14 @@ class ChatState(
             type == MessageType.SHORT_VIDEO ||
             type == MessageType.DIRECT
 
+    private val senderProfileTypes = setOf(
+        MessageType.TEXT,
+        MessageType.VOICE,
+        MessageType.PHOTO,
+        MessageType.FILE,
+        MessageType.SHORT_VIDEO,
+    )
+
     private fun requiresDeliveryAck(message: Message): Boolean =
         requiresDeliveryAckType(message.messageType)
 
@@ -597,10 +604,15 @@ class ChatState(
         val keyPair = identityKeyPair ?: return null
         val key = ensureOwnSenderKey(epoch) ?: return null
         return try {
-            val packet = encryptSenderMessage(
+                    val plaintext = if (message.messageType in senderProfileTypes) {
+                        SenderNameEnvelope.wrap(message.payload, profileStore?.ownName().orEmpty())
+                    } else {
+                        message.payload
+                    }
+                    val packet = encryptSenderMessage(
                 EncryptSenderMessageInput(
                     context = senderMessageContext(message, epoch),
-                    plaintext = message.payload,
+                        plaintext = plaintext,
                     senderKey = key,
                     signingKey = keyPair.secretSigningKey,
                     signingKeyPq = keyPair.secretSigningKeyPq,
@@ -647,7 +659,16 @@ class ChatState(
                             mldsaPublic = mldsaPublic,
                         )
                     )
-                    return message.copy(payload = plain, sizeBytes = plain.size.toULong())
+                    val (senderName, payload) = SenderNameEnvelope.unwrap(plain)
+                    if (senderName != null && message.sender != selfPeerId) {
+                        profileStore?.savePeerName(
+                            chatId,
+                            message.sender,
+                            dmAddressForMember(message.sender),
+                            senderName,
+                        )
+                    }
+                    return message.copy(payload = payload, sizeBytes = payload.size.toULong())
                 } catch (_: Exception) {
                     // пробуем более раннюю сохранённую эпоху
                 }
@@ -836,8 +857,16 @@ class ChatState(
         // участник). При первой инкапсуляции возвращаем и ciphertext.
         val pair = establishDmPair(mySecret, peerKeys, peer) ?: return null
         val (ct, key) = pair
+        val dmPlaintext = if (message.messageType == MessageType.DIRECT) {
+            SenderNameEnvelope.wrap(message.payload, profileStore?.ownName().orEmpty())
+        } else {
+            message.payload
+        }
         val body = try {
-            encryptMessagePayload(message, com.hive.messenger.directByteBuffer(key))
+            encryptMessagePayload(
+                message.copy(payload = dmPlaintext, sizeBytes = dmPlaintext.size.toULong()),
+                com.hive.messenger.directByteBuffer(key),
+            )
         } catch (_: Exception) {
             return null
         }
@@ -907,8 +936,11 @@ class ChatState(
         } catch (_: Exception) {
             return null
         }
-        val sizeBytes = plainPayload.size.toULong()
-        return message.copy(payload = plainPayload, sizeBytes = sizeBytes)
+        val (senderName, payload) = SenderNameEnvelope.unwrap(plainPayload)
+        if (senderName != null) {
+            profileStore?.savePeerName(null, null, peer, senderName)
+        }
+        return message.copy(payload = payload, sizeBytes = payload.size.toULong())
     }
 
     /** Идёт ли запись голосовой заметки (для UI: кнопка «стоп»). */
@@ -1870,7 +1902,7 @@ class ChatState(
         return try {
             store.saveGroupPeerPublicKeys(chatId, message.sender, fullKeys)
             store.saveDmPeerPublicKeys(dmKeys)
-            parsed.displayName?.let { name ->
+            profileStore?.groupPeerName(chatId, message.sender)?.let { name ->
                 profileStore?.savePeerName(chatId, message.sender, dmAddr, name)
             }
             if (message.sender in members.value) {
@@ -1966,12 +1998,7 @@ class ChatState(
         // + ML-DSA) с двойной подписью — аутентификация обмена на уровне
         // обоих наборов алгоритмов.
         val payload = try {
-            val name = profileStore?.ownName().orEmpty()
-            if (name.isNotBlank()) {
-                buildPublicKeyExchangePayloadV3(keyPair, name)
-            } else {
-                buildPublicKeyExchangePayloadV2(keyPair)
-            }
+            buildPublicKeyExchangePayloadV2(keyPair)
         } catch (_: Exception) {
             return
         }
@@ -2002,8 +2029,6 @@ class ChatState(
         if (!name.isNullOrBlank()) return name
         return if (peerId == selfPeerId) "Вы" else peerId.take(10)
     }
-
-    fun ownName(): String = profileStore?.ownName().orEmpty()
 
     /** DM-адрес участника, если его публичный ключ уже получен в группе. */
     fun dmAddressForMember(peerId: String): String? {
@@ -2819,8 +2844,7 @@ fun ChatScreen(
     onSelectTransportMode: (TransportMode) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val ownName = state.ownName()
-    LaunchedEffect(state.chatId, ownName) {
+    LaunchedEffect(state.chatId) {
         state.sendPublicKeyExchange()
     }
     val listState = rememberLazyListState()

@@ -41,13 +41,14 @@ class ProfileStore(context: Context) {
         return prefs.getString("dm:$dmAddress", null)
     }
 
-    fun savePeerName(chatId: String?, peerId: String?, dmAddress: String, name: String) {
+    fun savePeerName(chatId: String?, peerId: String?, dmAddress: String?, name: String) {
         val normalized = normalize(name) ?: return
         val editor = prefs.edit()
         if (chatId != null && peerId != null) {
             editor.putString("group:$chatId:$peerId", normalized)
         }
-        editor.putString("dm:$dmAddress", normalized).apply()
+        if (!dmAddress.isNullOrBlank()) editor.putString("dm:$dmAddress", normalized)
+        editor.apply()
         revision += 1
     }
 }
