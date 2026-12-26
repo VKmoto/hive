@@ -649,6 +649,30 @@ impl ModerationLedger {
         Ok(self.restriction(group_id, target, now_ms)? == ModerationRestriction::None)
     }
 
+    pub fn muted_until(
+        &self,
+        group_id: &str,
+        target: &str,
+        now_ms: u64,
+    ) -> Result<Option<u64>, ModerationError> {
+        Ok(match self.restriction(group_id, target, now_ms)? {
+            ModerationRestriction::Muted { until_ms } => Some(until_ms),
+            _ => None,
+        })
+    }
+
+    pub fn banned_until(
+        &self,
+        group_id: &str,
+        target: &str,
+        now_ms: u64,
+    ) -> Result<Option<u64>, ModerationError> {
+        Ok(match self.restriction(group_id, target, now_ms)? {
+            ModerationRestriction::Banned { until_ms } => Some(until_ms),
+            _ => None,
+        })
+    }
+
     /// Применяет подписанное событие DAG (подпись проверяет вызывающий слой).
     /// Возвращает false для не-модерационных и уже применённых событий.
     pub fn apply_event(

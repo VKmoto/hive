@@ -266,6 +266,10 @@ class ChatState(
     private val transportRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val transportCallbackHandler =
         android.os.Handler(android.os.Looper.getMainLooper())
+    var selfMutedUntilSec by mutableStateOf<Long?>(null)
+        private set
+    var selfBannedUntilSec by mutableStateOf<Long?>(null)
+        private set
     @Volatile
     private var awaitingWssMailboxId: String? = null
 
@@ -1044,6 +1048,18 @@ class ChatState(
         false
     }
 
+    fun refreshModerationStatus() {
+        val now = System.currentTimeMillis().toULong()
+        try {
+            selfMutedUntilSec = moderationLedger
+                ?.mutedUntil(chatId, selfPeerId, now)?.toLong()
+            selfBannedUntilSec = moderationLedger
+                ?.bannedUntil(chatId, selfPeerId, now)?.toLong()
+        } catch (_: Exception) {
+            // При ошибке хранилища доступ не ослабляем: fail-closed ниже.
+        }
+    }
+
     private fun enqueue(message: Message): Boolean {
         if (requiresDeliveryAckType(message.messageType) && !isAllowedToSend()) return false
         val nowSec = System.currentTimeMillis() / 1000
@@ -1351,6 +1367,13 @@ class ChatState(
                         (next - now.toULong()).toLong().coerceAtLeast(1L)
                     )
                 }
+                return
+            }
+            if (message.sender == selfPeerId &&
+                requiresDeliveryAckType(message.messageType) &&
+                !isAllowedToSend()
+            ) {
+                DiagLog.d("RoyChat", "moderation parked id=${message.id.take(8)}")
                 return
             }
             val mailboxExpiresAt = try {
@@ -2132,6 +2155,7 @@ class ChatState(
                 // Недопустимое/устаревшее событие не влияет на права.
             }
         }
+        refreshModerationStatus()
         // В ответ на запрос досылаем только известные нам события этой
         // группы; неизвестные id молча игнорируются.
         if (parsed.requestedEventIds.isNotEmpty()) {
@@ -2624,6 +2648,7 @@ class ChatState(
      *  с payload {message_id, emoji}. Реакция адресует всем участникам
      *  чата (recipient = chatId). Приоритет высокий (служебное). */
     fun sendReaction(messageId: String, emoji: String) {
+        if (!isAllowedToSend()) return
         val reaction = try {
             buildReactionMessage(
                 nextMessageId(),
@@ -2883,6 +2908,12 @@ fun ChatScreen(
     LaunchedEffect(state.chatId) {
         state.sendPublicKeyExchange()
     }
+    LaunchedEffect(state.chatId) {
+        while (true) {
+            state.refreshModerationStatus()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     val listState = rememberLazyListState()
     val messages = state.messages.value
     val reactions = state.reactions.value
@@ -3100,6 +3131,30 @@ fun ChatScreen(
             )
         }
 
+        val moderationBlocked =
+            state.selfBannedUntilSec != null || state.selfMutedUntilSec != null
+        if (moderationBlocked) {
+            val until = state.selfBannedUntilSec ?: state.selfMutedUntilSec
+            val label = if (state.selfBannedUntilSec != null) {
+                stringResource(
+                    R.string.moderation_removed_until,
+                    java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(until!! * 1000)),
+                )
+            } else {
+                stringResource(
+                    R.string.moderation_muted_until,
+                    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(until!! * 1000)),
+                )
+            }
+            Text(
+                text = label,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
         MessageInput(
             value = state.draft,
             onValueChange = state::onDraftChange,
@@ -3114,6 +3169,7 @@ fun ChatScreen(
             onSendFile = state::sendFile,
             canCaptureVideo = state.canCaptureVideo,
             onSendVideo = state::startVideoCapture,
+            moderationBlocked = moderationBlocked,
         )
     }
 }
@@ -4128,6 +4184,7 @@ private fun MessageInput(
     onSendFile: (ByteArray) -> Boolean,
     canCaptureVideo: Boolean,
     onSendVideo: () -> Unit,
+    moderationBlocked: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -4175,7 +4232,8 @@ private fun MessageInput(
     }
     var attachMenuExpanded by remember { mutableStateOf(false) }
     var emojiPickerVisible by remember { mutableStateOf(false) }
-    val sendCurrent: () -> Unit = {
+    val sendCurrent: () -> Unit = send@{
+        if (moderationBlocked) return@send
         if (pendingPhotos.isNotEmpty()) {
             if (onSendPhotos(pendingPhotos.map { it.bytes }, value)) {
                 pendingPhotos = emptyList()
@@ -4205,7 +4263,10 @@ private fun MessageInput(
         // Скрыта во время записи.
         if (!recording) {
             Box {
-                IconButton(onClick = { attachMenuExpanded = true }) {
+                IconButton(
+                    onClick = { attachMenuExpanded = true },
+                    enabled = !moderationBlocked,
+                ) {
                     Icon(
                         Icons.Filled.AttachFile,
                         contentDescription = stringResource(R.string.attach_menu_button),
@@ -4273,6 +4334,7 @@ private fun MessageInput(
                 OutlinedTextField(
                     value = value,
                     onValueChange = onValueChange,
+                    enabled = !moderationBlocked,
                     modifier = Modifier
                         .fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.message_input_hint)) },
@@ -4287,7 +4349,10 @@ private fun MessageInput(
                         disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
                     trailingIcon = {
-                        IconButton(onClick = { emojiPickerVisible = true }) {
+                        IconButton(
+                            onClick = { emojiPickerVisible = true },
+                            enabled = !moderationBlocked,
+                        ) {
                             Icon(
                                 Icons.Filled.EmojiEmotions,
                                 contentDescription = stringResource(R.string.emoji_picker_button),
@@ -4295,7 +4360,9 @@ private fun MessageInput(
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { sendCurrent() }),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (!moderationBlocked) sendCurrent()
+                    }),
                 )
             }
         }
@@ -4330,6 +4397,7 @@ private fun MessageInput(
                 shape = CircleShape,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 modifier = Modifier.size(48.dp),
+                enabled = !moderationBlocked,
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.Send,
@@ -4342,7 +4410,7 @@ private fun MessageInput(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onToggleRecording()
                 },
-                enabled = canRecord,
+                enabled = canRecord && !moderationBlocked,
                 shape = CircleShape,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 modifier = Modifier.size(48.dp),
