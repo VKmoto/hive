@@ -865,6 +865,7 @@ impl ModerationLedger {
             .optional()?
             .ok_or_else(|| ModerationError::InvalidState("case not found".into()))?;
         if row.0 != "three_judges" || row.1 != "open" {
+            eprintln!("replace debug: state mech={} status={}", row.0, row.1);
             return Ok(None);
         }
         let action = if row.5 == "mute" {
@@ -877,6 +878,7 @@ impl ModerationLedger {
         let deadline =
             (row.4.max(0) as u64).saturating_add(timeout.saturating_mul(1 + row.6 as u64));
         if now_ms < deadline {
+            eprintln!("replace debug: early now={} deadline={} ext={}", now_ms, deadline, row.6);
             return Ok(None);
         }
         let mut judges: Vec<String> = row
@@ -886,6 +888,7 @@ impl ModerationLedger {
             .map(str::to_string)
             .collect();
         let Some(index) = judges.iter().position(|judge| judge == absent_judge) else {
+            eprintln!("replace debug: absent={} judges={:?}", absent_judge, judges);
             return Ok(None);
         };
         let replacement = select_three_judges(
@@ -899,6 +902,7 @@ impl ModerationLedger {
         .into_iter()
         .next();
         let Some(replacement) = replacement else {
+            eprintln!("replace debug: no candidate judges={:?}", judges);
             return Ok(None);
         };
         judges[index] = replacement.clone();
@@ -907,6 +911,7 @@ impl ModerationLedger {
             params![judges.join(","), case_id],
         )? > 0
         {
+            eprintln!("replace debug: update returned zero");
             return Ok(None);
         }
         Ok(Some(replacement))
