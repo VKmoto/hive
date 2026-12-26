@@ -395,11 +395,7 @@ impl ModerationLedger {
         Ok(())
     }
 
-    pub fn assign_judges(
-        &self,
-        case_id: &str,
-        judges: Vec<String>,
-    ) -> Result<(), ModerationError> {
+    pub fn assign_judges(&self, case_id: &str, judges: Vec<String>) -> Result<(), ModerationError> {
         if judges.len() != 3
             || judges.iter().any(|j| j.is_empty())
             || judges[0] == judges[1]
@@ -999,8 +995,13 @@ mod tests {
         let now = 10 * DAY_MS;
         assert!(ledger
             .begin_request(
-                "g", "c1", "alice", "bob", ModerationAction::Mute,
-                members.clone(), now
+                "g",
+                "c1",
+                "alice",
+                "bob",
+                ModerationAction::Mute,
+                members.clone(),
+                now
             )
             .expect("begin")
             .is_none());
@@ -1023,7 +1024,10 @@ mod tests {
             }
         );
         assert_eq!(
-            ledger.record_vote("c1", "carol", false, now + 6).expect_err("closed").to_string(),
+            ledger
+                .record_vote("c1", "carol", false, now + 6)
+                .expect_err("closed")
+                .to_string(),
             "invalid moderation state: case already closed"
         );
     }
@@ -1037,24 +1041,31 @@ mod tests {
             .collect();
         let now = 10 * DAY_MS;
         ledger
-            .begin_request(
-                "g", "j1", "a", "b", ModerationAction::Remove, members, now,
-            )
+            .begin_request("g", "j1", "a", "b", ModerationAction::Remove, members, now)
             .expect("begin");
         ledger
             .assign_judges("j1", vec!["c".into(), "d".into(), "e".into()])
             .expect("judges");
         assert!(ledger.record_vote("j1", "f", true, now + 1).is_err());
         assert_eq!(
-            ledger.record_vote("j1", "c", true, now + 2).expect("vote").outcome,
+            ledger
+                .record_vote("j1", "c", true, now + 2)
+                .expect("vote")
+                .outcome,
             ModerationVoteOutcome::Pending
         );
         assert_eq!(
-            ledger.record_vote("j1", "d", true, now + 3).expect("vote").outcome,
+            ledger
+                .record_vote("j1", "d", true, now + 3)
+                .expect("vote")
+                .outcome,
             ModerationVoteOutcome::Pending
         );
         assert_eq!(
-            ledger.record_vote("j1", "e", true, now + 4).expect("vote").outcome,
+            ledger
+                .record_vote("j1", "e", true, now + 4)
+                .expect("vote")
+                .outcome,
             ModerationVoteOutcome::Passed
         );
     }
@@ -1065,16 +1076,20 @@ mod tests {
         let now = 10 * DAY_MS;
         ledger
             .begin_request(
-                "g", "exp1", "alice", "bob", ModerationAction::Mute,
-                members5(), now
+                "g",
+                "exp1",
+                "alice",
+                "bob",
+                ModerationAction::Mute,
+                members5(),
+                now,
             )
             .expect("begin");
         let tally = ledger
             .record_vote("exp1", "alice", true, now + VOTE_MUTE_TIMEOUT_MS + 1)
             .expect("expired");
         assert_eq!(tally.outcome, ModerationVoteOutcome::Expired);
-        let replay = ledger
-            .record_vote("exp1", "alice", true, now + VOTE_MUTE_TIMEOUT_MS + 2);
+        let replay = ledger.record_vote("exp1", "alice", true, now + VOTE_MUTE_TIMEOUT_MS + 2);
         assert!(replay.is_err());
     }
 }
