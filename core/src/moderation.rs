@@ -1904,6 +1904,15 @@ mod tests {
                 now,
             )
             .expect("begin");
+        let chosen = select_three_judges(
+            members.clone(),
+            "a".into(),
+            "b".into(),
+            "j-case".into(),
+            vec![1, 2, 3],
+            vec![],
+        );
+        ledger.assign_judges("j-case", chosen).expect("assign");
         let judges = ledger.case_judges("j-case").expect("judges");
         assert_eq!(judges.len(), 3);
         let absent = judges[0].clone();
