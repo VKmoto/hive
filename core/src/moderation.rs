@@ -961,11 +961,7 @@ impl ModerationLedger {
     }
 
     /// После второго истечения срока суд трёх переходит к обычному голосованию.
-    pub fn record_request_salt(
-        &self,
-        case_id: &str,
-        salt: Vec<u8>,
-    ) -> Result<(), ModerationError> {
+    pub fn record_request_salt(&self, case_id: &str, salt: Vec<u8>) -> Result<(), ModerationError> {
         let conn = self.lock()?;
         conn.execute(
             "UPDATE moderation_cases SET request_salt = ?1 WHERE case_id = ?2",
@@ -1025,9 +1021,8 @@ impl ModerationLedger {
             .map(str::to_string)
             .collect();
         let voters: Vec<String> = {
-            let mut statement = conn.prepare(
-                "SELECT voter FROM moderation_votes WHERE case_id = ?1",
-            )?;
+            let mut statement =
+                conn.prepare("SELECT voter FROM moderation_votes WHERE case_id = ?1")?;
             let rows = statement.query_map(params![case_id], |row| row.get::<_, String>(0))?;
             let mut voters = Vec::new();
             for voter in rows {
