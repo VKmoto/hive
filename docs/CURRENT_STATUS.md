@@ -452,6 +452,10 @@ Infinix X6837 A; копия для второго телефона лежит в
   история сообщений остаётся видимой, поле ввода отключено на время бана.
 - Plugin-хост по решению пользователя НЕ реализуется; PluginAction остаётся
   ledger capability-gate для будущего хоста.
+- Коммит `d829137`: полный CI `52145094159` completed success — Rust core
+  (тест DirectMessage разрешён при мьюте), Rust relay, supply chain, Relay
+  Docker image, wreq JNI all ABI, Android debug и signed release. На
+  реальном устройстве новый DM-бан ещё не проверялся (телефон отключён).
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
