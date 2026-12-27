@@ -451,7 +451,7 @@ fun RoyApp() {
         identityKeyPair = identityKeyPair,
         dagStore = dagStore,
     )
-    val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair)
+    val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair, preferences)
     val settingsState = rememberSettingsState(outbox, profileStore)
     val selectTransportMode: (TransportMode) -> Unit = { mode ->
         if (mode != transportMode) {
@@ -469,6 +469,7 @@ fun RoyApp() {
     // уведомляется о приёме и обновляет открытую ленту (onIncomingDm).
     LaunchedEffect(chatState, dmState) {
         chatState.dmListener = { dmId, sender -> dmState.onIncomingDm(dmId, sender) }
+        chatState.isDmPeerBlocked = { peer -> dmState.isBlocked(peer) }
         dmState.dmSender = { peer, payload -> chatState.sendDm(peer, payload) }
     }
 

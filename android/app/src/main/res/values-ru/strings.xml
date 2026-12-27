@@ -131,6 +131,9 @@
     <string name="moderation_open_cases">Открытые дела модерации</string>
     <string name="moderation_vote_approve">За</string>
     <string name="moderation_vote_reject">Против</string>
+    <string name="dm_personal_block_action">Забанить лично</string>
+    <string name="dm_personal_unblock_action">Разбанить лично</string>
+    <string name="dm_personally_blocked_hint">Личные сообщения с этим человеком заблокированы</string>
     <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
     <string name="settings_title">Настройки</string>
     <string name="settings_queue_limits_title">Лимиты очереди отправки</string>

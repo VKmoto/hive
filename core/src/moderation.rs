@@ -697,8 +697,8 @@ impl ModerationLedger {
         Ok(self.restriction(group_id, target, now_ms)? == ModerationRestriction::None)
     }
 
-    /// Единый gate для Android/плагинов: чтение всегда, действия — только
-    /// при отсутствии активного мьюта или бана в этой группе.
+    /// Единый gate для Android/плагинов: чтение и личные сообщения всегда;
+    /// групповые действия — только при отсутствии мьюта/бана в этой группе.
     pub fn allows_capability(
         &self,
         group_id: &str,
@@ -706,7 +706,10 @@ impl ModerationLedger {
         capability: ModerationCapability,
         now_ms: u64,
     ) -> Result<bool, ModerationError> {
-        if capability == ModerationCapability::Read {
+        if matches!(
+            capability,
+            ModerationCapability::Read | ModerationCapability::DirectMessage
+        ) {
             return Ok(true);
         }
         self.can_send(group_id, target, now_ms)
@@ -1940,13 +1943,15 @@ mod tests {
             ModerationCapability::SendMessage,
             ModerationCapability::SendMedia,
             ModerationCapability::React,
-            ModerationCapability::DirectMessage,
             ModerationCapability::PluginAction,
         ] {
             assert!(!ledger
                 .allows_capability("g", "bob", capability, now + 1)
                 .expect("action denied during mute"));
         }
+        assert!(ledger
+            .allows_capability("g", "bob", ModerationCapability::DirectMessage, now + 1)
+            .expect("DM remains available despite group mute"));
         ledger
             .apply_ban("g", "bob", now + 100_000, "repeat")
             .expect("ban");

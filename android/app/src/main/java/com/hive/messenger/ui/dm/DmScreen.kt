@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,7 @@ class DmState(
     private val store: DirectMessageStore,
     private val selfPeerId: String,
     private val identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
+    private val preferences: android.content.SharedPreferences? = null,
 ) {
     var draft by mutableStateOf("")
         private set
@@ -73,6 +75,21 @@ class DmState(
         private set
 
     val messages = mutableStateOf<List<DirectMessage>>(emptyList())
+    var blockedPeers by mutableStateOf<Set<String>>(
+        preferences?.getStringSet("dm_personally_blocked", emptySet())?.toSet() ?: emptySet()
+    )
+        private set
+
+    fun isBlocked(peer: String): Boolean = peer in blockedPeers
+
+    fun setBlocked(peer: String, blocked: Boolean) {
+        blockedPeers = if (blocked) blockedPeers + peer else blockedPeers - peer
+        preferences?.edit()?.putStringSet(
+            "dm_personally_blocked",
+            blockedPeers.toMutableSet(),
+        )?.apply()
+        if (blocked) draft = ""
+    }
 
     fun onDraftChange(value: String) {
         draft = value
@@ -95,6 +112,7 @@ class DmState(
      *  DM не попадают в групповую ленту/Storage. */
     fun send() {
         val peer = openPeerId ?: return
+        if (isBlocked(peer)) return
         val text = draft.trim()
         if (text.isEmpty()) return
         val nowSec = System.currentTimeMillis() / 1000
@@ -153,9 +171,10 @@ fun rememberDmState(
     store: DirectMessageStore,
     selfPeerId: String,
     identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
+    preferences: android.content.SharedPreferences? = null,
 ): DmState {
-    return remember(store, selfPeerId, identityKeyPair) {
-        DmState(store, selfPeerId, identityKeyPair)
+    return remember(store, selfPeerId, identityKeyPair, preferences) {
+        DmState(store, selfPeerId, identityKeyPair, preferences)
     }
 }
 
@@ -195,12 +214,36 @@ private fun DmConversation(
     onSelectTransportMode: (TransportMode) -> Unit,
 ) {
     val messages = state.messages.value
+    val blocked = state.isBlocked(peerId)
     Column(modifier = Modifier.fillMaxSize()) {
         TransportModeSelector(
             selected = selectedTransport,
             status = transportStatus,
             onSelect = onSelectTransportMode,
         )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (blocked) {
+                Text(
+                    text = stringResource(R.string.dm_personally_blocked_hint),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+            TextButton(onClick = { state.setBlocked(peerId, !blocked) }) {
+                Text(
+                    stringResource(
+                        if (blocked) R.string.dm_personal_unblock_action
+                        else R.string.dm_personal_block_action
+                    )
+                )
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
             if (messages.isEmpty()) {
                 Column(
@@ -246,6 +289,7 @@ private fun DmConversation(
             value = state.draft,
             onValueChange = state::onDraftChange,
             onSend = state::send,
+            enabled = !blocked,
         )
     }
 }
@@ -360,6 +404,7 @@ private fun DmInput(
     value: String,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
@@ -368,8 +413,9 @@ private fun DmInput(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
             modifier = Modifier.weight(1f),
             placeholder = { Text(stringResource(R.string.message_input_hint)) },
             singleLine = true,
@@ -388,7 +434,7 @@ private fun DmInput(
         // Круглая кнопка отправки (Telegram-стиль).
         Button(
             onClick = onSend,
-            enabled = value.isNotBlank(),
+        enabled = enabled && value.isNotBlank(),
             shape = androidx.compose.foundation.shape.CircleShape,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
             modifier = Modifier.size(48.dp),

@@ -350,6 +350,8 @@ class ChatState(
     /** Уведомление о приёме DM (id, sender): DmState обновляет открытую
      *  ленту. Устанавливается MainActivity; null, если DM-UI не активен. */
     var dmListener: ((dmId: String, sender: String) -> Unit)? = null
+    /** Локальный личный бан DM: ключ — DM-адрес партнёра. */
+    var isDmPeerBlocked: ((peer: String) -> Boolean)? = null
 
     val messages = mutableStateOf(storage.list(chatId, 200u))
     // Реакции на сообщения (spec §15.9): message_id → (peer_id → emoji).
@@ -1220,7 +1222,7 @@ class ChatState(
      *  (ECDH невозможен) или ошибке. DM **никогда** не отправляется
      *  открытым текстом. */
     fun sendDm(peer: String, payload: ByteArray): Boolean {
-        if (!isAllowedToSend()) return false
+        if (isDmPeerBlocked?.invoke(peer) == true) return false
         if (payload.isEmpty()) return false
         val message = try {
             buildDirectMessage(nextMessageId(), selfDmAddress, peer, payload)
@@ -2930,6 +2932,7 @@ class ChatState(
         } catch (_: Exception) {
             return false
         }
+        if (isDmPeerBlocked?.invoke(dm.sender) == true) return true
         // DM адресованы нам: recipient == selfPeerId. Сохраняем в хранилище
         // DM (шифрование at rest **устройство-специфичным** ключом —
         // DirectMessageStore.insert с device_secret из identityKeyPair).
