@@ -2607,14 +2607,26 @@ class ChatState(
                 emptyList(),
                 keyPair,
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            DiagLog.w(
+                "RoyChat",
+                "dag manifest build failed: ${e.javaClass.simpleName}: ${e.message}",
+            )
             return
         }
         try {
-            outbox.push(message)
-        } catch (_: Exception) {
+            val dropped = outbox.push(message)
+            DiagLog.d(
+                "RoyChat",
+                "dag manifest queued id=${message.id.take(8)} events=${manifest.eventIds.size} dropped=${dropped.size}",
+            )
+        } catch (e: Exception) {
             // Ошибка очереди — манифест не отправлен (повтор при следующем
             // контакте).
+            DiagLog.w(
+                "RoyChat",
+                "dag manifest queue failed: ${e.javaClass.simpleName}: ${e.message}",
+            )
         }
         drain()
     }

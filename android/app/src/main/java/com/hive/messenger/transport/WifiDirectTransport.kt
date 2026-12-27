@@ -18,6 +18,7 @@ import android.net.wifi.p2p.WifiP2pManager.ConnectionInfoListener
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.hive.messenger.diagnostics.DiagLog
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -74,6 +75,8 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
     /** Идёт попытка P2P connect. */
     private var connecting = false
+    private var localP2pAddress: String? = null
+    private var nextConnectAttemptAtMs: Long = 0L
 
     private var localServiceInfo: WifiP2pDnsSdServiceInfo? = null
     private var serviceRequest: WifiP2pDnsSdServiceRequest? = null
@@ -149,6 +152,10 @@ class WifiDirectTransport(private val context: Context) : Transport {
         // 2. Receiver: отслеживаем состояние P2P (пиры, соединение, группа).
         registerReceiverIfNeeded()
         registerDnsSdListeners()
+        wifiP2pManager.requestDeviceInfo(channel) { device ->
+            localP2pAddress = device?.deviceAddress
+            DiagLog.i(TAG, "Local P2P address learned=${device?.deviceAddress != null}")
+        }
 
         // 3. Рекламируем Roy-сервис и ищем совместимые DNS-SD service requests.
         advertiseRoyServiceAndDiscover()
@@ -161,6 +168,10 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 if (!running || device == null) return@DnsSdServiceResponseListener
                 if (registrationType?.startsWith(ROY_SERVICE_TYPE) == true) {
                     DiagLog.i(TAG, "Found Roy service: ${device.deviceName}")
+                    if (!shouldInitiate(device)) {
+                        DiagLog.i(TAG, "Waiting as responder; peer owns connection initiation")
+                        return@DnsSdServiceResponseListener
+                    }
                     connectToPeer(device)
                 }
             },
@@ -350,8 +361,13 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION ->
                     wifiP2pManager.requestConnectionInfo(channel, connectionInfoListener)
 
-                WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION ->
+                WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
+                    val device = intent.getParcelableExtra(
+                        WifiP2pManager.EXTRA_WIFI_P2P_DEVICE
+                    ) as? WifiP2pDevice
+                    if (device != null) localP2pAddress = device.deviceAddress
                     DiagLog.i(TAG, "This device changed")
+                }
 
                 WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION ->
                     DiagLog.i(TAG, "Wi-Fi P2P state changed")
@@ -383,14 +399,24 @@ class WifiDirectTransport(private val context: Context) : Transport {
     // Discovery → подключение
     // ------------------------------------------------------------------
 
+    /** Обе стороны видят P2P-адреса друг друга; connect инициирует только
+     *  сторона с большим адресом. Это исключает встречные запросы WPS. */
+    private fun shouldInitiate(device: WifiP2pDevice): Boolean {
+        val local = localP2pAddress ?: return false
+        val remote = device.deviceAddress ?: return false
+        return local.compareTo(remote, ignoreCase = true) > 0
+    }
+
     private fun connectToPeer(device: WifiP2pDevice) {
         if (!running || connecting) return
+        if (SystemClock.elapsedRealtime() < nextConnectAttemptAtMs) return
         connecting = true
         val config = WifiP2pConfig().apply {
             deviceAddress = device.deviceAddress
-            // Не являемся group owner: group owner должен один, intent=0
-            // склоняет нас к роли клиента.
-            groupOwnerIntent = 0
+            // Детерминированный инициатор становится group owner, отвечающая
+            // сторона не вызывает connect одновременно. Это устраняет
+            // симметричные встречные WPS-запросы (FAILURE reason=2).
+            groupOwnerIntent = 15
         }
         wifiP2pManager.connect(channel, config, object : ActionListener {
             override fun onSuccess() {
@@ -404,6 +430,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
 
             override fun onFailure(reasonCode: Int) {
                 connecting = false
+                nextConnectAttemptAtMs = SystemClock.elapsedRealtime() + RECONNECT_DELAY_MS
                 DiagLog.w(TAG, "Connection failed: $reasonCode")
                 // Узлы могут появиться позже — повторный DNS-SD discovery.
                 mainHandler.postDelayed({

@@ -140,6 +140,7 @@ class BleTransport(private val context: Context) : Transport {
 
     private fun failStart(error: Exception) {
         synchronized(lock) { running = false }
+        DiagLog.w(TAG, "BLE start failed: ${error.javaClass.simpleName}: ${error.message}")
         mainHandler.post { onStartError?.invoke(error) }
     }
 
@@ -152,6 +153,7 @@ class BleTransport(private val context: Context) : Transport {
 
     private fun failStartAsync(error: Exception) {
         if (!running) return
+        DiagLog.w(TAG, "BLE startup failure: ${error.message}")
         mainHandler.post { if (running) onStartError?.invoke(error) }
     }
 

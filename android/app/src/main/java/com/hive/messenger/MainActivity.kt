@@ -327,6 +327,7 @@ fun RoyApp() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             add(android.Manifest.permission.BLUETOOTH_SCAN)
             add(android.Manifest.permission.BLUETOOTH_CONNECT)
+            add(android.Manifest.permission.BLUETOOTH_ADVERTISE)
         } else {
             add(android.Manifest.permission.ACCESS_FINE_LOCATION)
         }
@@ -514,7 +515,11 @@ fun RoyApp() {
                 transportUiHandler.post { currentChatState.value.onIncoming(data) }
             }
             wifiTransport.start(
-                onSuccess = { currentChatState.value.drain() },
+                onSuccess = {
+                    currentChatState.value.drain()
+                    currentChatState.value.sendPublicKeyExchange()
+                    currentChatState.value.sendDagManifest()
+                },
                 onError = { _ -> },
             )
         }
