@@ -457,6 +457,39 @@ Infinix X6837 A; копия для второго телефона лежит в
   Docker image, wreq JNI all ABI, Android debug и signed release. На
   реальном устройстве новый DM-бан ещё не проверялся (телефон отключён).
 
+### Инцидент Mesh-испытаний 27.12.2026: первичный разбор и исправления
+- Симптомы: BLE-следов в логах нет (`availability.ble=false`); Wi-Fi Direct
+  десятки раз получает `Connection failed: 2` и формирует группу лишь через
+  минуты; TEXT уходит с `ackRequired=false`; получатель пишет
+  `decrypt/verify failed`.
+- Корневая причина BLE: отсутствовали `BLUETOOTH_ADVERTISE` в манифесте и
+  runtime-запросе. `startServer` получал SecurityException, `failStart`
+  молча сбрасывал running. Добавлены permission и логи причины отказа.
+- Корневая причина Wi-Fi Direct: обе стороны симметрично вызывали
+  `connect()` с `groupOwnerIntent=0`. Теперь инициатор детерминируется
+  сравнением локального и удалённого P2P-адреса; только инициатор вызывает
+  connect с intent=15 (group owner), отвечающая сторона ждёт. Добавлен
+  cooldown после ошибки.
+- Корневая причина пустого состава/отказа дешифровки: Wi-Fi Direct onSuccess
+  вызывал только drain; публичные ключи и DAG-манифест ставились в очередь
+  только при BLE/WSS onSuccess. В офлайн-сценарии без успешного WSS/BLE
+  membership-события не синхронизировались, `members` был неполным,
+  `ackRequired=false` и sender key не рассылался. Теперь WiFi onSuccess
+  вызывает drain + sendPublicKeyExchange + sendDagManifest. Добавлены логи
+  `dag manifest queued/build failed` для проверки следующего прогона.
+- Коммит `be40f1f`; на момент записи CI ещё не завершён. Требуется повторное
+  реальное испытание с новым APK и логами; текущий разбор не является
+  device-приёмкой.
+- `be40f1f`: CI `52150247604` completed success — Rust core/relay, supply
+  chain, Relay Docker image, wreq JNI all ABI, Android debug и signed release.
+  На Infinix X6837 (Android 13) старый debug удалён с данными по разрешению
+  пользователя, установлен signed release (не debuggable), сетевые/аудио/
+  camera runtime-разрешения выданы. Новый APK запущен; RoyBle сообщает
+  `BLE start failed: Bluetooth is not enabled` (Bluetooth выключен на
+  телефоне), Wi-Fi Direct: `Local P2P address learned=true`, local service
+  advertised, DNS-SD discovery started. Повторный многоконтурный тест mesh
+  пользователем ещё не выполнен; устройство доступно по adb.
+
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
   React, DirectMessage, PluginAction }` и `allows_capability(group,target,
