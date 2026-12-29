@@ -1140,9 +1140,10 @@ class ChatState(
         return true
     }
 
-    /** Уникальный id сообщения на основе времени и размера ленты. */
+    /** Криптографически случайный UUID исключает коллизии служебных и
+     *  пользовательских сообщений, созданных в одну секунду. */
     private fun nextMessageId(): String =
-        "msg-${System.currentTimeMillis() / 1000}-${messages.value.size}"
+        "msg-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}"
 
     /** Записывает голосовую заметку (Opus) и отправляет как [MessageType.Voice]
      *  с приоритетом high (spec §4.2). [pcm16] — 16-бит LE моно PCM с

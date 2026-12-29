@@ -195,7 +195,9 @@ class BleTransport(private val context: Context) : Transport {
                 .setTimeout(0)
                 .build()
             val data = AdvertiseData.Builder()
-                .setIncludeDeviceName(true)
+                // Legacy BLE advertisement ≤31 байт: имя устройства + UUID
+                // давали ADVERTISE_FAILED_DATA_TOO_BIG (код 1).
+                .setIncludeDeviceName(false)
                 .addServiceUuid(android.os.ParcelUuid(RoyBleProfile.SERVICE_UUID))
                 .build()
             val advertiser = bluetoothAdapter.bluetoothLeAdvertiser ?: run {

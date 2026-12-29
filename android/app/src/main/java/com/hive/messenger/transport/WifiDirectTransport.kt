@@ -77,6 +77,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
     private var connecting = false
     private var localP2pAddress: String? = null
     private var nextConnectAttemptAtMs: Long = 0L
+    private val localRoleToken = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
 
     private var localServiceInfo: WifiP2pDnsSdServiceInfo? = null
     private var serviceRequest: WifiP2pDnsSdServiceRequest? = null
@@ -168,17 +169,18 @@ class WifiDirectTransport(private val context: Context) : Transport {
                 if (!running || device == null) return@DnsSdServiceResponseListener
                 if (registrationType?.startsWith(ROY_SERVICE_TYPE) == true) {
                     DiagLog.i(TAG, "Found Roy service: ${device.deviceName}")
-                    if (!shouldInitiate(device)) {
-                        DiagLog.i(TAG, "Waiting as responder; peer owns connection initiation")
-                        return@DnsSdServiceResponseListener
-                    }
-                    connectToPeer(device)
                 }
             },
-            WifiP2pManager.DnsSdTxtRecordListener { _, txtRecordMap, _ ->
+            WifiP2pManager.DnsSdTxtRecordListener { _, txtRecordMap, device ->
+                if (!running || device == null) return@DnsSdTxtRecordListener
                 if (txtRecordMap["v"] != "1") {
                     DiagLog.w(TAG, "Ignoring incompatible Roy service TXT")
+                    return@DnsSdTxtRecordListener
                 }
+                val remoteRole = txtRecordMap["r"] ?: return@DnsSdTxtRecordListener
+                val initiate = localRoleToken > remoteRole
+                DiagLog.i(TAG, "Roy service role: ${if (initiate) "initiator" else "responder"}")
+                if (initiate) connectToPeer(device)
             },
         )
     }
@@ -189,7 +191,7 @@ class WifiDirectTransport(private val context: Context) : Transport {
             val info = WifiP2pDnsSdServiceInfo.newInstance(
                 ROY_SERVICE_INSTANCE,
                 ROY_SERVICE_TYPE,
-                mapOf("v" to "1"),
+                mapOf("v" to "1", "r" to localRoleToken),
             )
             localServiceInfo = info
             wifiP2pManager.addLocalService(channel, info, object : ActionListener {
@@ -398,14 +400,6 @@ class WifiDirectTransport(private val context: Context) : Transport {
     // ------------------------------------------------------------------
     // Discovery → подключение
     // ------------------------------------------------------------------
-
-    /** Обе стороны видят P2P-адреса друг друга; connect инициирует только
-     *  сторона с большим адресом. Это исключает встречные запросы WPS. */
-    private fun shouldInitiate(device: WifiP2pDevice): Boolean {
-        val local = localP2pAddress ?: return false
-        val remote = device.deviceAddress ?: return false
-        return local.compareTo(remote, ignoreCase = true) > 0
-    }
 
     private fun connectToPeer(device: WifiP2pDevice) {
         if (!running || connecting) return
