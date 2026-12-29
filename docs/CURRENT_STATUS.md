@@ -607,6 +607,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   предыдущем срезе. PluginSessionStore: rustfmt `632ffd5`, Rust core
   `52597778148` успешен, включая все новые тесты сессий. Android-сборка
   PluginSessionStore ещё выполняется; полный CI ожидается.
+- `core/src/plugin_relationship.rs`: `PluginContactEligibility` +
+  `plugin_peer_paths` — переносимая политика адресных приглашений. Возвращает
+  только `SharedGroup{group_id}` для активной общей группы, где у Алисы нет
+  мьюта/бана, и/или `DirectMessage` при реальной DM-истории без личного DM-
+  бана. Нет общих групп/DM → пустой список. Тесты: мьютированная G
+  исключается, другая группа остаётся; пустая история/DM-бан не дают
+  DirectMessage; дубли групп нормализуются. Rust core CI проверяется следующим
+  прогоном; Android для 632ffd5 ещё в работе.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

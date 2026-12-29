@@ -27,6 +27,7 @@ pub mod message;
 pub mod moderation;
 pub mod persistent_queue;
 pub mod plugin_manifest;
+pub mod plugin_relationship;
 pub mod plugin_session;
 pub mod post_quantum;
 pub mod queue;
@@ -104,6 +105,7 @@ pub use plugin_manifest::{
     check_plugin_manifest_compatible, parse_plugin_manifest, PluginCapabilities, PluginManifest,
     PluginManifestError,
 };
+pub use plugin_relationship::{plugin_peer_paths, PluginContactEligibility, PluginPeerPath};
 pub use plugin_session::{PluginSessionError, PluginSessionInfo, PluginSessionStore};
 pub use post_quantum::{
     generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
