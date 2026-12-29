@@ -360,13 +360,19 @@ impl MembershipLog {
         peer_id: &str,
         until_ms: u64,
     ) -> Result<(), MembershipError> {
+        let cutoff = self
+            .dag
+            .topological_order(group_id)?
+            .map(|events| events.len() as i64)
+            .unwrap_or(0);
         let conn = self.lock()?;
         conn.execute(
-            "INSERT INTO membership_exclusions (group_id, peer_id, until_ms)
-             VALUES (?1, ?2, ?3)
+            "INSERT INTO membership_exclusions (group_id, peer_id, until_ms, cutoff_seq)
+             VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(group_id, peer_id) DO UPDATE SET
-                 until_ms = MAX(until_ms, excluded.until_ms)",
-            params![group_id, peer_id, until_ms as i64],
+                 until_ms = MAX(until_ms, excluded.until_ms),
+                 cutoff_seq = MAX(cutoff_seq, excluded.cutoff_seq)",
+            params![group_id, peer_id, until_ms as i64, cutoff],
         )?;
         Ok(())
     }
@@ -374,7 +380,8 @@ impl MembershipLog {
     pub fn clear_expired_exclusions(&self, now_ms: u64) -> Result<(), MembershipError> {
         let conn = self.lock()?;
         conn.execute(
-            "DELETE FROM membership_exclusions WHERE until_ms <= ?1",
+            "UPDATE membership_exclusions SET until_ms = 0
+             WHERE until_ms > 0 AND until_ms <= ?1",
             params![now_ms as i64],
         )?;
         Ok(())
@@ -400,15 +407,23 @@ impl MembershipLog {
         // Текущий состав (до применения) — для вычисления кворума.
         let initial = self.load_state(group_id)?;
         let mut members: HashSet<PeerId> = initial.members.into_iter().collect();
-        let exclusions: HashSet<PeerId> = {
+        let exclusions: HashMap<PeerId, (i64, i64)> = {
             let conn = self.lock()?;
             let mut statement = conn.prepare(
-                "SELECT peer_id FROM membership_exclusions WHERE group_id = ?1",
+                "SELECT peer_id, until_ms, cutoff_seq FROM membership_exclusions
+                 WHERE group_id = ?1",
             )?;
-            let rows = statement.query_map(params![group_id], |row| row.get::<_, String>(0))?;
-            let mut peers = HashSet::new();
+            let rows = statement.query_map(params![group_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            let mut peers = HashMap::new();
             for peer in rows {
-                peers.insert(peer?);
+                let (peer, until, cutoff) = peer?;
+                peers.insert(peer, (until, cutoff));
             }
             peers
         };
@@ -436,7 +451,7 @@ impl MembershipLog {
                 .or_insert(vote_payload.approve);
         }
 
-        for event in &events {
+        for (seq, event) in events.iter().enumerate() {
             // Пропускаем уже применённые (идемпотентность).
             if applied.contains(&event.event_id) {
                 continue;
@@ -470,8 +485,10 @@ impl MembershipLog {
                     if event.author != payload.peer_id {
                         continue;
                     }
-                    if exclusions.contains(&payload.peer_id) {
-                        continue;
+                    if let Some((until, cutoff)) = exclusions.get(&payload.peer_id) {
+                        if *until > 0 || (seq as i64) < *cutoff {
+                            continue;
+                        }
                     }
                     let is_genesis_branch = payload.genesis && applied.is_empty();
                     let requires_nonempty_members = !payload.genesis && members.is_empty();
@@ -597,6 +614,7 @@ impl MembershipLog {
                 group_id TEXT NOT NULL,
                 peer_id TEXT NOT NULL,
                 until_ms INTEGER NOT NULL,
+                cutoff_seq INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (group_id, peer_id)
              )",
             [],
@@ -632,15 +650,23 @@ impl MembershipLog {
         };
         applied.sort();
         let applied_set: HashSet<&str> = applied.iter().map(String::as_str).collect();
-        let excluded: HashSet<PeerId> = {
+        let excluded: HashMap<PeerId, (i64, i64)> = {
             let conn = self.lock()?;
             let mut statement = conn.prepare(
-                "SELECT peer_id FROM membership_exclusions WHERE group_id = ?1",
+                "SELECT peer_id, until_ms, cutoff_seq FROM membership_exclusions
+                 WHERE group_id = ?1",
             )?;
-            let rows = statement.query_map(params![group_id], |row| row.get::<_, String>(0))?;
-            let mut peers = HashSet::new();
+            let rows = statement.query_map(params![group_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            let mut peers = HashMap::new();
             for peer in rows {
-                peers.insert(peer?);
+                let (peer, until, cutoff) = peer?;
+                peers.insert(peer, (until, cutoff));
             }
             peers
         };
@@ -651,13 +677,18 @@ impl MembershipLog {
             return Err(MembershipError::Database("DAG contains a cycle".to_owned()));
         };
         let mut members: HashSet<PeerId> = HashSet::new();
-        for event in events {
+        for (seq, event) in events.into_iter().enumerate() {
             if !applied_set.contains(event.event_id.as_str()) || !is_membership_kind(event.kind) {
                 continue;
             }
             let Ok(payload) = decode_membership_payload(&event.payload) else {
                 continue;
             };
+            if let Some((until, cutoff)) = excluded.get(&payload.peer_id) {
+                if *until > 0 || (seq as i64) < *cutoff {
+                    continue;
+                }
+            }
             match event.kind {
                 DagEventKind::Join => {
                     members.insert(payload.peer_id);
@@ -669,7 +700,6 @@ impl MembershipLog {
             }
         }
         let mut member_vec: Vec<PeerId> = members.into_iter().collect();
-        member_vec.retain(|member| !excluded.contains(member));
         member_vec.sort();
         Ok(MembershipState {
             members: member_vec,
@@ -1572,5 +1602,35 @@ mod tests {
         assert!(applied.applied_events.contains(&join.event_id));
         assert!(applied.applied_events.contains(&leave.event_id));
         assert_eq!(log.state("g1").expect("state"), applied);
+    }
+
+    #[test]
+    fn banned_device_needs_new_join_after_exclusion_expires() {
+        let log = open_log();
+        let dag = log.dag_store();
+        bootstrap_alice(&log, "g1");
+        let (_join, _, _) = make_join_event_with_proof(&dag, "g1", "bob", "secret", 1_000, 2);
+        let with_bob = log
+            .apply_pending_with_password("g1", "secret", 1_001)
+            .expect("bob joins");
+        assert!(with_bob.members.contains(&"bob".to_owned()));
+        log.exclude_banned("g1", "bob", 5_000).expect("exclude");
+        assert_eq!(
+            log.state("g1").expect("banned state").members,
+            vec!["alice".to_owned()]
+        );
+        log.clear_expired_exclusions(5_000).expect("expire");
+        // Истёкший бан не восстанавливает старый JOIN.
+        assert_eq!(
+            log.state("g1").expect("expired state").members,
+            vec!["alice".to_owned()]
+        );
+        let (rejoin, _, _) =
+            make_join_event_with_proof(&dag, "g1", "bob", "secret", 5_000, 3);
+        let state = log
+            .apply_pending_with_password("g1", "secret", 5_001)
+            .expect("rejoin after expiry");
+        assert!(state.members.contains(&"bob".to_owned()));
+        assert!(state.applied_events.contains(&rejoin.event_id));
     }
 }
