@@ -110,10 +110,12 @@ impl PluginMessageStore {
                 "SELECT message_id, session_id, sender_peer_id, plugin_id,
                         application_type, payload, created_at_ms
                  FROM (
-                     SELECT * FROM plugin_session_messages
+                     SELECT rowid AS rid, message_id, session_id, sender_peer_id, plugin_id,
+                            application_type, payload, created_at_ms
+                     FROM plugin_session_messages
                      WHERE session_id = ?1 AND plugin_id = ?2
-                     ORDER BY created_at_ms DESC, rowid DESC LIMIT ?3
-                 ) ORDER BY created_at_ms ASC, rowid ASC",
+                     ORDER BY created_at_ms DESC, rid DESC LIMIT ?3
+                 ) ORDER BY created_at_ms ASC, rid ASC",
             )
             .map_err(|e| PluginSessionError::Database(e.to_string()))?;
         let rows = statement
