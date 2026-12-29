@@ -355,6 +355,7 @@ class ChatState(
     /** Ответ Accept/Decline на ранее выданное DM-приглашение. Вызывается
      *  после pairwise-расшифровки; возвращает true только при валидной сессии. */
     var pluginInviteControlHandler: ((peer: String, sessionId: String, pluginId: String, accept: Boolean) -> Boolean)? = null
+    var pluginDataHandler: ((peer: String, sessionId: String, pluginId: String, applicationType: String, payload: ByteArray) -> Boolean)? = null
 
     val messages = mutableStateOf(storage.list(chatId, 200u))
     // Реакции на сообщения (spec §15.9): message_id → (peer_id → emoji).
@@ -1688,6 +1689,25 @@ class ChatState(
             val dm = tryDecryptDm(raw) ?: return
             val envelope = com.hive.messenger.plugin.PluginInviteDm.parse(dm.payload) ?: return
             if (envelope.kind != com.hive.messenger.core.PluginPeerKind.INVITE) {
+                if (envelope.kind == com.hive.messenger.core.PluginPeerKind.DATA) {
+                    val payload = try {
+                        java.util.Base64.getDecoder().decode(envelope.payloadBase64)
+                    } catch (_: Exception) {
+                        return
+                    }
+                    val handled = pluginDataHandler?.invoke(
+                        raw.sender,
+                        envelope.sessionId,
+                        envelope.targetPluginId,
+                        envelope.applicationType,
+                        payload,
+                    ) == true
+                    if (!handled) return
+                    rememberSeen(raw.id)
+                    sendDeliveryAck(dm.id, dm.sender)
+                    recordDeliveryAck(dm.id, dm.sender)
+                    return
+                }
                 val accept = when (envelope.kind) {
                     com.hive.messenger.core.PluginPeerKind.ACCEPT -> true
                     com.hive.messenger.core.PluginPeerKind.DECLINE -> false

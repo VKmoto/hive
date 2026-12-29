@@ -19,8 +19,12 @@ class PluginHostService : Service() {
     private var grants: PluginGrantStore? = null
 
     private val handshake = object : IPluginHostService.Stub() {
-        override fun connect(pluginId: String?, launchToken: String?): ICapabilityBroker? {
-            if (pluginId.isNullOrBlank() || launchToken.isNullOrBlank()) return null
+        override fun connect(
+            pluginId: String?,
+            launchToken: String?,
+            callback: IPluginService?,
+        ): ICapabilityBroker? {
+            if (pluginId.isNullOrBlank() || launchToken.isNullOrBlank() || callback == null) return null
             val security = auth ?: return null
             val callerUid = Binder.getCallingUid()
             val identity = resolver ?: return null
@@ -49,7 +53,7 @@ class PluginHostService : Service() {
             } catch (_: Exception) {
                 emptySet()
             }
-            return CapabilityBroker(
+            val broker = CapabilityBroker(
                 security,
                 identity,
                 sessionToken,
@@ -58,6 +62,18 @@ class PluginHostService : Service() {
                 declared,
                 grants,
             )
+            val registered = PluginHostRuntime.registerConnection(
+                pluginId,
+                sessionToken,
+                callback,
+            ) {
+                grants?.effectiveGrants(pluginId, principal.certSha256, declared).orEmpty()
+            }
+            if (!registered) {
+                security.revoke(sessionToken)
+                return null
+            }
+            return broker
         }
     }
 
@@ -76,6 +92,7 @@ class PluginHostService : Service() {
     }
 
     override fun onDestroy() {
+        PluginHostRuntime.clearConnections()
         auth = null
         resolver = null
         registry = null
@@ -93,6 +110,9 @@ class PluginHostService : Service() {
         private val declaredCapabilities: Set<String>,
         private val grants: PluginGrantStore?,
     ) : ICapabilityBroker.Stub() {
+        private fun effectiveGrants(): Set<String> =
+            grants?.effectiveGrants(pluginId, certSha256, declaredCapabilities).orEmpty()
+
         private fun authorized(): Boolean {
             val principal = security.authorize(sessionToken, Binder.getCallingUid(), identity)
                 ?: return false
@@ -113,16 +133,29 @@ class PluginHostService : Service() {
 
         override fun getGrants(): Array<String> {
             if (!authorized()) throw SecurityException("plugin session is not authorized")
-            val effective = grants?.effectiveGrants(
-                pluginId,
-                certSha256,
-                declaredCapabilities,
-            ).orEmpty()
-            return effective.sorted().toTypedArray()
+            return effectiveGrants().sorted().toTypedArray()
+        }
+
+        override fun sendPlugin(
+            sessionId: String?,
+            applicationType: String?,
+            payload: ByteArray?,
+        ): Boolean {
+            if (!authorized()) throw SecurityException("plugin session is not authorized")
+            if (PluginCapabilityPolicy.allows(effectiveGrants(), "sendPlugin").not()) {
+                throw SecurityException("sendPlugin capability is not granted")
+            }
+            if (sessionId.isNullOrBlank() || applicationType.isNullOrBlank() || payload == null) {
+                return false
+            }
+            return PluginHostRuntime.sendPlugin(pluginId, sessionId, applicationType, payload)
         }
 
         override fun disconnect() {
-            if (authorized()) security.revoke(sessionToken)
+            if (authorized()) {
+                PluginHostRuntime.unregisterConnection(pluginId, sessionToken)
+                security.revoke(sessionToken)
+            }
         }
     }
 

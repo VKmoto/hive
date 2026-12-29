@@ -491,6 +491,19 @@ fun RoyApp() {
         chatState.pluginInviteControlHandler = { peer, sessionId, pluginId, accept ->
             dmState.resolvePluginInviteControl(peer, sessionId, pluginId, accept)
         }
+        chatState.pluginDataHandler = { peer, sessionId, pluginId, applicationType, payload ->
+            dmState.handleIncomingPluginSessionData(
+                peer,
+                sessionId,
+                pluginId,
+                applicationType,
+                payload,
+            )
+        }
+        com.hive.messenger.plugin.PluginHostRuntime.setSendPluginHandler {
+                pluginId, sessionId, applicationType, payload ->
+            dmState.sendPluginSessionData(sessionId, pluginId, applicationType, payload)
+        }
     }
 
     // Запуск транспорта после получения разрешений; входящие → активный чат;

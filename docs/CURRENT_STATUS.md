@@ -789,6 +789,21 @@ Infinix X6837 A; копия для второго телефона лежит в
   Data в процесс плагина/local host callback и AIDL sendPlugin ещё не
   подключены; входящие Data пока отбрасываются. Личный DM-бан действует
   через ChatState.sendPluginPeerDm. Изменения ожидают CI.
+- Двусторонний Data через callback: AIDL IPluginService.onPluginMessage
+  (sessionId,fromPeerId,applicationType,payload); IPluginHostService.connect
+  принимает callback. PluginHostRuntime регистрирует одно соединение на
+  pluginId, linkToDeath отзывает сессию, старый callback снимается; доставка
+  проверяет живой effective grant onPluginMessage. ICapabilityBroker.
+  sendPlugin(sessionId,applicationType,payload) требует authorize и живой
+  grant sendPlugin, вызывает MainActivity handler → DmState.
+  sendPluginSessionData. Она рассылает Data удалённым accepted через DM и
+  доставляет локальную копию callback Алисе; true только если все удалённые
+  в очереди и локальная доставка принята. Входящий Data в ChatState
+  расшифрован, декодирован из base64 и через pluginDataHandler → DmState
+  проверяет открытую сессию, pluginId, accepted self/отправителя, затем
+  доставляет плагину; ACK только после true. Пользовательскую DM-ленту Data
+  не попадает. Изменения ожидают CI; возможны ошибки сгенерированных
+  nullable типов AIDL/колбэков.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

@@ -1,6 +1,7 @@
 package com.hive.messenger.plugin
 
 import android.content.Context
+import android.os.IBinder
 
 /**
  * Процессные (не персистентные) состояние и токены plugin-хоста. Секреты
@@ -14,6 +15,18 @@ object PluginHostRuntime {
 
     @Volatile
     private var resolver: PluginPackageResolver? = null
+
+    @Volatile
+    private var sendPluginHandler: ((String, String, String, ByteArray) -> Boolean)? = null
+
+    private data class Connection(
+        val sessionToken: String,
+        val callback: IPluginService,
+        val liveGrants: () -> Set<String>,
+        val death: IBinder.DeathRecipient,
+    )
+
+    private val connections = HashMap<String, Connection>()
 
     fun auth(context: Context): PluginBindingAuth {
         bindingAuth?.let { return it }
@@ -30,6 +43,94 @@ object PluginHostRuntime {
             }
         }
     }
+
+    /** Регистрируется самим broker только после полной аутентификации. */
+    fun registerConnection(
+        pluginId: String,
+        sessionToken: String,
+        callback: IPluginService,
+        liveGrants: () -> Set<String>,
+    ): Boolean {
+        val death = IBinder.DeathRecipient { unregisterConnection(pluginId, sessionToken) }
+        return try {
+            callback.asBinder().linkToDeath(death, 0)
+            val replaced = synchronized(this) {
+                val old = connections.put(pluginId, Connection(sessionToken, callback, liveGrants, death))
+                old
+            }
+            replaced?.let {
+                try { it.callback.asBinder().unlinkToDeath(it.death, 0) } catch (_: Exception) {}
+                bindingAuth?.revoke(it.sessionToken)
+            }
+            true
+        } catch (_: Exception) {
+            try { callback.asBinder().unlinkToDeath(death, 0) } catch (_: Exception) {}
+            false
+        }
+    }
+
+    fun unregisterConnection(pluginId: String, sessionToken: String) {
+        val removed = synchronized(this) {
+            val current = connections[pluginId]
+            if (current?.sessionToken == sessionToken) connections.remove(pluginId) else null
+        }
+        if (removed != null) {
+            bindingAuth?.revoke(sessionToken)
+            try { removed.callback.asBinder().unlinkToDeath(removed.death, 0) } catch (_: Exception) {}
+        }
+    }
+
+    fun clearConnections() {
+        val old = synchronized(this) {
+            val values = connections.values.toList()
+            connections.clear()
+            values
+        }
+        for (connection in old) {
+            bindingAuth?.revoke(connection.sessionToken)
+            try {
+                connection.callback.asBinder().unlinkToDeath(connection.death, 0)
+            } catch (_: Exception) {
+                // Процесс уже мёртв.
+            }
+        }
+    }
+
+    /** Вызывается host-логикой после проверки сессии/accepted и до ACK. */
+    fun deliverIncomingPluginData(
+        pluginId: String,
+        sessionId: String,
+        fromPeerId: String,
+        applicationType: String,
+        payload: ByteArray,
+    ): Boolean {
+        val connection = synchronized(this) { connections[pluginId] } ?: return false
+        val allowed = try { connection.liveGrants() } catch (_: Exception) { emptySet() }
+        if ("onPluginMessage" !in allowed) return false
+        return try {
+            connection.callback.onPluginMessage(
+                sessionId,
+                fromPeerId,
+                applicationType,
+                payload,
+            )
+        } catch (_: Exception) {
+            unregisterConnection(pluginId, connection.sessionToken)
+            false
+        }
+    }
+
+    /** Устанавливается MainActivity: проверки сессии/capability уже в broker. */
+    fun setSendPluginHandler(handler: (String, String, String, ByteArray) -> Boolean) {
+        sendPluginHandler = handler
+    }
+
+    fun sendPlugin(
+        pluginId: String,
+        sessionId: String,
+        applicationType: String,
+        payload: ByteArray,
+    ): Boolean = sendPluginHandler?.invoke(pluginId, sessionId, applicationType, payload) == true
 
     /**
      * Для стороннего сертификата требует thirdPartyWarningAccepted=true

@@ -8,5 +8,6 @@ interface ICapabilityBroker {
     int getHostApiVersion();
     String getPluginId();
     String[] getGrants();
+    boolean sendPlugin(in String sessionId, in String applicationType, in byte[] payload);
     void disconnect();
 }

@@ -396,7 +396,41 @@ class DmState(
                     allQueued = false
                 }
             }
-            allQueued
+            val localDelivered = com.hive.messenger.plugin.PluginHostRuntime
+                .deliverIncomingPluginData(
+                    pluginId,
+                    sessionId,
+                    selfPeerId,
+                    applicationType,
+                    payload,
+                )
+            allQueued && localDelivered
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Входящий Data: только участник открытой сессии; доставка плагину
+     *  разрешена живым grant onPluginMessage внутри PluginHostRuntime. */
+    fun handleIncomingPluginSessionData(
+        peerId: String,
+        sessionId: String,
+        pluginId: String,
+        applicationType: String,
+        payload: ByteArray,
+    ): Boolean {
+        val sessions = pluginSessionStore ?: return false
+        return try {
+            val info = sessions.session(sessionId)
+            if (info.closed || info.pluginId != pluginId) return false
+            if (selfPeerId !in info.acceptedPeers || peerId !in info.acceptedPeers) return false
+            com.hive.messenger.plugin.PluginHostRuntime.deliverIncomingPluginData(
+                pluginId,
+                sessionId,
+                peerId,
+                applicationType,
+                payload,
+            )
         } catch (_: Exception) {
             false
         }
