@@ -2,6 +2,8 @@ package com.hive.messenger.plugin
 
 import com.hive.messenger.core.PluginPeerEnvelope
 import com.hive.messenger.core.PluginPeerKind
+import com.hive.messenger.core.encodePluginAccept
+import com.hive.messenger.core.encodePluginDecline
 import com.hive.messenger.core.decodePluginPeerEnvelope
 import com.hive.messenger.core.encodePluginInvite
 
@@ -20,6 +22,16 @@ object PluginInviteDm {
         return prefix + envelope
     }
 
+    fun encodeAccept(sessionId: String, pluginId: String): ByteArray {
+        val envelope = encodePluginAccept(sessionId, pluginId)
+        return prefix + envelope
+    }
+
+    fun encodeDecline(sessionId: String, pluginId: String): ByteArray {
+        val envelope = encodePluginDecline(sessionId, pluginId)
+        return prefix + envelope
+    }
+
     fun parse(payload: ByteArray): PluginPeerEnvelope? {
         if (payload.size <= prefix.size) return null
         for (index in prefix.indices) {
@@ -34,4 +46,6 @@ object PluginInviteDm {
 
     fun isInvite(payload: ByteArray): Boolean =
         parse(payload)?.kind == PluginPeerKind.INVITE
+
+    fun isValid(payload: ByteArray): Boolean = parse(payload) != null
 }

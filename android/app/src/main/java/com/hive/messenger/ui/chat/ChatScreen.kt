@@ -352,6 +352,9 @@ class ChatState(
     var dmListener: ((dmId: String, sender: String) -> Unit)? = null
     /** Локальный личный бан DM: ключ — DM-адрес партнёра. */
     var isDmPeerBlocked: ((peer: String) -> Boolean)? = null
+    /** Ответ Accept/Decline на ранее выданное DM-приглашение. Вызывается
+     *  после pairwise-расшифровки; возвращает true только при валидной сессии. */
+    var pluginInviteControlHandler: ((peer: String, sessionId: String, pluginId: String, accept: Boolean) -> Boolean)? = null
 
     val messages = mutableStateOf(storage.list(chatId, 200u))
     // Реакции на сообщения (spec §15.9): message_id → (peer_id → emoji).
@@ -1231,7 +1234,7 @@ class ChatState(
      *  id задаёт вызывающий DmState, чтобы локальная карточка и сетевое
      *  сообщение имели одинаковый идентификатор доставки. */
     fun sendPluginPeerDm(peer: String, payload: ByteArray, id: String): Boolean {
-        if (!com.hive.messenger.plugin.PluginInviteDm.isInvite(payload)) return false
+        if (!com.hive.messenger.plugin.PluginInviteDm.isValid(payload)) return false
         return sendDmPayload(peer, payload, MessageType.PLUGIN_PEER, id)
     }
 
@@ -1683,7 +1686,25 @@ class ChatState(
             if (alreadySeen(raw.id)) return
             if (isDmPeerBlocked?.invoke(raw.sender) == true) return
             val dm = tryDecryptDm(raw) ?: return
-            if (!com.hive.messenger.plugin.PluginInviteDm.isInvite(dm.payload)) return
+            val envelope = com.hive.messenger.plugin.PluginInviteDm.parse(dm.payload) ?: return
+            if (envelope.kind != com.hive.messenger.core.PluginPeerKind.INVITE) {
+                val accept = when (envelope.kind) {
+                    com.hive.messenger.core.PluginPeerKind.ACCEPT -> true
+                    com.hive.messenger.core.PluginPeerKind.DECLINE -> false
+                    else -> return
+                }
+                val handled = pluginInviteControlHandler?.invoke(
+                    raw.sender,
+                    envelope.sessionId,
+                    envelope.targetPluginId,
+                    accept,
+                ) == true
+                if (!handled) return
+                rememberSeen(raw.id)
+                sendDeliveryAck(dm.id, dm.sender)
+                recordDeliveryAck(dm.id, dm.sender)
+                return
+            }
             val store = dmStore ?: return
             val deviceSecret = identityKeyPair?.secretKey ?: return
             val hasDmHistory = try {

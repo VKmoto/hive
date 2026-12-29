@@ -142,6 +142,39 @@ pub fn encode_plugin_invite(
     })
 }
 
+fn encode_plugin_control(
+    kind: PluginPeerKind,
+    session_id: String,
+    plugin_id: String,
+) -> Result<Vec<u8>, PluginPeerError> {
+    encode_plugin_peer_envelope(PluginPeerEnvelope {
+        schema_version: PLUGIN_PEER_SCHEMA_VERSION,
+        kind,
+        session_id,
+        source_plugin_id: plugin_id.clone(),
+        target_plugin_id: plugin_id,
+        game_id: String::new(),
+        application_type: String::new(),
+        payload_base64: String::new(),
+    })
+}
+
+#[uniffi::export]
+pub fn encode_plugin_accept(
+    session_id: String,
+    plugin_id: String,
+) -> Result<Vec<u8>, PluginPeerError> {
+    encode_plugin_control(PluginPeerKind::Accept, session_id, plugin_id)
+}
+
+#[uniffi::export]
+pub fn encode_plugin_decline(
+    session_id: String,
+    plugin_id: String,
+) -> Result<Vec<u8>, PluginPeerError> {
+    encode_plugin_control(PluginPeerKind::Decline, session_id, plugin_id)
+}
+
 #[uniffi::export]
 pub fn decode_plugin_peer_envelope(bytes: Vec<u8>) -> Result<PluginPeerEnvelope, PluginPeerError> {
     if bytes.len() > PLUGIN_PEER_MAX_PAYLOAD_BYTES + 65_536 {
@@ -206,6 +239,21 @@ mod tests {
         assert_eq!(envelope.kind, PluginPeerKind::Invite);
         assert_eq!(envelope.game_id, "chess");
         assert_eq!(envelope.source_plugin_id, envelope.target_plugin_id);
+    }
+
+    #[test]
+    fn accept_and_decline_helpers_have_control_kind_and_no_payload() {
+        let bytes = encode_plugin_accept("session-1".into(), "com.example.chess".into())
+            .expect("accept");
+        let envelope = decode_plugin_peer_envelope(bytes).expect("decode");
+        assert_eq!(envelope.kind, PluginPeerKind::Accept);
+        assert!(envelope.payload_base64.is_empty());
+        let decline = encode_plugin_decline("session-1".into(), "com.example.chess".into())
+            .expect("decline");
+        assert_eq!(
+            decode_plugin_peer_envelope(decline).expect("decode").kind,
+            PluginPeerKind::Decline
+        );
     }
 
     #[test]

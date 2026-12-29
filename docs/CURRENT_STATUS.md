@@ -681,6 +681,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   локального получателя в accepted; decline фиксирует declined. Повторное
   нажатие accept идемпотентно. Пока нет отправки accept/decline-ответа
   инициатору, host-picker, запуска plugin IPC и UI списка игр; ожидается CI.
+- Добавлены `encode_plugin_accept`/`encode_plugin_decline` (control kind,
+  source=target plugin_id, payload пуст) + тесты. DmState.accept/decline
+  отправляет ответный control через тот же `dmPluginInviteSender`/pairwise DM.
+  ChatState принимает ACCEPT/DECLINE только после расшифровки и передаёт
+  `pluginInviteControlHandler` в DmState.resolvePluginInviteControl; тот
+  проверяет, что это host-сессия, plugin_id совпадает, peer_id есть среди
+  invited, затем accept/decline в своём store. Control не добавляется в
+  пользовательскую DM-ленту; ACK отправляется только после валидной обработки.
+  Ответ при ошибке отправки пока не персистится/не повторяется.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

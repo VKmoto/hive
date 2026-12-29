@@ -131,6 +131,44 @@ class DmState(
             if (selfPeerId !in info.acceptedPeers) {
                 info = sessions.acceptInvite(envelope.sessionId, selfPeerId)
             }
+            val response = com.hive.messenger.plugin.PluginInviteDm.encodeAccept(
+                envelope.sessionId,
+                envelope.targetPluginId,
+            )
+            dmPluginInviteSender?.invoke(
+                peerId,
+                "plugin-control-${java.util.UUID.randomUUID()}",
+                response,
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Обрабатывает ответ Accept/Decline, пришедший инициатору по DM.
+     *  Менять состояние может только host этой сессии и только для
+     *  приглашённого peer_id. */
+    fun resolvePluginInviteControl(
+        peerId: String,
+        sessionId: String,
+        pluginId: String,
+        accept: Boolean,
+    ): Boolean {
+        val sessions = pluginSessionStore ?: return false
+        return try {
+            val info = sessions.session(sessionId)
+            if (info.hostPeerId != selfPeerId ||
+                info.pluginId != pluginId ||
+                peerId !in info.invitedPeers
+            ) {
+                return false
+            }
+            if (accept) {
+                sessions.acceptInvite(sessionId, peerId)
+            } else {
+                sessions.declineInvite(sessionId, peerId)
+            }
             true
         } catch (_: Exception) {
             false
@@ -157,6 +195,15 @@ class DmState(
             if (selfPeerId in info.invitedPeers) {
                 sessions.declineInvite(envelope.sessionId, selfPeerId)
             }
+            val response = com.hive.messenger.plugin.PluginInviteDm.encodeDecline(
+                envelope.sessionId,
+                envelope.targetPluginId,
+            )
+            dmPluginInviteSender?.invoke(
+                peerId,
+                "plugin-control-${java.util.UUID.randomUUID()}",
+                response,
+            )
             true
         } catch (_: Exception) {
             false

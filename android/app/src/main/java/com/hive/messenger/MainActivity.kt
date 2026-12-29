@@ -488,6 +488,9 @@ fun RoyApp() {
         dmState.dmPluginInviteSender = { peer, id, payload ->
             chatState.sendPluginPeerDm(peer, payload, id)
         }
+        chatState.pluginInviteControlHandler = { peer, sessionId, pluginId, accept ->
+            dmState.resolvePluginInviteControl(peer, sessionId, pluginId, accept)
+        }
     }
 
     // Запуск транспорта после получения разрешений; входящие → активный чат;
