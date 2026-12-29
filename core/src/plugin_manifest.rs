@@ -268,10 +268,8 @@ mod tests {
 
     #[test]
     fn rejects_unknown_fields_bad_cert_and_incompatible_versions() {
-        let with_unknown = valid_json().replace(
-            "\"camera\":false",
-            "\"camera\":false,\"dangerous\":true",
-        );
+        let with_unknown =
+            valid_json().replace("\"camera\":false", "\"camera\":false,\"dangerous\":true");
         assert!(parse_plugin_manifest(&with_unknown).is_err());
         let bad_cert = valid_json().replace(&"ab".repeat(32), "not-a-certificate");
         assert!(parse_plugin_manifest(&bad_cert).is_err());
