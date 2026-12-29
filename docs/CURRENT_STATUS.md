@@ -543,6 +543,19 @@ Infinix X6837 A; копия для второго телефона лежит в
 - Долг §26 дополняется тестами/CI и итоговым статусом; SD-5 по-прежнему
   отдельно отложен. После §26 начат этап 8: Qwen-помощник подготовил
   docs/PLUGIN_HOST_IPC_AUDIT.md (аудит и черновик IPC/capability-контракта).
+- Уточнение exclusion: `membership_exclusions` хранит `cutoff_seq`; при
+  активном бане JOIN отклоняется, после `until_ms` старые JOIN-события до
+  cutoff никогда не восстанавливают членство — нужен новый JOIN по новому
+  invite. `clear_expired_exclusions` сбрасывает until в 0, не удаляя cutoff.
+  Rust-тест `banned_device_needs_new_join_after_exclusion_expires` подтверждает
+  это. `muted_member_cannot_request_or_vote` подтверждает запрет Request/Vote
+  при активном мьюте. Fail-closed при null moderationLedger добавлен в
+  JoinGroupState и обработку JOIN. Core run52586662783 успешен на 7eedc04.
+- Предложенный контракт этапа 8 зафиксирован в
+  docs/PLUGIN_HOST_IPC_CONTRACT.md (статус: ожидает утверждения OQ-1…OQ-6;
+  рекомендации: AIDL v1, ActivityView, без plugin vote в v1, отдельный APK
+  process без isolatedProcess=true, DM локальный личный бан, int
+  hostApiVersion). Android CI §26 на момент записи ещё в процессе.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
