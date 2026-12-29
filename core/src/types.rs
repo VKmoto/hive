@@ -74,6 +74,11 @@ pub enum MessageType {
     /// Payload — JSON с group_id, epoch, sender_peer_id, wrapped_sender_key
     /// и двойной подписью отправителя. Добавлен в конец списка (wire-правило).
     SenderKeyDistribution,
+    /// Основной канал «плагин ↔ плагин через Roy»: конверт с адресами
+    /// source/target plugin_id, channel, application type и payload. Это не
+    /// пользовательская переписка чата; доставляется хостом только нужному
+    /// установленному плагину. Добавлен в конец списка (wire-правило).
+    PluginPeer,
 }
 
 impl MessageType {

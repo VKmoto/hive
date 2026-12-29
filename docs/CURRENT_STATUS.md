@@ -569,6 +569,17 @@ Infinix X6837 A; копия для второго телефона лежит в
   открыта: ActivityView отклонён как скрытый/system/test API; рекомендация
   исправлена на публичный SurfaceControlViewHost API30+; нужен выбор
   fallback для Android 10/API26–29. Контракт обновлён коммитом `f38c8a3`.
+- Позже пользователь утвердил **OQ-2 = 2А**: `SurfaceControlViewHost` +
+  `SurfacePackage` на Android 11+, на API 26–29 встроенный рендер явно
+  недоступен. Также пользователь уточнил, что **основной канал плагинов —
+  плагин ↔ плагин через Roy**, собственный тип сообщений; права `send` в чат и
+  `sendDm` для него не нужны. В контракт добавлен раздел 2A: `PluginPeer`,
+  broker `sendPlugin`, `onPluginMessage`, отдельный plugin-журнал, source
+  plugin_id из аутентифицированного Binder-контекста, доставка только
+  установленному целевому плагину с grant; групповой мьют в G блокирует
+  исходящий sendPlugin в G, локальный plugin↔plugin и DM/другие группы — нет.
+  В core зарезервирован `MessageType::PluginPeer` (стабильный wire-код 22,
+  priority high), существующие коды не сдвинуты.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
