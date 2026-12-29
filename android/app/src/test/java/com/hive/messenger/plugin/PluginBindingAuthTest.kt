@@ -56,7 +56,7 @@ class PluginBindingAuthTest {
     fun sessionsAreDistinctAndOnlySameCallerAuthorizes() {
         val auth = PluginBindingAuth(nowMs = { 2000L })
         val one = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
-        val two = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
+        val two = auth.issueOneTimeToken("com.example.other", identity.packageName, identity.uid, cert)
         assertNotEquals(one, two)
         val session = auth.authenticateLaunch(one, identity.uid, resolver)!!
         assertNull(auth.authorize(session, identity.uid + 1, resolver))
@@ -74,9 +74,13 @@ class PluginBindingAuthTest {
         val oldSession = auth.authenticateLaunch(oldToken, identity.uid, resolver)!!
         val pending = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
         assertNull(auth.authorize(oldSession, identity.uid, resolver))
-        assertNull(auth.authenticateLaunch(pending, identity.uid, resolver))
+        val currentSession = auth.authenticateLaunch(pending, identity.uid, resolver)!!
+        assertNull(auth.authorize(oldSession, identity.uid, resolver))
 
+        val stale = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
         val fresh = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
+        assertNull(auth.authenticateLaunch(stale, identity.uid, resolver))
+        assertNull(auth.authorize(currentSession, identity.uid, resolver))
         val live = auth.authenticateLaunch(fresh, identity.uid, resolver)!!
         auth.revokePlugin("com.example.chess")
         assertNull(auth.authorize(live, identity.uid, resolver))
