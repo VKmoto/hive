@@ -25,9 +25,9 @@ impl PluginMessageStore {
     #[uniffi::constructor]
     pub fn open(path: &str) -> Result<Arc<Self>, PluginSessionError> {
         let store = Arc::new(Self {
-            conn: Mutex::new(Connection::open(path).map_err(|e| {
-                PluginSessionError::Database(e.to_string())
-            })?),
+            conn: Mutex::new(
+                Connection::open(path).map_err(|e| PluginSessionError::Database(e.to_string()))?,
+            ),
         });
         {
             let conn = store.lock()?;
