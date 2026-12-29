@@ -50,6 +50,7 @@ impl PluginMessageStore {
     }
 
     /// true — новое сообщение; false — этот message_id уже сохранён.
+    #[allow(clippy::too_many_arguments)]
     pub fn append_message(
         &self,
         message_id: String,
