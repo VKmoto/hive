@@ -830,6 +830,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   Лимит ≤1000. Исходящая запись best-effort при ошибке журнала после
   доставки; входящая запись при ошибке возвращает false (без ACK, возможен
   повторный callback). Изменения ожидают CI.
+- Полный CI `52633401583` на `00cdf5b` completed success: Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug/release.
+  Подтверждены PluginMessageStore, запись исходящих/входящих Data, AIDL
+  getHistory с grant/участием, pluginDataHandler с messageId и wiring
+  MainActivity. Device/e2e с реальным APK ещё не проверялись; UI и остальные
+  capability-методы отсутствуют.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
