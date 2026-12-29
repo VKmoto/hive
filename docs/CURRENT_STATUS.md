@@ -811,6 +811,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   входящая/локальная доставка Data и интеграция ChatState/DmState/MainActivity.
   Сообщения проверены unit/CI, не device; реального установленного plugin APK
   для end-to-end запуска ещё нет.
+- Core `PluginMessageStore` — отдельный персистентный журнал plugin↔plugin
+  Data (SQLite). append_message(message_id,session_id,sender_peer_id,plugin_id,
+  application_type,payload,created_at_ms) с валидацией/лимитом payload 1MiB и
+  INSERT OR IGNORE (дедупликация message_id). history(session_id,plugin_id,
+  limit≤1000) возвращает старые сначала, ограничение берёт последние N.
+  Тест: дедупликация, scoping по session/plugin, порядок. Хост обязан до
+  истории проверить участие в сессии. DmState/Main и AIDL getHistory ещё не
+  подключены к этому store; входящие/исходящие Data пока не записываются.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

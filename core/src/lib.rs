@@ -27,6 +27,7 @@ pub mod message;
 pub mod moderation;
 pub mod persistent_queue;
 pub mod plugin_manifest;
+pub mod plugin_message_store;
 pub mod plugin_peer;
 pub mod plugin_relationship;
 pub mod plugin_session;
@@ -107,6 +108,7 @@ pub use plugin_manifest::{
     check_plugin_manifest_compatible, parse_plugin_manifest, PluginCapabilities, PluginManifest,
     PluginManifestError,
 };
+pub use plugin_message_store::{PluginMessageStore, PluginSessionMessage};
 pub use plugin_peer::{
     decode_plugin_peer_envelope, encode_plugin_accept, encode_plugin_data, encode_plugin_decline,
     encode_plugin_invite, encode_plugin_peer_envelope, PluginPeerEnvelope, PluginPeerError,
