@@ -23,6 +23,8 @@ data class InstalledPlugin(
     val apkPath: String,
     val manifestJson: String,
     val installedAtMs: Long,
+    val packageName: String = "",
+    val appUid: Int = -1,
 )
 
 data class PluginRegistration(
@@ -77,6 +79,8 @@ class PluginRegistry(
         allowKeyChange: Boolean,
         nowMs: Long = System.currentTimeMillis(),
         supportedHostApi: UInt = 1u,
+        packageName: String = "",
+        appUid: Int = -1,
     ): PluginRegistration = synchronized(lock) {
         val manifest = parseManifest(manifestJson)
         try {
@@ -118,6 +122,8 @@ class PluginRegistry(
             apkPath = apkPath,
             manifestJson = manifestJson,
             installedAtMs = nowMs,
+            packageName = packageName,
+            appUid = appUid,
         )
         val updated = all.filterNot { it.pluginId == record.pluginId } + record
         writeAll(updated)
@@ -152,6 +158,8 @@ class PluginRegistry(
                             apkPath = item.getString("apk_path"),
                             manifestJson = item.getString("manifest_json"),
                             installedAtMs = item.getLong("installed_at_ms"),
+                            packageName = item.optString("package_name", ""),
+                            appUid = item.optInt("app_uid", -1),
                         )
                     )
                 }
@@ -177,6 +185,8 @@ class PluginRegistry(
                     .put("apk_path", item.apkPath)
                     .put("manifest_json", item.manifestJson)
                     .put("installed_at_ms", item.installedAtMs)
+                    .put("package_name", item.packageName)
+                    .put("app_uid", item.appUid)
             )
         }
         if (!preferences.edit().putString(key, array.toString()).commit()) {

@@ -844,6 +844,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   применяются. Это отдельно от скрытых PluginPeer::Data; grant sendDm не
   даёт sendPlugin. Пока не реализованы AUX send в группу и
   requestInvitePicker/UI. Изменения ожидают CI.
+- PluginRegistry record дополнен packageName/appUid (JSON читает старые записи
+  безопасными default ""/-1). Новый PluginLaunchCoordinator.prepareLaunch(
+  pluginId, thirdPartyWarningAccepted): находит запись, PackageManager
+  getApplicationInfo → фактический UID→PluginPackageResolver, требует
+  совпадения packageName/cert/UID с реестром, определяет host-signed через
+  pluginRequiresRiskWarning, для стороннего без согласия возвращает null;
+  затем PluginHostRuntime.issueLaunchToken. Возвращает PreparedPluginLaunch с
+  токеном. Это host-подготовка; доставить токен в запускаемый process плагина
+  и UI предупреждения/списка игр ещё предстоит.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
