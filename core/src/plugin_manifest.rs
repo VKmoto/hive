@@ -33,8 +33,8 @@ impl std::error::Error for PluginManifestError {}
 #[serde(deny_unknown_fields)]
 pub struct PluginCapabilities {
     /// Разрешённые движки: sendPlugin/onPluginMessage (основной plugin↔plugin),
-    /// send, sendDm, getHistory, onMessage, onPeerState, sendGameInvite.
-    /// sendVote и membership/DAG-типы запрещены архитектурно.
+    /// send, sendDm, getHistory, onMessage, onPeerState. sendVote,
+    /// sendGameInvite и membership/DAG-типы запрещены архитектурно.
     pub engine: Vec<String>,
     #[serde(default)]
     pub message_types: Vec<String>,
@@ -72,7 +72,6 @@ const ENGINE_ALLOWLIST: &[&str] = &[
     "getHistory",
     "onMessage",
     "onPeerState",
-    "sendGameInvite",
 ];
 
 fn valid_plugin_id(value: &str) -> bool {
@@ -260,7 +259,7 @@ mod tests {
 
     #[test]
     fn rejects_vote_and_unknown_engine() {
-        for engine in ["sendVote", "Join", "sendDagSync", "unknown"] {
+        for engine in ["sendVote", "sendGameInvite", "Join", "sendDagSync", "unknown"] {
             let json = valid_json().replace("sendPlugin", engine);
             assert!(parse_plugin_manifest(&json).is_err(), "{engine}");
         }
