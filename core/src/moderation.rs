@@ -2307,4 +2307,45 @@ mod tests {
         assert!(!after.contains(&chosen[1]));
         assert!(after.contains(&replacement));
     }
+
+    #[test]
+    fn muted_member_cannot_request_or_vote() {
+        let ledger = ModerationLedger::open(":memory:").expect("ledger");
+        let now = 10 * DAY_MS;
+        let members = members5();
+        ledger
+            .begin_request(
+                "g", "vote-case", "alice", "bob", ModerationAction::Mute,
+                members.clone(), now
+            )
+            .expect("begin");
+        ledger
+            .apply_mute("g", "alice", now + 60_000, "spam")
+            .expect("mute");
+        let vote = moderation_event(
+            "muted-vote",
+            DagEventKind::ModerationVote,
+            "alice",
+            encode_moderation_vote_payload(&ModerationVotePayload {
+                case_id: "vote-case".into(),
+                approve: true,
+            }),
+        );
+        assert!(ledger
+            .apply_event(&vote, members.clone(), now + 10)
+            .is_err());
+        let request = moderation_event(
+            "muted-request",
+            DagEventKind::ModerationRequest,
+            "alice",
+            encode_moderation_request_payload(&ModerationRequestPayload {
+                case_id: "new-case".into(),
+                target: "carol".into(),
+                action: ModerationAction::Mute,
+                reason: "spam".into(),
+                salt: vec![1, 2],
+            }),
+        );
+        assert!(ledger.apply_event(&request, members, now + 11).is_err());
+    }
 }

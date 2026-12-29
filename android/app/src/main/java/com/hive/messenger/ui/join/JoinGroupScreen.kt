@@ -136,15 +136,18 @@ class JoinGroupState(
             error = JoinErrorKind.Failed
             return error
         }
-        if (moderationLedger?.let { ledger ->
-                try {
-                    ledger.bannedUntil(inv.groupId, selfPeerId, nowMillis.toULong()) != null ||
-                        ledger.mutedUntil(inv.groupId, selfPeerId, nowMillis.toULong()) != null
-                } catch (_: Exception) {
-                    true
-                }
-            } == true
-        ) {
+        val ledger = moderationLedger
+        if (ledger == null) {
+            error = JoinErrorKind.Failed
+            return error
+        }
+        val restricted = try {
+            ledger.bannedUntil(inv.groupId, selfPeerId, nowMillis.toULong()) != null ||
+                ledger.mutedUntil(inv.groupId, selfPeerId, nowMillis.toULong()) != null
+        } catch (_: Exception) {
+            true
+        }
+        if (restricted) {
             error = JoinErrorKind.Restricted
             return error
         }

@@ -2171,7 +2171,11 @@ class ChatState(
         }
         val acceptedEvents = mutableListOf<DagEvent>()
         for (event in validatedEvents) {
-            if (event.kind == DagEventKind.JOIN && moderationLedger != null) {
+            if (event.kind == DagEventKind.JOIN) {
+                if (moderationLedger == null) {
+                    DiagLog.w("RoyChat", "JOIN rejected: moderation ledger unavailable")
+                    continue
+                }
                 val restricted = try {
                     moderationLedger.bannedUntil(chatId, event.author, nowMs) != null ||
                         moderationLedger.mutedUntil(chatId, event.author, nowMs) != null
