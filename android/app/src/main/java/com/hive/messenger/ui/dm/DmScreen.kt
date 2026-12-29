@@ -68,6 +68,7 @@ class DmState(
     private val identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
     private val preferences: android.content.SharedPreferences? = null,
     private val pluginSessionStore: com.hive.messenger.core.PluginSessionStore? = null,
+    private val pluginMessageStore: com.hive.messenger.core.PluginMessageStore? = null,
 ) {
     var draft by mutableStateOf("")
         private set
@@ -389,6 +390,7 @@ class DmState(
             )
             val recipients = sessions.deliveryRecipients(sessionId).filter { it != selfPeerId }
             if (recipients.isEmpty()) return false
+            val journalId = "plugin-data-${java.util.UUID.randomUUID()}"
             var allQueued = true
             for (peer in recipients) {
                 val messageId = "plugin-data-${java.util.UUID.randomUUID()}"
@@ -404,6 +406,22 @@ class DmState(
                     applicationType,
                     payload,
                 )
+            if (allQueued && localDelivered) {
+                try {
+                    pluginMessageStore?.appendMessage(
+                        journalId,
+                        sessionId,
+                        selfPeerId,
+                        pluginId,
+                        applicationType,
+                        payload,
+                        System.currentTimeMillis().toULong(),
+                    )
+                } catch (_: Exception) {
+                    // Доставка уже состоялась; ошибка журнала не должна
+                    // провоцировать повторную отправку с новым message id.
+                }
+            }
             allQueued && localDelivered
         } catch (_: Exception) {
             false
@@ -413,6 +431,7 @@ class DmState(
     /** Входящий Data: только участник открытой сессии; доставка плагину
      *  разрешена живым grant onPluginMessage внутри PluginHostRuntime. */
     fun handleIncomingPluginSessionData(
+        messageId: String,
         peerId: String,
         sessionId: String,
         pluginId: String,
@@ -424,15 +443,61 @@ class DmState(
             val info = sessions.session(sessionId)
             if (info.closed || info.pluginId != pluginId) return false
             if (selfPeerId !in info.acceptedPeers || peerId !in info.acceptedPeers) return false
-            com.hive.messenger.plugin.PluginHostRuntime.deliverIncomingPluginData(
+            val delivered = com.hive.messenger.plugin.PluginHostRuntime.deliverIncomingPluginData(
                 pluginId,
                 sessionId,
                 peerId,
                 applicationType,
                 payload,
             )
+            if (!delivered) return false
+            try {
+                pluginMessageStore?.appendMessage(
+                    messageId,
+                    sessionId,
+                    peerId,
+                    pluginId,
+                    applicationType,
+                    payload,
+                    System.currentTimeMillis().toULong(),
+                )
+            } catch (_: Exception) {
+                return false
+            }
+            true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /** JSON-история plugin-сессии. До вызова проверяются grant getHistory,
+     *  pluginId, открытость сессии и участие локального пользователя. */
+    fun pluginHistoryJson(pluginId: String, sessionId: String, limit: Int): String? {
+        val sessions = pluginSessionStore ?: return null
+        val messages = pluginMessageStore ?: return null
+        return try {
+            val info = sessions.session(sessionId)
+            if (info.closed || info.pluginId != pluginId) return null
+            if (selfPeerId !in info.acceptedPeers) return null
+            val rows = messages.history(sessionId, pluginId, limit.coerceAtLeast(0).toUInt())
+            val json = org.json.JSONArray()
+            for (row in rows) {
+                json.put(
+                    org.json.JSONObject()
+                        .put("messageId", row.messageId)
+                        .put("sessionId", row.sessionId)
+                        .put("fromPeerId", row.senderPeerId)
+                        .put("applicationType", row.applicationType)
+                        .put(
+                            "payloadBase64",
+                            java.util.Base64.getEncoder().encodeToString(row.payload),
+                        )
+                        .put("createdAtMs", row.createdAtMs.toLong())
+                )
+            }
+            json.toString()
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -456,9 +521,10 @@ fun rememberDmState(
     identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
     preferences: android.content.SharedPreferences? = null,
     pluginSessionStore: com.hive.messenger.core.PluginSessionStore? = null,
+    pluginMessageStore: com.hive.messenger.core.PluginMessageStore? = null,
 ): DmState {
-    return remember(store, selfPeerId, identityKeyPair, preferences, pluginSessionStore) {
-        DmState(store, selfPeerId, identityKeyPair, preferences, pluginSessionStore)
+    return remember(store, selfPeerId, identityKeyPair, preferences, pluginSessionStore, pluginMessageStore) {
+        DmState(store, selfPeerId, identityKeyPair, preferences, pluginSessionStore, pluginMessageStore)
     }
 }
 

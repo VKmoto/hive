@@ -19,6 +19,9 @@ object PluginHostRuntime {
     @Volatile
     private var sendPluginHandler: ((String, String, String, ByteArray) -> Boolean)? = null
 
+    @Volatile
+    private var historyHandler: ((String, String, Int) -> String?)? = null
+
     private data class Connection(
         val sessionToken: String,
         val callback: IPluginService,
@@ -131,6 +134,13 @@ object PluginHostRuntime {
         applicationType: String,
         payload: ByteArray,
     ): Boolean = sendPluginHandler?.invoke(pluginId, sessionId, applicationType, payload) == true
+
+    fun setHistoryHandler(handler: (String, String, Int) -> String?) {
+        historyHandler = handler
+    }
+
+    fun pluginHistory(pluginId: String, sessionId: String, limit: Int): String? =
+        historyHandler?.invoke(pluginId, sessionId, limit)
 
     /**
      * Для стороннего сертификата требует thirdPartyWarningAccepted=true

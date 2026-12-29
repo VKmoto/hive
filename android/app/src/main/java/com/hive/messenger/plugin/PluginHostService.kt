@@ -151,6 +151,20 @@ class PluginHostService : Service() {
             return PluginHostRuntime.sendPlugin(pluginId, sessionId, applicationType, payload)
         }
 
+        override fun getHistory(sessionId: String?, limit: Int): String {
+            if (!authorized()) throw SecurityException("plugin session is not authorized")
+            if (!PluginCapabilityPolicy.allows(effectiveGrants(), "getHistory")) {
+                throw SecurityException("getHistory capability is not granted")
+            }
+            if (sessionId.isNullOrBlank() || limit <= 0) return "[]"
+            val result = PluginHostRuntime.pluginHistory(
+                pluginId,
+                sessionId,
+                limit.coerceAtMost(1000),
+            ) ?: throw SecurityException("session is not accessible")
+            return result
+        }
+
         override fun disconnect() {
             if (authorized()) {
                 PluginHostRuntime.unregisterConnection(pluginId, sessionToken)

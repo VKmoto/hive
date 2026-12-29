@@ -83,6 +83,7 @@ import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.ModerationLedger
 import com.hive.messenger.core.PluginSessionStore
+import com.hive.messenger.core.PluginMessageStore
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
 import com.hive.messenger.core.generateMlDsaKeypair
@@ -306,6 +307,11 @@ fun RoyApp() {
             context.getDatabasePath("roy_plugin_sessions.db").absolutePath
         )
     }
+    val pluginMessageStore = remember {
+        PluginMessageStore.open(
+            context.getDatabasePath("roy_plugin_messages.db").absolutePath
+        )
+    }
 
     // Sender Keys участников (этап 17): ключи шифруются Android Keystore
     // перед записью в SQLite; ядро хранит непрозрачные blob'ы.
@@ -465,6 +471,7 @@ fun RoyApp() {
         identityKeyPair,
         preferences,
         pluginSessionStore,
+        pluginMessageStore,
     )
     val settingsState = rememberSettingsState(outbox, profileStore)
     val selectTransportMode: (TransportMode) -> Unit = { mode ->
@@ -491,8 +498,9 @@ fun RoyApp() {
         chatState.pluginInviteControlHandler = { peer, sessionId, pluginId, accept ->
             dmState.resolvePluginInviteControl(peer, sessionId, pluginId, accept)
         }
-        chatState.pluginDataHandler = { peer, sessionId, pluginId, applicationType, payload ->
+        chatState.pluginDataHandler = { messageId, peer, sessionId, pluginId, applicationType, payload ->
             dmState.handleIncomingPluginSessionData(
+                messageId,
                 peer,
                 sessionId,
                 pluginId,
@@ -503,6 +511,10 @@ fun RoyApp() {
         com.hive.messenger.plugin.PluginHostRuntime.setSendPluginHandler {
                 pluginId, sessionId, applicationType, payload ->
             dmState.sendPluginSessionData(sessionId, pluginId, applicationType, payload)
+        }
+        com.hive.messenger.plugin.PluginHostRuntime.setHistoryHandler {
+                pluginId, sessionId, limit ->
+            dmState.pluginHistoryJson(pluginId, sessionId, limit)
         }
     }
 

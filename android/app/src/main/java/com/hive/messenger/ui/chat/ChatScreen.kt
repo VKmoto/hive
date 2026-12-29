@@ -355,7 +355,7 @@ class ChatState(
     /** Ответ Accept/Decline на ранее выданное DM-приглашение. Вызывается
      *  после pairwise-расшифровки; возвращает true только при валидной сессии. */
     var pluginInviteControlHandler: ((peer: String, sessionId: String, pluginId: String, accept: Boolean) -> Boolean)? = null
-    var pluginDataHandler: ((peer: String, sessionId: String, pluginId: String, applicationType: String, payload: ByteArray) -> Boolean)? = null
+    var pluginDataHandler: ((messageId: String, peer: String, sessionId: String, pluginId: String, applicationType: String, payload: ByteArray) -> Boolean)? = null
 
     val messages = mutableStateOf(storage.list(chatId, 200u))
     // Реакции на сообщения (spec §15.9): message_id → (peer_id → emoji).
@@ -1696,6 +1696,7 @@ class ChatState(
                         return
                     }
                     val handled = pluginDataHandler?.invoke(
+                        dm.id,
                         raw.sender,
                         envelope.sessionId,
                         envelope.targetPluginId,

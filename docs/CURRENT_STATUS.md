@@ -819,6 +819,17 @@ Infinix X6837 A; копия для второго телефона лежит в
   Тест: дедупликация, scoping по session/plugin, порядок. Хост обязан до
   истории проверить участие в сессии. DmState/Main и AIDL getHistory ещё не
   подключены к этому store; входящие/исходящие Data пока не записываются.
+- Журнал подключён: MainActivity открывает roy_plugin_messages.db и передаёт
+  PluginMessageStore в DmState. sendPluginSessionData после всех удалённых
+  постановок + локального callback пишет исходящую запись (общий journal id);
+  входящий handler получает DM message id, после успешного callback пишет
+  входящую запись (дедупликация по id). AIDL getHistory(sessionId,limit)
+  требует authorize и живой grant getHistory; host handler DmState проверяет
+  открытую сессию, pluginId и accepted self, затем возвращает JSON массив
+  {messageId,sessionId,fromPeerId,applicationType,payloadBase64,createdAtMs}.
+  Лимит ≤1000. Исходящая запись best-effort при ошибке журнала после
+  доставки; входящая запись при ошибке возвращает false (без ACK, возможен
+  повторный callback). Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
