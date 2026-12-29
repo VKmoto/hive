@@ -41,6 +41,7 @@ import com.hive.messenger.R
 import com.hive.messenger.core.DirectMessage
 import com.hive.messenger.core.DirectMessageStore
 import com.hive.messenger.core.DeliveryStatus
+import com.hive.messenger.plugin.PluginInviteDm
 import com.hive.messenger.transport.TransportMode
 import com.hive.messenger.transport.TransportStatus
 import com.hive.messenger.ui.components.TransportModeSelector
@@ -344,11 +345,29 @@ private fun DmBubble(
                 .background(containerColor)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(
-                text = message.payload.toString(Charsets.UTF_8),
-                style = MaterialTheme.typography.bodyLarge,
-                color = contentColor,
-            )
+            val invite = remember(message.payload) { PluginInviteDm.parse(message.payload) }
+            if (invite != null) {
+                Text(
+                    text = stringResource(R.string.plugin_invite_card_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = contentColor,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.plugin_invite_card_game,
+                        invite.gameId,
+                        invite.targetPluginId,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColor,
+                )
+            } else {
+                Text(
+                    text = message.payload.toString(Charsets.UTF_8),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = contentColor,
+                )
+            }
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

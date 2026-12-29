@@ -121,6 +121,27 @@ pub fn encode_plugin_peer_envelope(
     serde_json::to_vec(&envelope).map_err(|error| PluginPeerError::Malformed(error.to_string()))
 }
 
+/// Строит DM-приглашение первого сообщения. source/target — один и тот же
+/// game plugin_id; Android-хост обязан брать его из аутентифицированного
+/// установленного плагина, а не из недоверенного ввода.
+#[uniffi::export]
+pub fn encode_plugin_invite(
+    session_id: String,
+    plugin_id: String,
+    game_id: String,
+) -> Result<Vec<u8>, PluginPeerError> {
+    encode_plugin_peer_envelope(PluginPeerEnvelope {
+        schema_version: PLUGIN_PEER_SCHEMA_VERSION,
+        kind: PluginPeerKind::Invite,
+        session_id,
+        source_plugin_id: plugin_id.clone(),
+        target_plugin_id: plugin_id,
+        game_id,
+        application_type: String::new(),
+        payload_base64: String::new(),
+    })
+}
+
 #[uniffi::export]
 pub fn decode_plugin_peer_envelope(bytes: Vec<u8>) -> Result<PluginPeerEnvelope, PluginPeerError> {
     if bytes.len() > PLUGIN_PEER_MAX_PAYLOAD_BYTES + 65_536 {
@@ -171,6 +192,20 @@ mod tests {
         encode_plugin_peer_envelope(envelope.clone()).expect("invite");
         envelope.payload_base64 = STANDARD.encode(b"hi");
         assert!(encode_plugin_peer_envelope(envelope).is_err());
+    }
+
+    #[test]
+    fn invite_helper_roundtrips_as_invite() {
+        let bytes = encode_plugin_invite(
+            "session-1".into(),
+            "com.example.chess".into(),
+            "chess".into(),
+        )
+        .expect("invite");
+        let envelope = decode_plugin_peer_envelope(bytes).expect("decode");
+        assert_eq!(envelope.kind, PluginPeerKind::Invite);
+        assert_eq!(envelope.game_id, "chess");
+        assert_eq!(envelope.source_plugin_id, envelope.target_plugin_id);
     }
 
     #[test]

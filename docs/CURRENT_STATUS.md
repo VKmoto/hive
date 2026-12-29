@@ -651,6 +651,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   UniFFI-биндингов plugin-типов. Следующий срез: DM-приглашение как первое
   сообщение/карточка, host-служба и capability broker; Device UI ещё не
   подключён/не проверялся. SD-5 остаётся отдельным отложенным долгом.
+- Добавлен `encode_plugin_invite(session_id,plugin_id,game_id)` в
+  plugin_peer.rs (source=target=game plugin_id; kind Invite, payload пустой);
+  тест helper roundtrip. Android `PluginInviteDm`: magic `ROYPLUG1\n` +
+  PluginPeer bytes, `parse(payload)` возвращает PluginPeerEnvelope только
+  для валидного Invite. DmBubble распознаёт и показывает карточку
+  «Приглашение в игру / Игра X · плагин Y» (RU/EN), обычный текст — как
+  раньше. Пока это кодек/карточка, не полный UI принятия и не создание
+  треда/отправка — следующие шаги. Rustfmt/core CI и Android будут запущены
+  после commit.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
