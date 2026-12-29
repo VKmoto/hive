@@ -243,13 +243,13 @@ mod tests {
 
     #[test]
     fn accept_and_decline_helpers_have_control_kind_and_no_payload() {
-        let bytes = encode_plugin_accept("session-1".into(), "com.example.chess".into())
-            .expect("accept");
+        let bytes =
+            encode_plugin_accept("session-1".into(), "com.example.chess".into()).expect("accept");
         let envelope = decode_plugin_peer_envelope(bytes).expect("decode");
         assert_eq!(envelope.kind, PluginPeerKind::Accept);
         assert!(envelope.payload_base64.is_empty());
-        let decline = encode_plugin_decline("session-1".into(), "com.example.chess".into())
-            .expect("decline");
+        let decline =
+            encode_plugin_decline("session-1".into(), "com.example.chess".into()).expect("decline");
         assert_eq!(
             decode_plugin_peer_envelope(decline).expect("decode").kind,
             PluginPeerKind::Decline
