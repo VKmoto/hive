@@ -70,9 +70,7 @@ fn validate(envelope: &PluginPeerEnvelope) -> Result<(), PluginPeerError> {
         || !valid_token(&envelope.source_plugin_id, 128)
         || !valid_token(&envelope.target_plugin_id, 128)
     {
-        return Err(PluginPeerError::Invalid(
-            "bad session or plugin id".into(),
-        ));
+        return Err(PluginPeerError::Invalid("bad session or plugin id".into()));
     }
     let payload = STANDARD
         .decode(&envelope.payload_base64)
@@ -124,9 +122,7 @@ pub fn encode_plugin_peer_envelope(
 }
 
 #[uniffi::export]
-pub fn decode_plugin_peer_envelope(
-    bytes: Vec<u8>,
-) -> Result<PluginPeerEnvelope, PluginPeerError> {
+pub fn decode_plugin_peer_envelope(bytes: Vec<u8>) -> Result<PluginPeerEnvelope, PluginPeerError> {
     if bytes.len() > PLUGIN_PEER_MAX_PAYLOAD_BYTES + 65_536 {
         return Err(PluginPeerError::Invalid(
             "plugin peer envelope too large".into(),
@@ -159,7 +155,10 @@ mod tests {
     fn data_roundtrips() {
         let envelope = invite();
         let bytes = encode_plugin_peer_envelope(envelope.clone()).expect("encode");
-        assert_eq!(decode_plugin_peer_envelope(bytes).expect("decode"), envelope);
+        assert_eq!(
+            decode_plugin_peer_envelope(bytes).expect("decode"),
+            envelope
+        );
     }
 
     #[test]
