@@ -2139,7 +2139,7 @@ class ChatState(
         if (!validSignature) return false
         // Досылка событий: проверяем подписи по ключам автора из
         // IdentityStore и вставляем в DagStore.
-        val acceptedEvents = mutableListOf<DagEvent>()
+        val validatedEvents = mutableListOf<DagEvent>()
         for (event in parsed.events) {
             if (event.groupId != parsed.groupId) continue
             val authorKeys = try {
@@ -2157,6 +2157,32 @@ class ChatState(
                 false
             }
             if (!valid) continue
+            validatedEvents.add(event)
+        }
+        val nowMs = System.currentTimeMillis().toULong()
+        // §26: сначала применяем модерационные события пакета, чтобы ban/mute
+        // действовал и на JOIN, пришедший в том же DAG sync.
+        for (event in validatedEvents) {
+            try {
+                moderationLedger?.applyEvent(event, members.value, nowMs)
+            } catch (_: Exception) {
+                // Повторим после обновления состава для запроса нового участника.
+            }
+        }
+        val acceptedEvents = mutableListOf<DagEvent>()
+        for (event in validatedEvents) {
+            if (event.kind == DagEventKind.JOIN && moderationLedger != null) {
+                val restricted = try {
+                    moderationLedger.bannedUntil(chatId, event.author, nowMs) != null ||
+                        moderationLedger.mutedUntil(chatId, event.author, nowMs) != null
+                } catch (_: Exception) {
+                    true
+                }
+                if (restricted) {
+                    DiagLog.w("RoyChat", "JOIN rejected: active moderation sanction")
+                    continue
+                }
+            }
             try {
                 store.insert(event)
             } catch (_: Exception) {
@@ -2173,7 +2199,7 @@ class ChatState(
                 moderationLedger?.applyEvent(
                     event,
                     members.value,
-                    System.currentTimeMillis().toULong(),
+                    nowMs,
                 )
             } catch (_: Exception) {
                 // Недопустимое/устаревшее событие не влияет на права.

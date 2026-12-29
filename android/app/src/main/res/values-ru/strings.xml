@@ -87,7 +87,8 @@
     <string name="join_group_no_qr">QR-код не отсканирован</string>
     <string name="join_group_wrong_password">Неверный пароль</string>
  <string name="join_group_full">Группа заполнена</string>
- <string name="join_group_invite_expired">Приглашение истекло — попросите новый QR-код</string>
+    <string name="join_group_invite_expired">Приглашение истекло — попросите новый QR-код</string>
+    <string name="join_group_moderation_restricted">Вход ограничен: на этом устройстве ещё действует мьют или бан этой группы</string>
     <string name="join_group_failed">Не удалось войти</string>
     <string name="join_group_joined">Вы вошли</string>
     <string name="queue_drop_notice">Переполнение очереди: старое сообщение удалено (%1$s)</string>

@@ -451,6 +451,7 @@ fun RoyApp() {
         groupVault,
         identityKeyPair = identityKeyPair,
         dagStore = dagStore,
+        moderationLedger = moderationLedger,
     )
     val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair, preferences)
     val settingsState = rememberSettingsState(outbox, profileStore)

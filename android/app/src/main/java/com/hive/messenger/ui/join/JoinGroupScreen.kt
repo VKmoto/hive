@@ -66,6 +66,7 @@ enum class JoinErrorKind {
     WrongPassword,
     GroupFull,
     InviteExpired,
+    Restricted,
     Failed,
 }
 
@@ -81,6 +82,7 @@ class JoinGroupState(
     private val vault: GroupVault? = null,
     private val identityKeyPair: IdentityKeyPair? = null,
     private val dagStore: DagStore? = null,
+    private val moderationLedger: com.hive.messenger.core.ModerationLedger? = null,
 ) {
     var invite by mutableStateOf<InviteQrContent?>(null)
     var password by mutableStateOf("")
@@ -131,6 +133,18 @@ class JoinGroupState(
             )
         } catch (_: Exception) {
             error = JoinErrorKind.Failed
+            return error
+        }
+        if (moderationLedger?.let { ledger ->
+                try {
+                    ledger.bannedUntil(inv.groupId, selfPeerId, nowUnix.toULong()) != null ||
+                        ledger.mutedUntil(inv.groupId, selfPeerId, nowUnix.toULong()) != null
+                } catch (_: Exception) {
+                    true
+                }
+            } == true
+        ) {
+            error = JoinErrorKind.Restricted
             return error
         }
         try {
@@ -192,9 +206,10 @@ fun rememberJoinGroupState(
     vault: GroupVault? = null,
     identityKeyPair: IdentityKeyPair? = null,
     dagStore: DagStore? = null,
+    moderationLedger: com.hive.messenger.core.ModerationLedger? = null,
 ): JoinGroupState {
-    return remember(vault, identityKeyPair, dagStore) {
-        JoinGroupState(vault, identityKeyPair, dagStore)
+    return remember(vault, identityKeyPair, dagStore, moderationLedger) {
+        JoinGroupState(vault, identityKeyPair, dagStore, moderationLedger)
     }
 }
 
@@ -285,8 +300,9 @@ fun JoinGroupScreen(
                         JoinErrorKind.NoQr -> R.string.join_group_no_qr
                         JoinErrorKind.WrongPassword -> R.string.join_group_wrong_password
                         JoinErrorKind.GroupFull -> R.string.join_group_full
-                        JoinErrorKind.InviteExpired -> R.string.join_group_invite_expired
-                        JoinErrorKind.Failed -> R.string.join_group_failed
+                JoinErrorKind.InviteExpired -> R.string.join_group_invite_expired
+                JoinErrorKind.Restricted -> R.string.join_group_moderation_restricted
+                JoinErrorKind.Failed -> R.string.join_group_failed
                     }
                 ),
                 color = MaterialTheme.colorScheme.error,

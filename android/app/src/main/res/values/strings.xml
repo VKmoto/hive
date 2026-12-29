@@ -87,7 +87,8 @@
     <string name="join_group_no_qr">No QR scanned</string>
     <string name="join_group_wrong_password">Wrong password</string>
  <string name="join_group_full">Group is full</string>
- <string name="join_group_invite_expired">Invite expired — ask for a new QR code</string>
+    <string name="join_group_invite_expired">Invite expired — ask for a new QR code</string>
+    <string name="join_group_moderation_restricted">Entry restricted: a mute or ban from this group is still active on this device</string>
     <string name="join_group_failed">Join failed</string>
     <string name="join_group_joined">Joined</string>
     <string name="queue_drop_notice">Queue overflow: oldest message dropped (%1$s)</string>
