@@ -1,5 +1,10 @@
 # Аудит plugin-хоста и черновик IPC-контракта (этап 8, §11.1 п.8)
 
+> Уточнение от 29.12.2026: рекомендация ActivityView в этом аудите исправлена —
+> `android.app.ActivityView` является скрытым/system/test API и не подходит
+> обычному приложению. Актуальные решения и открытая развилка рендера — в
+> [PLUGIN_HOST_IPC_CONTRACT.md](PLUGIN_HOST_IPC_CONTRACT.md).
+
 Дата: 2026-12-29. Документ — аудиторский/проектный; кода не содержит и ничего не меняет.
 Источник истины: `docs/spec-v2.9.md` (§8, §9, §11, §12.2, §16, §17, §22, §23.18, §25.4).
 Фактическое состояние: `docs/CURRENT_STATUS.md`, `core/src/moderation.rs`, `core/src/types.rs`, `core/src/wire.rs`, Android-клиент.
