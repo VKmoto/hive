@@ -690,6 +690,13 @@ Infinix X6837 A; копия для второго телефона лежит в
   invited, затем accept/decline в своём store. Control не добавляется в
   пользовательскую DM-ленту; ACK отправляется только после валидной обработки.
   Ответ при ошибке отправки пока не персистится/не повторяется.
+- `PluginInviteDirectory.eligible(...)` (Android plugin package) — будущий
+  host-picker фильтр. Принимает только реальные снимки: активные groupContacts
+  (groupId→DM-адрес+label), restrictedGroups (санкция Алисы), dmPeers
+  (реальные DM-истории), personallyBlocked. Через core pluginInviteBases
+  возвращает только адреса с хотя бы одним основанием; личный DM-бан
+  исключает; сортирует и дедуплицирует; игнорирует self. Плагин не получает
+  список. Сбор снимков из MainActivity и сам picker UI ещё не подключены.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
