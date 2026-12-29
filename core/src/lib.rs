@@ -27,6 +27,7 @@ pub mod message;
 pub mod moderation;
 pub mod persistent_queue;
 pub mod plugin_manifest;
+pub mod plugin_peer;
 pub mod plugin_relationship;
 pub mod plugin_session;
 pub mod plugin_trust;
@@ -105,6 +106,10 @@ pub use persistent_queue::{PersistentOutbox, QueueStoreError};
 pub use plugin_manifest::{
     check_plugin_manifest_compatible, parse_plugin_manifest, PluginCapabilities, PluginManifest,
     PluginManifestError,
+};
+pub use plugin_peer::{
+    decode_plugin_peer_envelope, encode_plugin_peer_envelope, PluginPeerEnvelope, PluginPeerError,
+    PluginPeerKind, PLUGIN_PEER_MAX_PAYLOAD_BYTES, PLUGIN_PEER_SCHEMA_VERSION,
 };
 pub use plugin_relationship::{plugin_invite_bases, PluginContactEligibility, PluginInviteBasis};
 pub use plugin_session::{PluginSessionError, PluginSessionInfo, PluginSessionStore};

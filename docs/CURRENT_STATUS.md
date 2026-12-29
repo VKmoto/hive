@@ -637,6 +637,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   смена ключа — отдельное allowKeyChange=true, иначе запись не меняется.
   `remove(pluginId)` удаляет запись; `installed/find/pinnedCertificate`.
   Фактическую подпись APK/установку и UI реестра ещё предстоит подключить.
+- `core/src/plugin_peer.rs`: зарезервированный wire-конверт `PluginPeerEnvelope`
+  (schema1) с kind Invite/Accept/Decline/Close/Data, session_id, source/target
+  plugin_id, optional game_id, application_type, payload_base64 (≤1MiB).
+  Invite требует game_id без application payload; Data требует app type и
+  непустой payload без game_id; control kinds без payload. Экспортированы
+  encode/decode; тесты roundtrip и отказов (unknown fields, bad base64,
+  неверная schema, oversize, запрет payload в control). Это представление
+  первого DM-приглашения и последующего plugin↔plugin трафика.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
