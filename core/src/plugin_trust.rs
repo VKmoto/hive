@@ -29,6 +29,22 @@ fn normalized_certificate(value: &str) -> Option<String> {
 /// результат явного диалога пользователя «Доверять?»; по умолчанию false.
 #[uniffi::export]
 pub fn evaluate_plugin_signing(
+    manifest_cert_sha256: String,
+    actual_cert_sha256: String,
+    pinned_cert_sha256: Option<String>,
+    host_cert_sha256: Option<String>,
+    allow_key_change: bool,
+) -> Result<PluginTrustDecision, PluginManifestError> {
+    evaluate_plugin_signing_ref(
+        &manifest_cert_sha256,
+        &actual_cert_sha256,
+        pinned_cert_sha256.as_deref(),
+        host_cert_sha256.as_deref(),
+        allow_key_change,
+    )
+}
+
+fn evaluate_plugin_signing_ref(
     manifest_cert_sha256: &str,
     actual_cert_sha256: &str,
     pinned_cert_sha256: Option<&str>,
@@ -79,7 +95,7 @@ mod tests {
 
     #[test]
     fn manifest_and_actual_apk_certificate_must_match() {
-        let result = evaluate_plugin_signing(&cert("ab"), &cert("cd"), None, None, false);
+        let result = evaluate_plugin_signing_ref(&cert("ab"), &cert("cd"), None, None, false);
         assert!(result.is_err());
     }
 
@@ -87,16 +103,16 @@ mod tests {
     fn first_use_pinning_and_host_owned() {
         let actual = cert("ab");
         assert_eq!(
-            evaluate_plugin_signing(&actual, &actual, None, None, false).expect("first"),
+            evaluate_plugin_signing_ref(&actual, &actual, None, None, false).expect("first"),
             PluginTrustDecision::TrustOnFirstUse
         );
         assert_eq!(
-            evaluate_plugin_signing(&actual, &actual, Some(&cert("ab")), None, false)
+            evaluate_plugin_signing_ref(&actual, &actual, Some(&cert("ab")), None, false)
                 .expect("pinned"),
             PluginTrustDecision::Pinned
         );
         assert_eq!(
-            evaluate_plugin_signing(&actual, &actual, None, Some(&cert("ab")), false)
+            evaluate_plugin_signing_ref(&actual, &actual, None, Some(&cert("ab")), false)
                 .expect("host"),
             PluginTrustDecision::HostOwned
         );
@@ -107,21 +123,21 @@ mod tests {
         let actual = cert("ab");
         let old = cert("cd");
         assert_eq!(
-            evaluate_plugin_signing(&actual, &actual, Some(&old), None, false).expect("blocked"),
+            evaluate_plugin_signing_ref(&actual, &actual, Some(&old), None, false).expect("blocked"),
             PluginTrustDecision::KeyChangedBlocked
         );
         assert_eq!(
-            evaluate_plugin_signing(&actual, &actual, Some(&old), None, true).expect("approved"),
+            evaluate_plugin_signing_ref(&actual, &actual, Some(&old), None, true).expect("approved"),
             PluginTrustDecision::KeyChangedApproved
         );
     }
 
     #[test]
     fn malformed_or_unsigned_certificate_is_rejected() {
-        assert!(evaluate_plugin_signing("not-a-cert", &cert("ab"), None, None, false).is_err());
-        assert!(evaluate_plugin_signing(&cert("ab"), "", None, None, false).is_err());
+        assert!(evaluate_plugin_signing_ref("not-a-cert", &cert("ab"), None, None, false).is_err());
+        assert!(evaluate_plugin_signing_ref(&cert("ab"), "", None, None, false).is_err());
         assert!(
-            evaluate_plugin_signing(&cert("ab"), &cert("ab"), Some("bad"), None, false).is_err()
+            evaluate_plugin_signing_ref(&cert("ab"), &cert("ab"), Some("bad"), None, false).is_err()
         );
     }
 }
