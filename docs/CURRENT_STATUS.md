@@ -775,6 +775,10 @@ Infinix X6837 A; копия для второго телефона лежит в
   и личных blockedPeers. Затем PluginInviteDirectory.eligible. Ошибки
   отдельных записей пропускаются (fail-closed, не расширяют список).
   MainActivity wiring и UI picker пока не подключены.
+- Полный CI `52623646275` на `cb7fab9` completed success: Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug и signed release.
+  Подтверждены компиляция PluginInviteHostResolver, PluginGrantStore/AIDL
+  getGrants, createGameInviteForPeer и исправленные тесты отзыва сессий.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
