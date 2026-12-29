@@ -556,6 +556,19 @@ Infinix X6837 A; копия для второго телефона лежит в
   рекомендации: AIDL v1, ActivityView, без plugin vote в v1, отдельный APK
   process без isolatedProcess=true, DM локальный личный бан, int
   hostApiVersion). Android CI §26 на момент записи ещё в процессе.
+- **§26 закрыт:** CI `52586662783` на `7eedc04` completed success — Rust
+  core/relay, supply chain, Relay Docker, wreq JNI all ABI, Android debug и
+  signed release. Подтверждено: group-scoped device peer_id, защита от
+  повторного входа после бана/мьюта, исключение из membership/кворума,
+  запрет голосования замьюченному, fail-closed при недоступном ledger.
+  Device-приёмка по-прежнему не заявляется (телефоны отложены пользователем).
+- Пользователь утвердил OQ-1=A (AIDL/Bound Service), OQ-3=A (плагин не
+  голосует и не выбирается судьёй), OQ-4=A (отдельный процесс APK + Binder,
+  без isolatedProcess=true), OQ-5=A (DM как есть, только личный локальный
+  бан), OQ-6=A (hostApiVersion int, minHostVersion semver). OQ-2 (рендер)
+  открыта: ActivityView отклонён как скрытый/system/test API; рекомендация
+  исправлена на публичный SurfaceControlViewHost API30+; нужен выбор
+  fallback для Android 10/API26–29. Контракт обновлён коммитом `f38c8a3`.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
