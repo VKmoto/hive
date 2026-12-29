@@ -804,6 +804,13 @@ Infinix X6837 A; копия для второго телефона лежит в
   доставляет плагину; ACK только после true. Пользовательскую DM-ленту Data
   не попадает. Изменения ожидают CI; возможны ошибки сгенерированных
   nullable типов AIDL/колбэков.
+- Полный CI `52628310168` на `ca025b6` completed success: Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug и signed release.
+  Подтверждены генерация/компиляция callback AIDL IPluginService, connect с
+  callback, AIDL sendPlugin с grant-проверкой, PluginHostRuntime connections,
+  входящая/локальная доставка Data и интеграция ChatState/DmState/MainActivity.
+  Сообщения проверены unit/CI, не device; реального установленного plugin APK
+  для end-to-end запуска ещё нет.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
