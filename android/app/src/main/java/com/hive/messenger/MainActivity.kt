@@ -82,6 +82,7 @@ import com.hive.messenger.core.DagStore
 import com.hive.messenger.core.SenderKeysStore
 import com.hive.messenger.core.MembershipLog
 import com.hive.messenger.core.ModerationLedger
+import com.hive.messenger.core.PluginSessionStore
 import com.hive.messenger.core.generateIdentityKeypair
 import com.hive.messenger.core.generateMlKemKeypair
 import com.hive.messenger.core.generateMlDsaKeypair
@@ -300,6 +301,11 @@ fun RoyApp() {
     val moderationLedger = remember {
         ModerationLedger.open(context.getDatabasePath("roy_moderation.db").absolutePath)
     }
+    val pluginSessionStore = remember {
+        PluginSessionStore.open(
+            context.getDatabasePath("roy_plugin_sessions.db").absolutePath
+        )
+    }
 
     // Sender Keys участников (этап 17): ключи шифруются Android Keystore
     // перед записью в SQLite; ядро хранит непрозрачные blob'ы.
@@ -453,7 +459,13 @@ fun RoyApp() {
         dagStore = dagStore,
         moderationLedger = moderationLedger,
     )
-    val dmState = rememberDmState(dmStore, selfDmAddress, identityKeyPair, preferences)
+    val dmState = rememberDmState(
+        dmStore,
+        selfDmAddress,
+        identityKeyPair,
+        preferences,
+        pluginSessionStore,
+    )
     val settingsState = rememberSettingsState(outbox, profileStore)
     val selectTransportMode: (TransportMode) -> Unit = { mode ->
         if (mode != transportMode) {

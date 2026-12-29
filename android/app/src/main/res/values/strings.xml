@@ -137,6 +137,8 @@
     <string name="dm_personally_blocked_hint">Personal messages with this person are blocked</string>
     <string name="plugin_invite_card_title">Game invitation</string>
     <string name="plugin_invite_card_game">Game %1$s · plugin %2$s</string>
+    <string name="plugin_invite_accept">Accept</string>
+    <string name="plugin_invite_decline">Decline</string>
     <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
     <string name="settings_title">Settings</string>
     <string name="settings_queue_limits_title">Send queue limits</string>

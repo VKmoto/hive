@@ -1,6 +1,7 @@
 package com.hive.messenger.plugin
 
 import com.hive.messenger.core.PluginPeerEnvelope
+import com.hive.messenger.core.PluginPeerKind
 import com.hive.messenger.core.decodePluginPeerEnvelope
 import com.hive.messenger.core.encodePluginInvite
 
@@ -31,5 +32,6 @@ object PluginInviteDm {
         }
     }
 
-    fun isInvite(payload: ByteArray): Boolean = parse(payload) != null
+    fun isInvite(payload: ByteArray): Boolean =
+        parse(payload)?.kind == PluginPeerKind.INVITE
 }

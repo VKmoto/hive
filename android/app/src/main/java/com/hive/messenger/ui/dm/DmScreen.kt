@@ -67,6 +67,7 @@ class DmState(
     private val selfPeerId: String,
     private val identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
     private val preferences: android.content.SharedPreferences? = null,
+    private val pluginSessionStore: com.hive.messenger.core.PluginSessionStore? = null,
 ) {
     var draft by mutableStateOf("")
         private set
@@ -105,6 +106,61 @@ class DmState(
     fun closePeer() {
         openPeerId = null
         messages.value = emptyList()
+    }
+
+    fun acceptPluginInvite(peerId: String, payload: ByteArray): Boolean {
+        if (!com.hive.messenger.plugin.PluginInviteDm.isInvite(payload)) return false
+        val envelope = com.hive.messenger.plugin.PluginInviteDm.parse(payload) ?: return false
+        val sessions = pluginSessionStore ?: return false
+        return try {
+            var info = try {
+                sessions.session(envelope.sessionId)
+            } catch (_: Exception) {
+                sessions.importInvitation(
+                    envelope.sessionId,
+                    envelope.gameId,
+                    envelope.targetPluginId,
+                    peerId,
+                    selfPeerId,
+                    System.currentTimeMillis().toULong(),
+                )
+            }
+            if (selfPeerId !in info.invitedPeers && selfPeerId !in info.acceptedPeers) {
+                return false
+            }
+            if (selfPeerId !in info.acceptedPeers) {
+                info = sessions.acceptInvite(envelope.sessionId, selfPeerId)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun declinePluginInvite(peerId: String, payload: ByteArray): Boolean {
+        if (!com.hive.messenger.plugin.PluginInviteDm.isInvite(payload)) return false
+        val envelope = com.hive.messenger.plugin.PluginInviteDm.parse(payload) ?: return false
+        val sessions = pluginSessionStore ?: return false
+        return try {
+            val info = try {
+                sessions.session(envelope.sessionId)
+            } catch (_: Exception) {
+                sessions.importInvitation(
+                    envelope.sessionId,
+                    envelope.gameId,
+                    envelope.targetPluginId,
+                    peerId,
+                    selfPeerId,
+                    System.currentTimeMillis().toULong(),
+                )
+            }
+            if (selfPeerId in info.invitedPeers) {
+                sessions.declineInvite(envelope.sessionId, selfPeerId)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /** Отправляет DM партнёру [openPeerId]: строит [MessageType.DIRECT],
@@ -231,9 +287,10 @@ fun rememberDmState(
     selfPeerId: String,
     identityKeyPair: com.hive.messenger.core.IdentityKeyPair?,
     preferences: android.content.SharedPreferences? = null,
+    pluginSessionStore: com.hive.messenger.core.PluginSessionStore? = null,
 ): DmState {
-    return remember(store, selfPeerId, identityKeyPair, preferences) {
-        DmState(store, selfPeerId, identityKeyPair, preferences)
+    return remember(store, selfPeerId, identityKeyPair, preferences, pluginSessionStore) {
+        DmState(store, selfPeerId, identityKeyPair, preferences, pluginSessionStore)
     }
 }
 
@@ -338,6 +395,12 @@ private fun DmConversation(
                             isOutgoing = message.sender != peerId,
                             isLastInSeries = isLastInSeries,
                             isFirstInSeries = isFirstInSeries,
+                            onAcceptInvite = {
+                                state.acceptPluginInvite(peerId, message.payload)
+                            },
+                            onDeclineInvite = {
+                                state.declinePluginInvite(peerId, message.payload)
+                            },
                         )
                     }
                 }
@@ -366,6 +429,8 @@ private fun DmBubble(
     isOutgoing: Boolean,
     isLastInSeries: Boolean,
     isFirstInSeries: Boolean,
+    onAcceptInvite: () -> Unit = {},
+    onDeclineInvite: () -> Unit = {},
 ) {
     val containerColor = if (isOutgoing) {
         MaterialTheme.colorScheme.primaryContainer
@@ -419,6 +484,16 @@ private fun DmBubble(
                     style = MaterialTheme.typography.bodyMedium,
                     color = contentColor,
                 )
+                if (!isOutgoing) {
+                    Row {
+                        TextButton(onClick = onAcceptInvite) {
+                            Text(stringResource(R.string.plugin_invite_accept))
+                        }
+                        TextButton(onClick = onDeclineInvite) {
+                            Text(stringResource(R.string.plugin_invite_decline))
+                        }
+                    }
+                }
             } else {
                 Text(
                     text = message.payload.toString(Charsets.UTF_8),

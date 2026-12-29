@@ -673,6 +673,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   отправляется ACK. Не-Invite plugin data пока не маршрутизируется (ждёт
   host/broker). Host picker/создание сессии по accept и UI кнопок пока нет.
   Изменения ожидают CI.
+- DmState wired with `PluginSessionStore` (roy_plugin_sessions.db in
+  MainActivity). `PluginInviteDm.isInvite` проверяет именно kind Invite.
+  Входящая карточка получила кнопки «Принять»/«Отклонить» (исходящая карточка
+  Алисы без кнопок). DmState.acceptPluginInvite импортирует адресное
+  приглашение в session store при первом нажатии и только затем переводит
+  локального получателя в accepted; decline фиксирует declined. Повторное
+  нажатие accept идемпотентно. Пока нет отправки accept/decline-ответа
+  инициатору, host-picker, запуска plugin IPC и UI списка игр; ожидается CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
