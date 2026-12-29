@@ -65,9 +65,10 @@ android {
         jvmTarget = "17"
     }
 
-    buildFeatures {
-        compose = true
-    }
+buildFeatures {
+    compose = true
+    aidl = true
+}
 }
 
 // Rust core cross-compilation via rust-android-gradle (spec §2.2).

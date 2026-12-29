@@ -1,0 +1,11 @@
+package com.hive.messenger.plugin;
+
+/** Минимальный v1-срез: безопасный handshake и проверка живой сессии.
+ *  send/sendDm/getHistory/requestInvitePicker/sendPlugin добавляются
+ *  отдельными методами AIDL после реализации их серверных проверок. */
+interface ICapabilityBroker {
+    boolean ping();
+    int getHostApiVersion();
+    String getPluginId();
+    void disconnect();
+}

@@ -16,6 +16,23 @@ fun interface PluginCallerResolver {
     fun resolve(uid: Int): PluginCallerIdentity?
 }
 
+/** true — сторонний разработчик, нужно предупреждение пользователя.
+ *  Собственная подпись Roy (тот же сертификат, регистр hex не важен) —
+ *  без предупреждения и без TOFU. Неизвестный/невалидный сертификат хоста
+ *  трактуем консервативно как сторонний. */
+fun pluginRequiresRiskWarning(
+    hostCertSha256: String?,
+    actualCertSha256: String,
+): Boolean {
+    if (hostCertSha256 == null) return true
+    val host = hostCertSha256.lowercase()
+    val actual = actualCertSha256.lowercase()
+    if (host.length != 64 || actual.length != 64) return true
+    if (!host.all { it in '0'..'9' || it in 'a'..'f' }) return true
+    if (!actual.all { it in '0'..'9' || it in 'a'..'f' }) return true
+    return host != actual
+}
+
 data class PluginSessionPrincipal(
     val sessionToken: String,
     val pluginId: String,

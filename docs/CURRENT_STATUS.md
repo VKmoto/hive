@@ -716,6 +716,24 @@ Infinix X6837 A; копия для второго телефона лежит в
   вызове; revoke/revokeUid. Добавлены JUnit-тесты на одноразовость, TTL,
   несовпадение UID/сертификата, отзыв. Это ядро для AIDL-брокера; сама
   служба, выдача launch-токена UI и PackageManager-resolver ещё не подключены.
+- Реализован `PluginPackageResolver` (Android): UID → единственный пакет →
+  фактический signing cert SHA-256; multiple signers/shared UID/failure =
+  отказ. `pluginCertificateSha256` покрыт JUnit.
+- AIDL v1 handshake: `IPluginHostService.connect(pluginId,launchToken)` и
+  `ICapabilityBroker.ping/getHostApiVersion/getPluginId/disconnect`.
+  `PluginHostService` exported=true без signature-permission, action
+  `com.hive.messenger.plugin.ACTION_HOST`; connect проверяет токен и
+  UID/пакет/сертификат, возвращает Binder только после успеха, каждый вызов
+  снова authorize. `PluginHostRuntime` — процессные auth/resolver, токен
+  существует в памяти и теряется при смерти процесса. Реальных
+  send/sendDm/getHistory/requestInvitePicker/sendPlugin в AIDL ещё нет.
+  SDK Gradle `aidl=true`.
+- Уточнение пользователя: плагины с той же подписью, что Roy, —
+  собственные/системные, предупреждение о риске и TOFU для них не нужны.
+  `pluginRequiresRiskWarning(hostCert,actualCert)` (case-insensitive hex)
+  закрепляет это; registry уже даёт HostOwned. `PluginHostRuntime.issueLaunchToken`
+  для стороннего сертификата требует thirdPartyWarningAccepted=true, для
+  HostOwned — нет. Тест добавлен. Android CI последнего коммита ожидается.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

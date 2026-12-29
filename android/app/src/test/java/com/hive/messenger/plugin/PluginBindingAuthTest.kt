@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginBindingAuthTest {
@@ -11,6 +13,14 @@ class PluginBindingAuthTest {
     private val identity = PluginCallerIdentity("com.example.chess", 10123, cert)
     private val resolver = PluginCallerResolver { uid ->
         if (uid == identity.uid) identity else null
+    }
+
+    @Test
+    fun hostSignedPluginsNeedNoRiskWarningButThirdPartyDo() {
+        assertFalse(pluginRequiresRiskWarning(cert, cert.uppercase()))
+        assertTrue(pluginRequiresRiskWarning("cd".repeat(32), cert))
+        assertTrue(pluginRequiresRiskWarning(null, cert))
+        assertTrue(pluginRequiresRiskWarning("not-a-cert", cert))
     }
 
     @Test

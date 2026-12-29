@@ -49,6 +49,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".plugin.PluginHostService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.hive.messenger.plugin.ACTION_HOST" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>
