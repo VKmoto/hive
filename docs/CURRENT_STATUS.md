@@ -744,6 +744,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   PluginPackageResolver, PluginBindingAuth/JUnit и new no-warning policy for
   host-signed plugins. Изменение отзыва при новом запуске (`b43bf3b`) —
   следующий короткий CI-прогон.
+- Добавлена модель grants: `PluginCapabilityPolicy` (чистая Kotlin) —
+  effective = declared ∩ userGranted ∩ HOST_SUPPORTED; allowlist не содержит
+  sendVote/Join/membership/DAG; sendPlugin/onPluginMessage независимы от
+  send/sendDm. `PluginGrantStore` (SharedPreferences plugin_user_grants_v1)
+  хранит пользовательские grant'ы по pluginId+сертификату; смена cert
+  сбрасывает, неизвестные caps санитизируются, новые caps не появляются
+  автоматически. JUnit: пересечение, нет грантов по умолчанию, опасные caps
+  отклоняются. Store ещё не подключён к AIDL/UI выдачи разрешений.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
