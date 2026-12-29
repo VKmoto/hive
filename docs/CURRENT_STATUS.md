@@ -615,6 +615,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   исключается, другая группа остаётся; пустая история/DM-бан не дают
   DirectMessage; дубли групп нормализуются. Rust core CI проверяется следующим
   прогоном; Android для 632ffd5 ещё в работе.
+- `core/src/plugin_trust.rs` + export `evaluate_plugin_signing`: строгая
+  политика §17.4–17.5. Манифест-сертификат ОБЯЗАН совпасть с фактическим
+  SHA-256 APK; собственный сертификат Roy → HostOwned; первый контакт →
+  TrustOnFirstUse; совпадение с сохранённым → Pinned; смена ключа без
+  явного согласия → KeyChangedBlocked, с явным allow_key_change →
+  KeyChangedApproved. Невалидные/отсутствующие сертификаты отклоняются.
+  Тесты покрывают все решения; в Android реестр будет вызывать эту функцию
+  после PackageManager.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

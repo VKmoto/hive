@@ -29,6 +29,7 @@ pub mod persistent_queue;
 pub mod plugin_manifest;
 pub mod plugin_relationship;
 pub mod plugin_session;
+pub mod plugin_trust;
 pub mod post_quantum;
 pub mod queue;
 pub mod routing;
@@ -107,6 +108,7 @@ pub use plugin_manifest::{
 };
 pub use plugin_relationship::{plugin_peer_paths, PluginContactEligibility, PluginPeerPath};
 pub use plugin_session::{PluginSessionError, PluginSessionInfo, PluginSessionStore};
+pub use plugin_trust::{evaluate_plugin_signing, PluginTrustDecision};
 pub use post_quantum::{
     generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
     ml_kem_decapsulate, ml_kem_encapsulate, MlDsaKeyPair, MlKemEncapsulation, MlKemKeyPair,
