@@ -490,6 +490,35 @@ Infinix X6837 A; копия для второго телефона лежит в
   advertised, DNS-SD discovery started. Повторный многоконтурный тест mesh
   пользователем ещё не выполнен; устройство доступно по adb.
 
+### Инцидент 29.12.2026: DAG-манифест не попадал в очередь, BLE DATA_TOO_BIG, оба WiFi-responder
+- Лог показал `dag manifest queue failed: UNIQUE constraint failed: outbox.id`.
+  `nextMessageId()` был `msg-<unix-sec>-<messages.size>`; public key exchange
+  и DAG manifest создавались в одну секунду при неизменной ленте и получали
+  один ID. Манифест не ставился в очередь, membership не сходился,
+  `ackRequired=false`, sender key не рассылался → decrypt failed. Исправлено:
+  UUID в каждом `nextMessageId()`.
+- `RoyBle: Advertising failed: 1` — ADVERTISE_FAILED_DATA_TOO_BIG: legacy
+  advertisement содержал имя устройства + 128-bit UUID (>31 байт). Имя
+  исключено из advertisement, остаётся UUID сервиса.
+- Обе стороны WiFi Direct писали `Waiting as responder`: P2P-адреса не дали
+  пригодного порядка. Роль теперь определяется сравнением одноразовых
+  случайных role-token в DNS-SD TXT (`r`), которые обе стороны видят через
+  TXT-listener. Ровно одна сторона вызывает connect (groupOwnerIntent=15).
+- Коммит `d5b13df`; CI `52493911368` строится. После сборки release нужно
+  установить поверх release `be40f1f` (та же подпись, данные сохраняются).
+- `d5b13df`: CI `52493911368` completed success (Rust core/relay, supply
+  chain, Relay Docker, wreq JNI, Android debug/release). Signed release
+  установлен поверх на Infinix X6837 (`192.168.1.106:42439`) с сохранением
+  данных, `lastUpdateTime=2026-12-29 13:07:53`; также скопирован в
+  `/sdcard/Download/roy-mesh-d5b13df-release.apk`. Свежий лог после запуска:
+  `RoyBle: Advertising started`, `RoyChat: dag manifest queued ... dropped=0`.
+  Строка `events=0` на холодном старте относится к служебному `group-1`;
+  при открытии реального чата LaunchedEffect заново вызывает
+  applyPendingMembers/proposeOwnJoinIfNeeded/sendPublicKeyExchange/
+  sendDagManifest уже для его chatId. Жене и сыну также нужно установить
+  этот release (поверх их release той же подписью). Полный сценарий на
+  нескольких телефонах после обновления ещё не перепроверен.
+
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
   React, DirectMessage, PluginAction }` и `allows_capability(group,target,
