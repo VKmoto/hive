@@ -220,10 +220,7 @@ impl PluginSessionStore {
     }
 
     /// Только принявшие участники. Приглашённые и отказавшиеся исключены.
-    pub fn delivery_recipients(
-        &self,
-        session_id: &str,
-    ) -> Result<Vec<String>, PluginSessionError> {
+    pub fn delivery_recipients(&self, session_id: &str) -> Result<Vec<String>, PluginSessionError> {
         let conn = self.lock()?;
         let closed: i64 = conn
             .query_row(
@@ -399,7 +396,10 @@ mod tests {
                 1,
             )
             .expect("create");
-        assert_eq!(info.invited_peers, vec!["bob".to_owned(), "carol".to_owned()]);
+        assert_eq!(
+            info.invited_peers,
+            vec!["bob".to_owned(), "carol".to_owned()]
+        );
         assert_eq!(info.accepted_peers, vec!["alice".to_owned()]);
         assert!(store.can_send("session-1", "alice").expect("host"));
         assert!(!store.can_send("session-1", "bob").expect("invited only"));
@@ -424,21 +424,16 @@ mod tests {
     fn imported_invite_requires_local_accept_and_host_can_close() {
         let store = PluginSessionStore::open(":memory:").expect("store");
         let info = store
-            .import_invitation(
-                "session-2",
-                "chess",
-                "com.example.chess",
-                "alice",
-                "bob",
-                5,
-            )
+            .import_invitation("session-2", "chess", "com.example.chess", "alice", "bob", 5)
             .expect("import");
         assert_eq!(info.invited_peers, vec!["bob".to_owned()]);
         assert!(!store.can_send("session-2", "bob").expect("not accepted"));
         store.accept_invite("session-2", "bob").expect("accept");
         assert!(store.can_send("session-2", "bob").expect("accepted"));
         assert!(store.close_session("session-2", "bob").is_err());
-        let closed = store.close_session("session-2", "alice").expect("host closes");
+        let closed = store
+            .close_session("session-2", "alice")
+            .expect("host closes");
         assert!(closed.closed);
         assert!(!store.can_send("session-2", "alice").expect("closed"));
         assert!(store
