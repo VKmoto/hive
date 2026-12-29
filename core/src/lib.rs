@@ -106,7 +106,7 @@ pub use plugin_manifest::{
     check_plugin_manifest_compatible, parse_plugin_manifest, PluginCapabilities, PluginManifest,
     PluginManifestError,
 };
-pub use plugin_relationship::{plugin_peer_paths, PluginContactEligibility, PluginPeerPath};
+pub use plugin_relationship::{plugin_invite_bases, PluginContactEligibility, PluginInviteBasis};
 pub use plugin_session::{PluginSessionError, PluginSessionInfo, PluginSessionStore};
 pub use plugin_trust::{evaluate_plugin_signing, PluginTrustDecision};
 pub use post_quantum::{

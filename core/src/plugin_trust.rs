@@ -123,11 +123,13 @@ mod tests {
         let actual = cert("ab");
         let old = cert("cd");
         assert_eq!(
-            evaluate_plugin_signing_ref(&actual, &actual, Some(&old), None, false).expect("blocked"),
+            evaluate_plugin_signing_ref(&actual, &actual, Some(&old), None, false)
+                .expect("blocked"),
             PluginTrustDecision::KeyChangedBlocked
         );
         assert_eq!(
-            evaluate_plugin_signing_ref(&actual, &actual, Some(&old), None, true).expect("approved"),
+            evaluate_plugin_signing_ref(&actual, &actual, Some(&old), None, true)
+                .expect("approved"),
             PluginTrustDecision::KeyChangedApproved
         );
     }
@@ -137,7 +139,8 @@ mod tests {
         assert!(evaluate_plugin_signing_ref("not-a-cert", &cert("ab"), None, None, false).is_err());
         assert!(evaluate_plugin_signing_ref(&cert("ab"), "", None, None, false).is_err());
         assert!(
-            evaluate_plugin_signing_ref(&cert("ab"), &cert("ab"), Some("bad"), None, false).is_err()
+            evaluate_plugin_signing_ref(&cert("ab"), &cert("ab"), Some("bad"), None, false)
+                .is_err()
         );
     }
 }

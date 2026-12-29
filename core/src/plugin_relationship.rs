@@ -14,20 +14,23 @@ pub struct PluginContactEligibility {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum PluginPeerPath {
+pub enum PluginInviteBasis {
     SharedGroup { group_id: String },
     DirectMessage,
 }
 
-/// Возвращает только разрешённые пути к конкретному человеку. Пустой список
-/// означает «приглашать/отправлять этому человеку нельзя».
+/// Возвращает основания, по которым конкретного человека можно пригласить.
+/// Само приглашение всегда доставляется только в DM (хост создаёт DM-тред,
+/// если его нет). Пустой список означает «приглашать нельзя».
 ///
-/// - общая группа допустима, только если она не входит в restricted_shared_groups;
-/// - DM допустим только при реальной истории переписки и без личного бана;
+/// - активная общая группа даёт основание, только если она не входит в
+///   restricted_shared_groups;
+/// - реальная история DM — отдельное основание, но личный DM-бан исключает
+///   приглашение целиком;
 /// - транзитивные контакты, все участники групп и глобальный каталог здесь
 ///   принципиально отсутствуют.
 #[uniffi::export]
-pub fn plugin_peer_paths(contact: PluginContactEligibility) -> Vec<PluginPeerPath> {
+pub fn plugin_invite_bases(contact: PluginContactEligibility) -> Vec<PluginInviteBasis> {
     let PluginContactEligibility {
         peer_id,
         shared_groups,
@@ -44,12 +47,15 @@ pub fn plugin_peer_paths(contact: PluginContactEligibility) -> Vec<PluginPeerPat
         .collect();
     groups.sort();
     groups.dedup();
-    let mut paths: Vec<PluginPeerPath> = groups
+    let mut paths: Vec<PluginInviteBasis> = groups
         .into_iter()
-        .map(|group_id| PluginPeerPath::SharedGroup { group_id })
+        .map(|group_id| PluginInviteBasis::SharedGroup { group_id })
         .collect();
-    if has_dm_history && !dm_personally_blocked {
-        paths.push(PluginPeerPath::DirectMessage);
+    if dm_personally_blocked {
+        return Vec::new();
+    }
+    if has_dm_history {
+        paths.push(PluginInviteBasis::DirectMessage);
     }
     paths
 }
@@ -70,22 +76,22 @@ mod tests {
 
     #[test]
     fn active_shared_group_is_allowed_but_muted_group_is_not() {
-        let allowed = plugin_peer_paths(contact());
+        let allowed = plugin_invite_bases(contact());
         assert_eq!(
             allowed,
-            vec![PluginPeerPath::SharedGroup {
+            vec![PluginInviteBasis::SharedGroup {
                 group_id: "group-a".into()
             }]
         );
         let mut restricted = contact();
         restricted.restricted_shared_groups = vec!["group-a".into()];
-        assert!(plugin_peer_paths(restricted).is_empty());
+        assert!(plugin_invite_bases(restricted).is_empty());
         let mut other = contact();
         other.shared_groups = vec!["group-a".into(), "group-b".into()];
         other.restricted_shared_groups = vec!["group-a".into()];
         assert_eq!(
-            plugin_peer_paths(other),
-            vec![PluginPeerPath::SharedGroup {
+            plugin_invite_bases(other),
+            vec![PluginInviteBasis::SharedGroup {
                 group_id: "group-b".into()
             }]
         );
@@ -95,38 +101,33 @@ mod tests {
     fn only_real_unblocked_dm_history_is_allowed() {
         let mut direct = contact();
         direct.shared_groups.clear();
-        assert!(plugin_peer_paths(direct.clone()).is_empty());
+        assert!(plugin_invite_bases(direct.clone()).is_empty());
         direct.has_dm_history = true;
         assert_eq!(
-            plugin_peer_paths(direct.clone()),
-            vec![PluginPeerPath::DirectMessage]
+            plugin_invite_bases(direct.clone()),
+            vec![PluginInviteBasis::DirectMessage]
         );
         direct.dm_personally_blocked = true;
-        assert!(plugin_peer_paths(direct.clone()).is_empty());
+        assert!(plugin_invite_bases(direct.clone()).is_empty());
         direct.shared_groups = vec!["group-a".into()];
-        assert_eq!(
-            plugin_peer_paths(direct),
-            vec![PluginPeerPath::SharedGroup {
-                group_id: "group-a".into()
-            }]
-        );
+        assert!(plugin_invite_bases(direct).is_empty());
     }
 
     #[test]
     fn empty_peer_or_duplicate_groups_are_normalized() {
         let mut empty = contact();
         empty.peer_id.clear();
-        assert!(plugin_peer_paths(empty).is_empty());
+        assert!(plugin_invite_bases(empty).is_empty());
         let mut duplicate = contact();
         duplicate.shared_groups = vec!["group-a".into(), "group-a".into()];
         duplicate.has_dm_history = true;
         assert_eq!(
-            plugin_peer_paths(duplicate),
+            plugin_invite_bases(duplicate),
             vec![
-                PluginPeerPath::SharedGroup {
+                PluginInviteBasis::SharedGroup {
                     group_id: "group-a".into()
                 },
-                PluginPeerPath::DirectMessage
+                PluginInviteBasis::DirectMessage
             ]
         );
     }
