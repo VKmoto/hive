@@ -49,6 +49,7 @@ data class PluginSessionPrincipal(
  * поведения/добросовестности здесь нет. При подключении требуем совпадение
  * токена, UID, имени пакета и сертификата; токен расходуется при первой
  * попытке (в том числе неуспешной), повтор не проходит. Секреты не логируются.
+ * Новый запуск того же pluginId отзывает его старые токены и сессии.
  */
 class PluginBindingAuth(
     private val random: SecureRandom = SecureRandom(),
@@ -78,6 +79,10 @@ class PluginBindingAuth(
         require(ttlMs > 0L) { "invalid token ttl" }
         val now = nowMs()
         leases.entries.removeIf { it.value.expiresAtMs < now }
+        // Новый lifecycle-запуск: старые Binder-сессии и невостребованные
+        // launch-токены этого плагина больше не действуют.
+        leases.entries.removeIf { it.value.pluginId == pluginId }
+        sessions.entries.removeIf { it.value.pluginId == pluginId }
         val token = newSecret()
         leases[token] = Lease(
             pluginId,
@@ -160,6 +165,14 @@ class PluginBindingAuth(
         synchronized(lock) {
             sessions.entries.removeIf { it.value.uid == uid }
             leases.entries.removeIf { it.value.uid == uid }
+        }
+    }
+
+    /** Отзыв при смерти/остановке конкретного плагина. */
+    fun revokePlugin(pluginId: String) {
+        synchronized(lock) {
+            sessions.entries.removeIf { it.value.pluginId == pluginId }
+            leases.entries.removeIf { it.value.pluginId == pluginId }
         }
     }
 

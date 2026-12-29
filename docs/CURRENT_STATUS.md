@@ -734,6 +734,16 @@ Infinix X6837 A; копия для второго телефона лежит в
   закрепляет это; registry уже даёт HostOwned. `PluginHostRuntime.issueLaunchToken`
   для стороннего сертификата требует thirdPartyWarningAccepted=true, для
   HostOwned — нет. Тест добавлен. Android CI последнего коммита ожидается.
+- `PluginBindingAuth`: выдача нового launch-токена для pluginId отзывает все
+  прежние pending-токены и сессии этого pluginId; `revokePlugin(pluginId)` для
+  смерти/остановки процесса. Добавлен JUnit-тест нового запуска. Это снижает
+  окно жизни осиротевшего Binder до явного нового launch/revoke.
+- Полный CI `52611925980` на `a873554` completed success: Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug и signed release.
+  Это подтверждает компиляцию AIDL (`aidl=true`), PluginHostService,
+  PluginPackageResolver, PluginBindingAuth/JUnit и new no-warning policy for
+  host-signed plugins. Изменение отзыва при новом запуске (`b43bf3b`) —
+  следующий короткий CI-прогон.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

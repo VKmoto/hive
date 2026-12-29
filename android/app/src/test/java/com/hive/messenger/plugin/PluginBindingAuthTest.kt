@@ -66,4 +66,19 @@ class PluginBindingAuthTest {
         assertNull(auth.authorize(session, identity.uid, resolver))
         assertNull(auth.authenticateLaunch(two, identity.uid, resolver))
     }
+
+    @Test
+    fun newLaunchInvalidatesPreviousTokenAndSession() {
+        val auth = PluginBindingAuth(nowMs = { 2000L })
+        val oldToken = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
+        val oldSession = auth.authenticateLaunch(oldToken, identity.uid, resolver)!!
+        val pending = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
+        assertNull(auth.authorize(oldSession, identity.uid, resolver))
+        assertNull(auth.authenticateLaunch(pending, identity.uid, resolver))
+
+        val fresh = auth.issueOneTimeToken("com.example.chess", identity.packageName, identity.uid, cert)
+        val live = auth.authenticateLaunch(fresh, identity.uid, resolver)!!
+        auth.revokePlugin("com.example.chess")
+        assertNull(auth.authorize(live, identity.uid, resolver))
+    }
 }
