@@ -768,6 +768,13 @@ Infinix X6837 A; копия для второго телефона лежит в
   Если отправка не поставлена в очередь, сессия закрывается. Это связка
   sessions↔DM; UI host-picker, вызывающий метод после PluginInviteDirectory,
   ещё не реализован.
+- PluginInviteHostResolver собирает host-снимок для picker из реальных
+  GroupVault.listGroupIds/MembershipLog.state.members (только группы, где
+  локальный self group peer активен), ModerationLedger bannedUntil/mutedUntil,
+  IdentityStore.getGroupPeerPublicKeys→dmAddress, DirectMessageStore.listPeers
+  и личных blockedPeers. Затем PluginInviteDirectory.eligible. Ошибки
+  отдельных записей пропускаются (fail-closed, не расширяют список).
+  MainActivity wiring и UI picker пока не подключены.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
