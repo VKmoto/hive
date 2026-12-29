@@ -288,7 +288,10 @@ mod tests {
         .expect("data");
         let envelope = decode_plugin_peer_envelope(bytes).expect("decode");
         assert_eq!(envelope.kind, PluginPeerKind::Data);
-        assert_eq!(STANDARD.decode(envelope.payload_base64).expect("payload"), b"e2e4");
+        assert_eq!(
+            STANDARD.decode(envelope.payload_base64).expect("payload"),
+            b"e2e4"
+        );
         assert!(encode_plugin_data(
             "session-1".into(),
             "com.example.chess".into(),
