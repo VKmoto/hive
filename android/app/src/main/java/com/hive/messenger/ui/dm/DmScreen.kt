@@ -262,6 +262,42 @@ class DmState(
     var dmPluginInviteSender: ((peer: String, id: String, payload: ByteArray) -> Boolean)? = null
 
     /**
+     * Host flow после выбора конкретного человека в Roy-picker: создать
+     * приватную сессию, где host — Алиса, и отправить DM-приглашение только
+     * этому приглашённому. Список допустимых людей проверяет picker; этот
+     * метод не принимает список и не умеет broadcast.
+     */
+    fun createGameInviteForPeer(
+        peerId: String,
+        pluginId: String,
+        gameId: String,
+    ): Boolean {
+        val sessions = pluginSessionStore ?: return false
+        val sessionId = "plugin-${java.util.UUID.randomUUID()}"
+        return try {
+            sessions.createSession(
+                sessionId,
+                gameId,
+                pluginId,
+                selfPeerId,
+                listOf(peerId),
+                System.currentTimeMillis().toULong(),
+            )
+            val sent = createPluginInviteDm(peerId, sessionId, pluginId, gameId)
+            if (!sent) {
+                try {
+                    sessions.closeSession(sessionId, selfPeerId)
+                } catch (_: Exception) {
+                    // Закрытие — компенсация; исходная ошибка уже false.
+                }
+            }
+            sent
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * Создаёт DM-тред (если его ещё нет) и записывает приглашение первым
      * сообщением. Вызывать только после host-проверки допустимой связи.
      */
@@ -273,6 +309,18 @@ class DmState(
     ): Boolean {
         if (isBlocked(peerId)) return false
         val deviceSecret = identityKeyPair?.secretKey ?: return false
+        val session = try {
+            pluginSessionStore?.session(sessionId)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        if (session.hostPeerId != selfPeerId ||
+            session.pluginId != pluginId ||
+            session.gameId != gameId ||
+            peerId !in session.invitedPeers
+        ) {
+            return false
+        }
         val payload = try {
             com.hive.messenger.plugin.PluginInviteDm.encode(sessionId, pluginId, gameId)
         } catch (_: Exception) {

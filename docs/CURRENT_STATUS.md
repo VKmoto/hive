@@ -760,6 +760,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   каждом вызове (отзыв действует сразу), неавторизованный вызов →
   SecurityException. Это единственный capability-метод, реально добавленный
   в AIDL; send/sendDm/getHistory/requestInvitePicker/sendPlugin ещё нет.
+- DmState.createGameInviteForPeer(peerDm, pluginId, gameId): host-метод
+  создаёт приватную сессию в PluginSessionStore (host=selfDmAddress, invited
+  ровно один выбранный peer), затем шлёт DM-приглашение тем же кодом.
+  createPluginInviteDm проверяет существующую сессию, совпадение host/plugin/
+  gameId и что peer в invitedPeers — без этого invite не отправляется.
+  Если отправка не поставлена в очередь, сессия закрывается. Это связка
+  sessions↔DM; UI host-picker, вызывающий метод после PluginInviteDirectory,
+  ещё не реализован.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
