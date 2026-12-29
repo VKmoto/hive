@@ -752,6 +752,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   сбрасывает, неизвестные caps санитизируются, новые caps не появляются
   автоматически. JUnit: пересечение, нет грантов по умолчанию, опасные caps
   отклоняются. Store ещё не подключён к AIDL/UI выдачи разрешений.
+- AIDL `ICapabilityBroker.getGrants()` добавлен. PluginHostService в connect
+  после токена/UID/сертификата дополнительно требует запись PluginRegistry
+  с тем же сертификатом; разбирает сохранённый manifest и отдаёт только
+  declared engine ∩ HOST_SUPPORTED ∩ явные пользовательские grants. Нет
+  записи/несовпадение cert → connect null. getGrants перечитывает grants при
+  каждом вызове (отзыв действует сразу), неавторизованный вызов →
+  SecurityException. Это единственный capability-метод, реально добавленный
+  в AIDL; send/sendDm/getHistory/requestInvitePicker/sendPlugin ещё нет.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

@@ -7,5 +7,6 @@ interface ICapabilityBroker {
     boolean ping();
     int getHostApiVersion();
     String getPluginId();
+    String[] getGrants();
     void disconnect();
 }

@@ -1,6 +1,7 @@
 package com.hive.messenger.plugin
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
@@ -14,6 +15,8 @@ import android.os.IBinder
 class PluginHostService : Service() {
     private var auth: PluginBindingAuth? = null
     private var resolver: PluginPackageResolver? = null
+    private var registry: PluginRegistry? = null
+    private var grants: PluginGrantStore? = null
 
     private val handshake = object : IPluginHostService.Stub() {
         override fun connect(pluginId: String?, launchToken: String?): ICapabilityBroker? {
@@ -29,7 +32,32 @@ class PluginHostService : Service() {
                 security.revoke(sessionToken)
                 return null
             }
-            return CapabilityBroker(security, identity, sessionToken, principal.pluginId)
+            val installed = try {
+                registry?.find(pluginId)
+            } catch (_: Exception) {
+                null
+            } ?: run {
+                security.revoke(sessionToken)
+                return null
+            }
+            if (installed.signingCertSha256 != principal.certSha256) {
+                security.revoke(sessionToken)
+                return null
+            }
+            val declared = try {
+                parseInstalledCapabilities(installed.manifestJson)
+            } catch (_: Exception) {
+                emptySet()
+            }
+            return CapabilityBroker(
+                security,
+                identity,
+                sessionToken,
+                principal.pluginId,
+                principal.certSha256,
+                declared,
+                grants,
+            )
         }
     }
 
@@ -37,6 +65,9 @@ class PluginHostService : Service() {
         super.onCreate()
         auth = PluginHostRuntime.auth(this)
         resolver = PluginHostRuntime.callerResolver(this)
+        val preferences = getSharedPreferences("roy_preferences", Context.MODE_PRIVATE)
+        registry = PluginRegistry(preferences)
+        grants = PluginGrantStore(preferences)
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -47,6 +78,8 @@ class PluginHostService : Service() {
     override fun onDestroy() {
         auth = null
         resolver = null
+        registry = null
+        grants = null
         super.onDestroy()
     }
 
@@ -56,6 +89,9 @@ class PluginHostService : Service() {
         private val identity: PluginPackageResolver,
         private val sessionToken: String,
         private val pluginId: String,
+        private val certSha256: String,
+        private val declaredCapabilities: Set<String>,
+        private val grants: PluginGrantStore?,
     ) : ICapabilityBroker.Stub() {
         private fun authorized(): Boolean {
             val principal = security.authorize(sessionToken, Binder.getCallingUid(), identity)
@@ -75,6 +111,16 @@ class PluginHostService : Service() {
             return pluginId
         }
 
+        override fun getGrants(): Array<String> {
+            if (!authorized()) throw SecurityException("plugin session is not authorized")
+            val effective = grants?.effectiveGrants(
+                pluginId,
+                certSha256,
+                declaredCapabilities,
+            ).orEmpty()
+            return effective.sorted().toTypedArray()
+        }
+
         override fun disconnect() {
             if (authorized()) security.revoke(sessionToken)
         }
@@ -83,5 +129,10 @@ class PluginHostService : Service() {
     companion object {
         const val ACTION_PLUGIN_HOST = "com.hive.messenger.plugin.ACTION_HOST"
         const val HOST_API_VERSION = PluginHostRuntime.HOST_API_VERSION
+
+        private fun parseInstalledCapabilities(manifestJson: String): Set<String> {
+            return com.hive.messenger.core.parsePluginManifest(manifestJson)
+                .capabilities.engine.toSet()
+        }
     }
 }
