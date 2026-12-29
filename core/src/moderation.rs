@@ -2315,8 +2315,13 @@ mod tests {
         let members = members5();
         ledger
             .begin_request(
-                "g", "vote-case", "alice", "bob", ModerationAction::Mute,
-                members.clone(), now
+                "g",
+                "vote-case",
+                "alice",
+                "bob",
+                ModerationAction::Mute,
+                members.clone(),
+                now,
             )
             .expect("begin");
         ledger
