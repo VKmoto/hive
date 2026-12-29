@@ -1230,6 +1230,10 @@ class ChatState(
     fun sendDm(peer: String, payload: ByteArray): Boolean =
         sendDmPayload(peer, payload, MessageType.DIRECT, nextMessageId())
 
+    /** Видимое DM-сообщение плагина с id, уже сохранённым локальным DmState. */
+    fun sendVisibleDm(peer: String, payload: ByteArray, id: String): Boolean =
+        sendDmPayload(peer, payload, MessageType.DIRECT, id)
+
     /** DM-конверт плагина (в т.ч. первое приглашение). Использует тот же
      *  pairwise шифр/outbox/ACK, что обычный DM, но отдельный MessageType;
      *  id задаёт вызывающий DmState, чтобы локальная карточка и сетевое

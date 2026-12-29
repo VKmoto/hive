@@ -9,6 +9,7 @@ interface ICapabilityBroker {
     String getPluginId();
     String[] getGrants();
     boolean sendPlugin(in String sessionId, in String applicationType, in byte[] payload);
+    boolean sendDm(in String peerId, in byte[] payload);
     String getHistory(in String sessionId, in int limit);
     void disconnect();
 }

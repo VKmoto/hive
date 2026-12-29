@@ -492,6 +492,9 @@ fun RoyApp() {
         chatState.dmListener = { dmId, sender -> dmState.onIncomingDm(dmId, sender) }
         chatState.isDmPeerBlocked = { peer -> dmState.isBlocked(peer) }
         dmState.dmSender = { peer, payload -> chatState.sendDm(peer, payload) }
+        dmState.dmIdSender = { peer, id, payload ->
+            chatState.sendVisibleDm(peer, payload, id)
+        }
         dmState.dmPluginInviteSender = { peer, id, payload ->
             chatState.sendPluginPeerDm(peer, payload, id)
         }
@@ -515,6 +518,10 @@ fun RoyApp() {
         com.hive.messenger.plugin.PluginHostRuntime.setHistoryHandler {
                 pluginId, sessionId, limit ->
             dmState.pluginHistoryJson(pluginId, sessionId, limit)
+        }
+        com.hive.messenger.plugin.PluginHostRuntime.setSendDmHandler {
+                pluginId, peerId, payload ->
+            dmState.sendPluginVisibleDm(peerId, payload)
         }
     }
 

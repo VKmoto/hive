@@ -836,6 +836,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   getHistory с grant/участием, pluginDataHandler с messageId и wiring
   MainActivity. Device/e2e с реальным APK ещё не проверялись; UI и остальные
   capability-методы отсутствуют.
+- AIDL `sendDm(peerId,payload)` добавлен: требует authorize и живой grant
+  sendDm; Main handler → DmState.sendPluginVisibleDm. Он проверяет личный
+  DM-бан и пустой payload, сохраняет видимое DM в DirectMessageStore с
+  уникальным id, затем ChatState.sendVisibleDm шифрует pair-ключом/outbox с
+  тем же id; при ошибке статус FAILED. Групповые санкции к DM не
+  применяются. Это отдельно от скрытых PluginPeer::Data; grant sendDm не
+  даёт sendPlugin. Пока не реализованы AUX send в группу и
+  requestInvitePicker/UI. Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

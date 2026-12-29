@@ -165,6 +165,15 @@ class PluginHostService : Service() {
             return result
         }
 
+        override fun sendDm(peerId: String?, payload: ByteArray?): Boolean {
+            if (!authorized()) throw SecurityException("plugin session is not authorized")
+            if (!PluginCapabilityPolicy.allows(effectiveGrants(), "sendDm")) {
+                throw SecurityException("sendDm capability is not granted")
+            }
+            if (peerId.isNullOrBlank() || payload == null || payload.isEmpty()) return false
+            return PluginHostRuntime.sendDm(pluginId, peerId, payload)
+        }
+
         override fun disconnect() {
             if (authorized()) {
                 PluginHostRuntime.unregisterConnection(pluginId, sessionToken)

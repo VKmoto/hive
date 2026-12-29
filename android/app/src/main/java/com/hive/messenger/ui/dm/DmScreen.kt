@@ -258,6 +258,48 @@ class DmState(
      *  MainActivity. */
     var dmSender: ((peer: String, payload: ByteArray) -> Unit)? = null
 
+    /** Видимое DM-сообщение плагина: тот же id для локальной записи и сети. */
+    var dmIdSender: ((peer: String, id: String, payload: ByteArray) -> Boolean)? = null
+
+    fun sendPluginVisibleDm(peerId: String, payload: ByteArray): Boolean {
+        if (isBlocked(peerId) || payload.isEmpty()) return false
+        val deviceSecret = identityKeyPair?.secretKey ?: return false
+        val id = "plugin-dm-${java.util.UUID.randomUUID()}"
+        val nowSec = System.currentTimeMillis() / 1000
+        return try {
+            store.insert(
+                id,
+                selfPeerId,
+                peerId,
+                payload,
+                nowSec.toULong(),
+                DeliveryStatus.QUEUED,
+                com.hive.messenger.directByteBuffer(deviceSecret),
+            )
+            if (openPeerId == peerId) {
+                messages.value = store.list(
+                    peerId,
+                    200u,
+                    com.hive.messenger.directByteBuffer(deviceSecret),
+                )
+            }
+            val sent = dmIdSender?.invoke(peerId, id, payload) == true
+            if (!sent) {
+                try { store.setDeliveryStatus(id, DeliveryStatus.FAILED) } catch (_: Exception) {}
+                if (openPeerId == peerId) {
+                    messages.value = store.list(
+                        peerId,
+                        200u,
+                        com.hive.messenger.directByteBuffer(deviceSecret),
+                    )
+                }
+            }
+            sent
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Отправка структурированного plugin↔plugin приглашения в DM. Возвращает
      *  true только если ChatState поставил зашифрованный конверт в outbox. */
     var dmPluginInviteSender: ((peer: String, id: String, payload: ByteArray) -> Boolean)? = null
