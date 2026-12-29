@@ -645,6 +645,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   encode/decode; тесты roundtrip и отказов (unknown fields, bad base64,
   неверная schema, oversize, запрет payload в control). Это представление
   первого DM-приглашения и последующего plugin↔plugin трафика.
+- Полный CI `52602023734` на `3fdc58d` completed success — Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug и signed
+  release. Подтверждена компиляция `PluginRegistry` и всех новых
+  UniFFI-биндингов plugin-типов. Следующий срез: DM-приглашение как первое
+  сообщение/карточка, host-служба и capability broker; Device UI ещё не
+  подключён/не проверялся. SD-5 остаётся отдельным отложенным долгом.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
