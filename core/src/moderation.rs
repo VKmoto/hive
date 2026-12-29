@@ -1237,6 +1237,16 @@ impl ModerationLedger {
                 "moderation author is not active".into(),
             ));
         }
+        if matches!(
+            event.kind,
+            DagEventKind::ModerationRequest | DagEventKind::ModerationVote
+        ) && self.restriction(&event.group_id, &event.author, now_ms)?
+            != ModerationRestriction::None
+        {
+            return Err(ModerationError::InvalidState(
+                "restricted member cannot initiate or vote".into(),
+            ));
+        }
         match event.kind {
             DagEventKind::ModerationRequest => {
                 let payload = decode_moderation_request_payload(&event.payload)

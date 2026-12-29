@@ -519,6 +519,31 @@ Infinix X6837 A; копия для второго телефона лежит в
   этот release (поверх их release той же подписью). Полный сценарий на
   нескольких телефонах после обновления ещё не перепроверен.
 
+### Этап 7: закрытие долга §26 device identity (продолжение)
+- `derive_group_peer_id` уже group-scoped (SHA-256 prefix v2 + length(group_id)
+  + group_id + x25519_public); Android selfPeerId выводится из chatId и public
+  key — устаревшее упоминание глобального peer_id в раннем тексте статуса
+  относится к более ранней ревизии.
+- `b7f542b`: JoinGroupState.join проверяет активные banned/muted с device
+  peer_id (в миллисекундах) и возвращает JoinErrorKind.Restricted до создания
+  vault/JOIN; главные участники в handleDagSync сначала применяют moderation
+  events пакета, затем отклоняют JOIN забаненного/замьюченного device peer_id.
+- Независимый Qwen-аудит §26 нашёл дыры, они закрываются в следующем коммите:
+  секунды вместо мс (исправлено), ban не удалял из membership/кворума,
+  замьюченный мог голосовать, passed remove не исключал из состава.
+- MembershipLog: таблица `membership_exclusions(group_id,peer_id,until_ms)`,
+  `exclude_banned`, `clear_expired_exclusions`; load_state/apply_pending
+  исключают забаненного из members и кворума, новый JOIN забаненного не
+  применяется до истечения until. Android applyPendingMembers синхронизирует
+  активные ledger bans в exclusions и очищает истёкшие; Ban после REMOVE
+  немедленно запускает обновление состава. Vote/moderation request от
+  замьюченного/забаненного автора отклоняются; castModerationVote и
+  voteMembership требуют isAllowedToSend. Core apply_event также проверяет
+  отсутствие активной санкции у автора Request/Vote.
+- Долг §26 дополняется тестами/CI и итоговым статусом; SD-5 по-прежнему
+  отдельно отложен. После §26 начат этап 8: Qwen-помощник подготовил
+  docs/PLUGIN_HOST_IPC_AUDIT.md (аудит и черновик IPC/capability-контракта).
+
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
   React, DirectMessage, PluginAction }` и `allows_capability(group,target,

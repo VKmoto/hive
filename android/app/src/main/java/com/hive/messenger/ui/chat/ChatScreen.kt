@@ -2183,6 +2183,22 @@ class ChatState(
                     continue
                 }
             }
+            if (moderationLedger != null &&
+                (event.kind == DagEventKind.VOTE ||
+                    event.kind == DagEventKind.MODERATION_REQUEST ||
+                    event.kind == DagEventKind.MODERATION_VOTE)
+            ) {
+                val restrictedAuthor = try {
+                    moderationLedger.bannedUntil(chatId, event.author, nowMs) != null ||
+                        moderationLedger.mutedUntil(chatId, event.author, nowMs) != null
+                } catch (_: Exception) {
+                    true
+                }
+                if (restrictedAuthor) {
+                    DiagLog.w("RoyChat", "Vote/request rejected: author is moderated")
+                    continue
+                }
+            }
             try {
                 store.insert(event)
             } catch (_: Exception) {
@@ -2233,6 +2249,18 @@ class ChatState(
     fun applyPendingMembers() {
         val log = membershipLog ?: return
         val store = dagStore ?: return
+        val nowMs = System.currentTimeMillis().toULong()
+        try {
+            log.clearExpiredExclusions(nowMs)
+            moderationLedger?.let { ledger ->
+                for (peer in log.state(chatId).members) {
+                    val until = ledger.bannedUntil(chatId, peer, nowMs)
+                    if (until != null) log.excludeBanned(chatId, peer, until)
+                }
+            }
+        } catch (_: Exception) {
+            // Ошибка БД: ниже повторно читаем/применяем state.
+        }
         try {
             val before = try {
                 log.state(chatId)
@@ -2461,6 +2489,7 @@ class ChatState(
 
     fun castModerationVote(caseId: String, approve: Boolean): Boolean {
         val ledger = moderationLedger ?: return false
+        if (!isAllowedToSend()) return false
         val payload = try {
             encodeModerationVotePayload(
                 ModerationVotePayload(caseId = caseId, approve = approve)
@@ -2525,6 +2554,9 @@ class ChatState(
                 ledger.applyEvent(event, members.value, now)
                 ledger.markDecisionEmitted(decision.caseId, now)
                 sendDagSync(chatId, listOf(event.eventId))
+                if (decision.action == ModerationAction.REMOVE) {
+                    applyPendingMembers()
+                }
             } catch (_: Exception) {
                 continue
             }
@@ -2537,6 +2569,7 @@ class ChatState(
         val log = membershipLog ?: return false
         val store = dagStore ?: return false
         if (identityKeyPair == null) return false
+        if (!isAllowedToSend()) return false
         val events = try {
             store.eventsForGroup(chatId)
         } catch (_: Exception) {

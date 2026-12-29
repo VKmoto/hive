@@ -350,6 +350,35 @@ impl MembershipLog {
     pub fn dag_store(&self) -> Arc<DagStore> {
         self.dag.clone()
     }
+
+    /// §26: активный ban исключает device peer_id из состава и кворума до
+    /// until_ms (миллисекунды). Вызывается после применения Ban в ledger;
+    /// после истечения запись очищается clear_expired_exclusions.
+    pub fn exclude_banned(
+        &self,
+        group_id: &str,
+        peer_id: &str,
+        until_ms: u64,
+    ) -> Result<(), MembershipError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO membership_exclusions (group_id, peer_id, until_ms)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(group_id, peer_id) DO UPDATE SET
+                 until_ms = MAX(until_ms, excluded.until_ms)",
+            params![group_id, peer_id, until_ms as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_expired_exclusions(&self, now_ms: u64) -> Result<(), MembershipError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM membership_exclusions WHERE until_ms <= ?1",
+            params![now_ms as i64],
+        )?;
+        Ok(())
+    }
 }
 
 impl MembershipLog {
@@ -371,6 +400,18 @@ impl MembershipLog {
         // Текущий состав (до применения) — для вычисления кворума.
         let initial = self.load_state(group_id)?;
         let mut members: HashSet<PeerId> = initial.members.into_iter().collect();
+        let exclusions: HashSet<PeerId> = {
+            let conn = self.lock()?;
+            let mut statement = conn.prepare(
+                "SELECT peer_id FROM membership_exclusions WHERE group_id = ?1",
+            )?;
+            let rows = statement.query_map(params![group_id], |row| row.get::<_, String>(0))?;
+            let mut peers = HashSet::new();
+            for peer in rows {
+                peers.insert(peer?);
+            }
+            peers
+        };
         let mut applied: HashSet<String> = initial.applied_events.into_iter().collect();
         let known_ids: HashSet<String> = events.iter().map(|e| e.event_id.clone()).collect();
         let membership_ids: HashSet<String> = events
@@ -427,6 +468,9 @@ impl MembershipLog {
                     // — только после genesis. Без валидного proof событие
                     // остаётся pending (голоса за Join не учитываются).
                     if event.author != payload.peer_id {
+                        continue;
+                    }
+                    if exclusions.contains(&payload.peer_id) {
                         continue;
                     }
                     let is_genesis_branch = payload.genesis && applied.is_empty();
@@ -548,6 +592,15 @@ impl MembershipLog {
              )",
             [],
         )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS membership_exclusions (
+                group_id TEXT NOT NULL,
+                peer_id TEXT NOT NULL,
+                until_ms INTEGER NOT NULL,
+                PRIMARY KEY (group_id, peer_id)
+             )",
+            [],
+        )?;
         Ok(())
     }
 
@@ -579,6 +632,18 @@ impl MembershipLog {
         };
         applied.sort();
         let applied_set: HashSet<&str> = applied.iter().map(String::as_str).collect();
+        let excluded: HashSet<PeerId> = {
+            let conn = self.lock()?;
+            let mut statement = conn.prepare(
+                "SELECT peer_id FROM membership_exclusions WHERE group_id = ?1",
+            )?;
+            let rows = statement.query_map(params![group_id], |row| row.get::<_, String>(0))?;
+            let mut peers = HashSet::new();
+            for peer in rows {
+                peers.insert(peer?);
+            }
+            peers
+        };
         // Members пересчитываются в порядке причинности DAG, а не по
         // алфавиту event_id: join и последующий leave не коммутируют.
         let ordered = self.dag.topological_order(group_id)?;
@@ -604,6 +669,7 @@ impl MembershipLog {
             }
         }
         let mut member_vec: Vec<PeerId> = members.into_iter().collect();
+        member_vec.retain(|member| !excluded.contains(member));
         member_vec.sort();
         Ok(MembershipState {
             members: member_vec,

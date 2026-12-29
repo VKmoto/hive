@@ -103,7 +103,8 @@ class JoinGroupState(
             error = JoinErrorKind.Failed
             return error
         }
-        val nowUnix = System.currentTimeMillis() / 1000
+        val nowMillis = System.currentTimeMillis()
+        val nowUnix = nowMillis / 1000
         if (nowUnix >= inv.expiresAt) {
             error = JoinErrorKind.InviteExpired
             return error
@@ -137,8 +138,8 @@ class JoinGroupState(
         }
         if (moderationLedger?.let { ledger ->
                 try {
-                    ledger.bannedUntil(inv.groupId, selfPeerId, nowUnix.toULong()) != null ||
-                        ledger.mutedUntil(inv.groupId, selfPeerId, nowUnix.toULong()) != null
+                    ledger.bannedUntil(inv.groupId, selfPeerId, nowMillis.toULong()) != null ||
+                        ledger.mutedUntil(inv.groupId, selfPeerId, nowMillis.toULong()) != null
                 } catch (_: Exception) {
                     true
                 }
