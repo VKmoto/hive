@@ -363,6 +363,45 @@ class DmState(
         return sent
     }
 
+    /**
+     * Отправка plugin↔plugin Data только принявшим участникам открытой
+     * сессии (host уже accepted). Обычный текст DM не используется; каждый
+     * удалённый участник получает свой зашифрованный DM-конверт. Личный
+     * DM-бан проверяет ChatState.sendPluginPeerDm. Локальная доставка в
+     * процесс плагина подключится вместе с IPluginService callback.
+     */
+    fun sendPluginSessionData(
+        sessionId: String,
+        pluginId: String,
+        applicationType: String,
+        payload: ByteArray,
+    ): Boolean {
+        val sessions = pluginSessionStore ?: return false
+        return try {
+            val info = sessions.session(sessionId)
+            if (info.closed || info.pluginId != pluginId) return false
+            if (!sessions.canSend(sessionId, selfPeerId)) return false
+            val envelope = com.hive.messenger.plugin.PluginInviteDm.encodeData(
+                sessionId,
+                pluginId,
+                applicationType,
+                payload,
+            )
+            val recipients = sessions.deliveryRecipients(sessionId).filter { it != selfPeerId }
+            if (recipients.isEmpty()) return false
+            var allQueued = true
+            for (peer in recipients) {
+                val messageId = "plugin-data-${java.util.UUID.randomUUID()}"
+                if (dmPluginInviteSender?.invoke(peer, messageId, envelope) != true) {
+                    allQueued = false
+                }
+            }
+            allQueued
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Уведомление о приёме DM (вызывается ChatState.handleIncomingDm):
      *  обновляет ленту, если DM относится к открытому диалогу. Точная
      *  маршрутизация по recipient == selfPeerId — этап 17 (membership-лог),

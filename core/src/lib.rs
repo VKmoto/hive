@@ -108,9 +108,9 @@ pub use plugin_manifest::{
     PluginManifestError,
 };
 pub use plugin_peer::{
-    decode_plugin_peer_envelope, encode_plugin_accept, encode_plugin_decline, encode_plugin_invite,
-    encode_plugin_peer_envelope, PluginPeerEnvelope, PluginPeerError, PluginPeerKind,
-    PLUGIN_PEER_MAX_PAYLOAD_BYTES, PLUGIN_PEER_SCHEMA_VERSION,
+    decode_plugin_peer_envelope, encode_plugin_accept, encode_plugin_data, encode_plugin_decline,
+    encode_plugin_invite, encode_plugin_peer_envelope, PluginPeerEnvelope, PluginPeerError,
+    PluginPeerKind, PLUGIN_PEER_MAX_PAYLOAD_BYTES, PLUGIN_PEER_SCHEMA_VERSION,
 };
 pub use plugin_relationship::{plugin_invite_bases, PluginContactEligibility, PluginInviteBasis};
 pub use plugin_session::{PluginSessionError, PluginSessionInfo, PluginSessionStore};

@@ -175,6 +175,27 @@ pub fn encode_plugin_decline(
     encode_plugin_control(PluginPeerKind::Decline, session_id, plugin_id)
 }
 
+/// Игровое plugin↔plugin сообщение (не видимый текст чата). source/target
+/// plugin_id одинаковы и берутся из аутентифицированного контекста хоста.
+#[uniffi::export]
+pub fn encode_plugin_data(
+    session_id: String,
+    plugin_id: String,
+    application_type: String,
+    payload: Vec<u8>,
+) -> Result<Vec<u8>, PluginPeerError> {
+    encode_plugin_peer_envelope(PluginPeerEnvelope {
+        schema_version: PLUGIN_PEER_SCHEMA_VERSION,
+        kind: PluginPeerKind::Data,
+        session_id,
+        source_plugin_id: plugin_id.clone(),
+        target_plugin_id: plugin_id,
+        game_id: String::new(),
+        application_type,
+        payload_base64: STANDARD.encode(payload),
+    })
+}
+
 #[uniffi::export]
 pub fn decode_plugin_peer_envelope(bytes: Vec<u8>) -> Result<PluginPeerEnvelope, PluginPeerError> {
     if bytes.len() > PLUGIN_PEER_MAX_PAYLOAD_BYTES + 65_536 {
@@ -254,6 +275,27 @@ mod tests {
             decode_plugin_peer_envelope(decline).expect("decode").kind,
             PluginPeerKind::Decline
         );
+    }
+
+    #[test]
+    fn data_helper_roundtrips_application_payload() {
+        let bytes = encode_plugin_data(
+            "session-1".into(),
+            "com.example.chess".into(),
+            "chess.move".into(),
+            b"e2e4".to_vec(),
+        )
+        .expect("data");
+        let envelope = decode_plugin_peer_envelope(bytes).expect("decode");
+        assert_eq!(envelope.kind, PluginPeerKind::Data);
+        assert_eq!(STANDARD.decode(envelope.payload_base64).expect("payload"), b"e2e4");
+        assert!(encode_plugin_data(
+            "session-1".into(),
+            "com.example.chess".into(),
+            "chess.move".into(),
+            Vec::new(),
+        )
+        .is_err());
     }
 
     #[test]

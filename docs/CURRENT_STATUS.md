@@ -779,6 +779,16 @@ Infinix X6837 A; копия для второго телефона лежит в
   supply chain, Relay Docker, wreq JNI all ABI, Android debug и signed release.
   Подтверждены компиляция PluginInviteHostResolver, PluginGrantStore/AIDL
   getGrants, createGameInviteForPeer и исправленные тесты отзыва сессий.
+- Начата передача plugin↔plugin Data: core `encode_plugin_data(session_id,
+  plugin_id, application_type, payload)` + тест roundtrip/empty payload.
+  Android PluginInviteDm.encodeData оборачивает magic/DM конверт. DmState
+  sendPluginSessionData(sessionId,pluginId,applicationType,payload) проверяет
+  открытую сессию, pluginId, canSend(self) и рассылает отдельный encrypted DM
+  Data только deliveryRecipients (accepted, без host self). Возвращает true
+  только если все удалённые постановки в outbox успешны. Входящая доставка
+  Data в процесс плагина/local host callback и AIDL sendPlugin ещё не
+  подключены; входящие Data пока отбрасываются. Личный DM-бан действует
+  через ChatState.sendPluginPeerDm. Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
