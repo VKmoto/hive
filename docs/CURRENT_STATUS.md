@@ -853,6 +853,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   затем PluginHostRuntime.issueLaunchToken. Возвращает PreparedPluginLaunch с
   токеном. Это host-подготовка; доставить токен в запускаемый process плагина
   и UI предупреждения/списка игр ещё предстоит.
+- Полный CI `52637036919` на `2d2ed71` completed success: Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug/release.
+  Подтверждены AIDL sendDm с grant и видимым DM, PackageManager привязка
+  установленного плагина, launch-координатор с предупреждением только
+  сторонним (собственные плагины Roy без предупреждения). Цель этапа 8
+  «начать реализацию» достигнута; НЕ заявляется полный plugin-хост/UI/device
+  приёмка. Остаются host UI установки/списка игр/предупреждений/grants/picker,
+  реальный тестовый APK, AIDL send в группу/requestInvitePicker, e2e и Mesh
+  device-тестирование; SD-5 — отдельный отложенный долг.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
