@@ -26,6 +26,7 @@ pub mod membership;
 pub mod message;
 pub mod moderation;
 pub mod persistent_queue;
+pub mod plugin_manifest;
 pub mod post_quantum;
 pub mod queue;
 pub mod routing;
@@ -98,6 +99,10 @@ pub use moderation::{
     ModerationVotePayload,
 };
 pub use persistent_queue::{PersistentOutbox, QueueStoreError};
+pub use plugin_manifest::{
+    check_plugin_manifest_compatible, parse_plugin_manifest, PluginCapabilities, PluginManifest,
+    PluginManifestError,
+};
 pub use post_quantum::{
     generate_ml_dsa_keypair, generate_ml_kem_keypair, ml_dsa_sign, ml_dsa_verify,
     ml_kem_decapsulate, ml_kem_encapsulate, MlDsaKeyPair, MlKemEncapsulation, MlKemKeyPair,
