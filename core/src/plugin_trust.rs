@@ -45,15 +45,17 @@ pub fn evaluate_plugin_signing(
         ));
     }
     let normalized_pinned = match pinned_cert_sha256 {
-        Some(value) => Some(normalized_certificate(value).ok_or_else(|| {
-            PluginManifestError::Invalid("bad pinned certificate".into())
-        })?),
+        Some(value) => Some(
+            normalized_certificate(value)
+                .ok_or_else(|| PluginManifestError::Invalid("bad pinned certificate".into()))?,
+        ),
         None => None,
     };
     let normalized_host = match host_cert_sha256 {
-        Some(value) => Some(normalized_certificate(value).ok_or_else(|| {
-            PluginManifestError::Invalid("bad host certificate".into())
-        })?),
+        Some(value) => Some(
+            normalized_certificate(value)
+                .ok_or_else(|| PluginManifestError::Invalid("bad host certificate".into()))?,
+        ),
         None => None,
     };
     if normalized_host.as_deref() == Some(actual.as_str()) {
@@ -118,6 +120,8 @@ mod tests {
     fn malformed_or_unsigned_certificate_is_rejected() {
         assert!(evaluate_plugin_signing("not-a-cert", &cert("ab"), None, None, false).is_err());
         assert!(evaluate_plugin_signing(&cert("ab"), "", None, None, false).is_err());
-        assert!(evaluate_plugin_signing(&cert("ab"), &cert("ab"), Some("bad"), None, false).is_err());
+        assert!(
+            evaluate_plugin_signing(&cert("ab"), &cert("ab"), Some("bad"), None, false).is_err()
+        );
     }
 }
