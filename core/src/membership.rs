@@ -1625,8 +1625,7 @@ mod tests {
             log.state("g1").expect("expired state").members,
             vec!["alice".to_owned()]
         );
-        let (rejoin, _, _) =
-            make_join_event_with_proof(&dag, "g1", "bob", "secret", 5_000, 3);
+        let (rejoin, _, _) = make_join_event_with_proof(&dag, "g1", "bob", "secret", 5_000, 3);
         let state = log
             .apply_pending_with_password("g1", "secret", 5_001)
             .expect("rejoin after expiry");
