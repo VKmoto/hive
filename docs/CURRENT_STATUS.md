@@ -627,6 +627,16 @@ Infinix X6837 A; копия для второго телефона лежит в
   Rustfmt-ошибки core исправлены локально. Текущий push включает trust fmt,
   DM-only приглашения, rename `plugin_invite_bases/PluginInviteBasis` и
   усиление личного DM-бана; требуется следующий CI.
+- `203f17f`: Rust core CI `52600633393` успешен (fmt/clippy/tests), Android
+  для него ещё в long wreq на момент записи.
+- Начата Android-часть этапа 8: `com.hive.messenger.plugin.PluginRegistry`
+  (SharedPreferences `installed_plugins_v1`). Хранит проверенный паспорт,
+  plugin_id/developer/repo, apkPath, сертификат и дату. До записи вызывает
+  `parsePluginManifest`, `checkPluginManifestCompatible` (hostVersion 2.9.0,
+  API1) и `evaluatePluginSigning`: TOFU требует confirmedFirstUse=true,
+  смена ключа — отдельное allowKeyChange=true, иначе запись не меняется.
+  `remove(pluginId)` удаляет запись; `installed/find/pinnedCertificate`.
+  Фактическую подпись APK/установку и UI реестра ещё предстоит подключить.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
