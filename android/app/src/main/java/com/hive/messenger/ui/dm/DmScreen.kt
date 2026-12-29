@@ -154,6 +154,64 @@ class DmState(
      *  MainActivity. */
     var dmSender: ((peer: String, payload: ByteArray) -> Unit)? = null
 
+    /** Отправка структурированного plugin↔plugin приглашения в DM. Возвращает
+     *  true только если ChatState поставил зашифрованный конверт в outbox. */
+    var dmPluginInviteSender: ((peer: String, id: String, payload: ByteArray) -> Boolean)? = null
+
+    /**
+     * Создаёт DM-тред (если его ещё нет) и записывает приглашение первым
+     * сообщением. Вызывать только после host-проверки допустимой связи.
+     */
+    fun createPluginInviteDm(
+        peerId: String,
+        sessionId: String,
+        pluginId: String,
+        gameId: String,
+    ): Boolean {
+        if (isBlocked(peerId)) return false
+        val deviceSecret = identityKeyPair?.secretKey ?: return false
+        val payload = try {
+            com.hive.messenger.plugin.PluginInviteDm.encode(sessionId, pluginId, gameId)
+        } catch (_: Exception) {
+            return false
+        }
+        val id = "plugin-invite-${java.util.UUID.randomUUID()}"
+        val nowSec = System.currentTimeMillis() / 1000
+        try {
+            store.insert(
+                id,
+                selfPeerId,
+                peerId,
+                payload,
+                nowSec.toULong(),
+                DeliveryStatus.QUEUED,
+                com.hive.messenger.directByteBuffer(deviceSecret),
+            )
+        } catch (_: Exception) {
+            return false
+        }
+        openPeerId = peerId
+        messages.value = store.list(
+            peerId,
+            200u,
+            com.hive.messenger.directByteBuffer(deviceSecret),
+        )
+        val sent = dmPluginInviteSender?.invoke(peerId, id, payload) == true
+        if (!sent) {
+            try {
+                store.setDeliveryStatus(id, DeliveryStatus.FAILED)
+            } catch (_: Exception) {
+                // Запись могла быть удалена при ошибке локальной БД.
+            }
+            messages.value = store.list(
+                peerId,
+                200u,
+                com.hive.messenger.directByteBuffer(deviceSecret),
+            )
+        }
+        return sent
+    }
+
     /** Уведомление о приёме DM (вызывается ChatState.handleIncomingDm):
      *  обновляет ленту, если DM относится к открытому диалогу. Точная
      *  маршрутизация по recipient == selfPeerId — этап 17 (membership-лог),

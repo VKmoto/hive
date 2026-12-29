@@ -660,6 +660,19 @@ Infinix X6837 A; копия для второго телефона лежит в
   раньше. Пока это кодек/карточка, не полный UI принятия и не создание
   треда/отправка — следующие шаги. Rustfmt/core CI и Android будут запущены
   после commit.
+- Android DM-отправка/приём приглашений: `ChatState.sendPluginPeerDm` и
+  обобщённый `sendDmPayload` отправляют `PluginPeerEnvelope::Invite` тем же
+  pairwise шифром/outbox/ACK, что DM, но с MessageType.PLUGIN_PEER (добавлен
+  в ack-типы). `DmState.createPluginInviteDm(peerId,sessionId,pluginId,gameId)`
+  создаёт/открывает DM-тред, сохраняет карточку как QUEUED и вызывает
+  MainActivity-связку dmPluginInviteSender → ChatState. При неуспехе статус
+  FAILED. Входящий PLUGIN_PEER: только для selfDmAddress, после личного
+  DM-бана отбрасывается; расшифровывается pair-ключом; принимается только
+  валидный Invite и только если есть существующая DM-история ИЛИ отправитель
+  — участник текущей активной общей группы; затем сохраняется в DM и
+  отправляется ACK. Не-Invite plugin data пока не маршрутизируется (ждёт
+  host/broker). Host picker/создание сессии по accept и UI кнопок пока нет.
+  Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

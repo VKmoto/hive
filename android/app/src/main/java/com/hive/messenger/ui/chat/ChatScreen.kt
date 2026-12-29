@@ -523,7 +523,8 @@ class ChatState(
             type == MessageType.PHOTO ||
             type == MessageType.FILE ||
             type == MessageType.SHORT_VIDEO ||
-            type == MessageType.DIRECT
+            type == MessageType.DIRECT ||
+            type == MessageType.PLUGIN_PEER
 
     private val senderProfileTypes = setOf(
         MessageType.TEXT,
@@ -1222,11 +1223,41 @@ class ChatState(
      *  в очередь; false — при пустом payload, отсутствии ключа партнёра
      *  (ECDH невозможен) или ошибке. DM **никогда** не отправляется
      *  открытым текстом. */
-    fun sendDm(peer: String, payload: ByteArray): Boolean {
+    fun sendDm(peer: String, payload: ByteArray): Boolean =
+        sendDmPayload(peer, payload, MessageType.DIRECT, nextMessageId())
+
+    /** DM-конверт плагина (в т.ч. первое приглашение). Использует тот же
+     *  pairwise шифр/outbox/ACK, что обычный DM, но отдельный MessageType;
+     *  id задаёт вызывающий DmState, чтобы локальная карточка и сетевое
+     *  сообщение имели одинаковый идентификатор доставки. */
+    fun sendPluginPeerDm(peer: String, payload: ByteArray, id: String): Boolean {
+        if (!com.hive.messenger.plugin.PluginInviteDm.isInvite(payload)) return false
+        return sendDmPayload(peer, payload, MessageType.PLUGIN_PEER, id)
+    }
+
+    private fun sendDmPayload(
+        peer: String,
+        payload: ByteArray,
+        type: MessageType,
+        id: String,
+    ): Boolean {
         if (isDmPeerBlocked?.invoke(peer) == true) return false
         if (payload.isEmpty()) return false
         val message = try {
-            buildDirectMessage(nextMessageId(), selfDmAddress, peer, payload)
+            if (type == MessageType.DIRECT) {
+                buildDirectMessage(id, selfDmAddress, peer, payload)
+            } else {
+                Message(
+                    id = id,
+                    sender = selfDmAddress,
+                    recipient = peer,
+                    messageType = type,
+                    priority = Priority.HIGH,
+                    payload = payload,
+                    sizeBytes = payload.size.toULong(),
+                    forwardedFrom = null,
+                )
+            }
         } catch (_: Exception) {
             return false
         }
@@ -1647,6 +1678,48 @@ class ChatState(
         // по recipient == selfPeerId, а не в групповую ленту. Дешифруется
         // ключом пары (не ключом группы) — поэтому проверка DM идёт ДО
         // group-key расшифровки.
+        if (raw.messageType == MessageType.PLUGIN_PEER) {
+            if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
+            if (alreadySeen(raw.id)) return
+            if (isDmPeerBlocked?.invoke(raw.sender) == true) return
+            val dm = tryDecryptDm(raw) ?: return
+            if (!com.hive.messenger.plugin.PluginInviteDm.isInvite(dm.payload)) return
+            val store = dmStore ?: return
+            val deviceSecret = identityKeyPair?.secretKey ?: return
+            val hasDmHistory = try {
+                store.list(raw.sender, 1u, com.hive.messenger.directByteBuffer(deviceSecret))
+                    .isNotEmpty()
+            } catch (_: Exception) {
+                false
+            }
+            // DM-приглашение из общей группы допустимо и как первое сообщение
+            // нового DM-треда; вне групп нужна уже существующая переписка.
+            val sharedGroupMember = members.value.any {
+                it != selfPeerId && dmAddressForMember(it) == raw.sender
+            }
+            if (!hasDmHistory && !sharedGroupMember) {
+                DiagLog.w("RoyChat", "plugin invite rejected: no eligible relationship")
+                return
+            }
+            try {
+                store.insert(
+                    dm.id,
+                    dm.sender,
+                    dm.recipient,
+                    dm.payload,
+                    (System.currentTimeMillis() / 1000).toULong(),
+                    DeliveryStatus.DELIVERED,
+                    com.hive.messenger.directByteBuffer(deviceSecret),
+                )
+            } catch (_: Exception) {
+                return
+            }
+            rememberSeen(raw.id)
+            dmListener?.invoke(dm.id, dm.sender)
+            sendDeliveryAck(dm.id, dm.sender)
+            recordDeliveryAck(dm.id, dm.sender)
+            return
+        }
         if (raw.messageType == MessageType.DIRECT) {
             if (selfDmAddress.isEmpty() || raw.recipient != selfDmAddress) return
             if (alreadySeen(raw.id)) {

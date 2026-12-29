@@ -473,6 +473,9 @@ fun RoyApp() {
         chatState.dmListener = { dmId, sender -> dmState.onIncomingDm(dmId, sender) }
         chatState.isDmPeerBlocked = { peer -> dmState.isBlocked(peer) }
         dmState.dmSender = { peer, payload -> chatState.sendDm(peer, payload) }
+        dmState.dmPluginInviteSender = { peer, id, payload ->
+            chatState.sendPluginPeerDm(peer, payload, id)
+        }
     }
 
     // Запуск транспорта после получения разрешений; входящие → активный чат;
