@@ -604,7 +604,9 @@ Infinix X6837 A; копия для второго телефона лежит в
   later accept; outsider rejected; imported invite needs local accept; closed
   session has no recipients; duplicate/self-invite rejected.
 - Manifest allowlist убран sendGameInvite; Rust core `d396ff3` успешен на
-  предыдущем срезе. Новый PluginSessionStore отправлен в CI; Android ожидает.
+  предыдущем срезе. PluginSessionStore: rustfmt `632ffd5`, Rust core
+  `52597778148` успешен, включая все новые тесты сессий. Android-сборка
+  PluginSessionStore ещё выполняется; полный CI ожидается.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
