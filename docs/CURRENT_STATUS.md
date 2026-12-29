@@ -594,6 +594,17 @@ Infinix X6837 A; копия для второго телефона лежит в
   allowlist убран sendGameInvite. `MessageType::PluginPeer` wire 22 остаётся
   зарезервированным. Rust core `318fffb` успешен (272+ tests, including
   manifest validation); затем изменён allowlist + docs, требуется новый CI.
+- Реализован `core/src/plugin_session.rs`: `PluginSessionStore` (SQLite)
+  хранит приватные сессии plugin↔plugin. `create_session` фиксирует host
+  (Алису), игру/plugin_id и приглашённых; приглашённые НЕ могут получать или
+  отправлять до `accept_invite`; `decline_invite`, `import_invitation` для
+  адресного приглашения на устройстве получателя (связь проверяет Android),
+  `can_send`, `delivery_recipients` (только accepted), `close_session` только
+  инициатором. Тесты: invited cannot participate until accept; declined cannot
+  later accept; outsider rejected; imported invite needs local accept; closed
+  session has no recipients; duplicate/self-invite rejected.
+- Manifest allowlist убран sendGameInvite; Rust core `d396ff3` успешен на
+  предыдущем срезе. Новый PluginSessionStore отправлен в CI; Android ожидает.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
