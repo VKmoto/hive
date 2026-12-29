@@ -259,7 +259,13 @@ mod tests {
 
     #[test]
     fn rejects_vote_and_unknown_engine() {
-        for engine in ["sendVote", "sendGameInvite", "Join", "sendDagSync", "unknown"] {
+        for engine in [
+            "sendVote",
+            "sendGameInvite",
+            "Join",
+            "sendDagSync",
+            "unknown",
+        ] {
             let json = valid_json().replace("sendPlugin", engine);
             assert!(parse_plugin_manifest(&json).is_err(), "{engine}");
         }
