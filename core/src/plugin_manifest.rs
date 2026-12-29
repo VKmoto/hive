@@ -19,7 +19,9 @@ impl std::fmt::Display for PluginManifestError {
         match self {
             Self::Malformed(message) => write!(f, "malformed plugin.json: {message}"),
             Self::Invalid(message) => write!(f, "invalid plugin manifest: {message}"),
-            Self::UnsupportedHostApi(message) => write!(f, "unsupported plugin host API: {message}"),
+            Self::UnsupportedHostApi(message) => {
+                write!(f, "unsupported plugin host API: {message}")
+            }
             Self::HostTooOld(message) => write!(f, "host is too old for plugin: {message}"),
         }
     }
@@ -155,7 +157,9 @@ pub fn parse_plugin_manifest(json: &str) -> Result<PluginManifest, PluginManifes
         return Err(PluginManifestError::Invalid("bad plugin name".into()));
     }
     if parse_semver(&manifest.version).is_none() {
-        return Err(PluginManifestError::Invalid("version must be semver".into()));
+        return Err(PluginManifestError::Invalid(
+            "version must be semver".into(),
+        ));
     }
     if parse_semver(&manifest.min_host_version).is_none() {
         return Err(PluginManifestError::Invalid(
@@ -247,7 +251,10 @@ mod tests {
     fn parses_primary_plugin_peer_only_manifest() {
         let manifest = parse_plugin_manifest(&valid_json()).expect("valid");
         assert_eq!(manifest.plugin_id, "com.example.chess");
-        assert_eq!(manifest.capabilities.engine, ["sendPlugin", "onPluginMessage"]);
+        assert_eq!(
+            manifest.capabilities.engine,
+            ["sendPlugin", "onPluginMessage"]
+        );
         check_plugin_manifest_compatible(&manifest, "2.9.0", 1).expect("compatible");
     }
 
