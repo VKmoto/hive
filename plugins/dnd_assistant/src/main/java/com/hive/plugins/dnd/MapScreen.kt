@@ -34,6 +34,7 @@ import com.hive.plugins.dnd.domain.MapOperation
 import com.hive.plugins.dnd.domain.MapState
 import com.hive.plugins.dnd.domain.MapToken
 import com.hive.plugins.dnd.domain.TokenKind
+import com.hive.plugins.dnd.domain.applyMapOperation
 import java.io.File
 import kotlin.math.min
 
