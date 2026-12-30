@@ -910,6 +910,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   design_search: recommend ошибочно принял продукт за banking/GSAP web —
   финансовые советы отклонены, применены только общие a11y/touch правила и
   релевантная тёмная палитра. Требуется CI.
+- Начата карта как независимый домен: MapToken(CHARACTER/MONSTER/MARKER,
+  owner, normalized x/y, sizeCells, avatarAssetId), GridCalibration(origin/
+  cell size/opacity — масштабируемая GM-решётка), MapState(imageAssetId,
+  revision, grid, tokens), MapOperation SetGrid/UpsertToken/MoveToken/
+  RemoveToken, MapActor(isGm). apply проверяет expectedRevision (stale
+  rejected), координаты/размеры; решётку/метки/монстров меняет только GM,
+  игрок — только своего CHARACTER. JUnit: GM grid, owner move, protection,
+  stale, NaN. Это модель без UI/загрузки изображения/сетевой синхронизации.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
