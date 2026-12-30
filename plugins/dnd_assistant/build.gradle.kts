@@ -101,7 +101,8 @@ afterEvaluate {
         android.sourceSets.getByName(variantName).assets.srcDir(generatedDir)
         tasks.configureEach {
             if (name == "merge${variantCap}Assets" ||
-                name.contains("${variantCap}Lint")
+                name.contains("${variantCap}Lint") ||
+                (name.startsWith("lint") && name.endsWith(variantCap))
             ) {
                 dependsOn(generateTask)
             }
