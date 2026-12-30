@@ -18,6 +18,7 @@ data class PreparedPluginLaunch(
 class PluginLaunchCoordinator(
     private val context: Context,
     private val registry: PluginRegistry,
+    private val trustedDevelopers: TrustedDeveloperStore? = null,
 ) {
     fun prepareLaunch(
         pluginId: String,
@@ -37,7 +38,8 @@ class PluginLaunchCoordinator(
             identity.uid != applicationInfo.uid
         ) return null
         val hostCert = resolver.resolve(android.os.Process.myUid())?.certSha256 ?: return null
-        val requiresWarning = pluginRequiresRiskWarning(hostCert, identity.certSha256)
+        val trusted = trustedDevelopers?.isTrusted(record.developerId, identity.certSha256) == true
+        val requiresWarning = pluginRequiresRiskWarning(hostCert, identity.certSha256, trusted)
         if (requiresWarning && !thirdPartyWarningAccepted) return null
         val token = PluginHostRuntime.issueLaunchToken(
             context,

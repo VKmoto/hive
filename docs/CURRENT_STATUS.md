@@ -944,6 +944,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   group game_invite vs DM sessions, §18.4 warning, API30+ vs minSdk26,
   реализация Roy-бота) требуют решения/отдельного хостового среза и
   задокументированы в DND_ASSISTANT_PLUGIN §12.
+- Уточнение пользователя по §18.4: противоречия нет — Roy не оценивает
+  добросовестность, но пользователь может локально добавить developer_id +
+  сертификат в доверенные; тогда предупреждение снимается, иначе остаётся.
+  Добавлен TrustedDeveloperStore (SharedPreferences plugin_trusted_developers_v1,
+  trust/revoke/isTrusted). pluginRequiresRiskWarning получил
+  developerTrustedByUser=false; PluginLaunchCoordinator учитывает
+  trustedDevelopers, но UI добавления в доверенные ещё нужно сделать.
+  Смена cert не переносит доверие; новые capability всё равно требуют
+  отдельного grant. Контракт §2 и DND docs исправлены.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

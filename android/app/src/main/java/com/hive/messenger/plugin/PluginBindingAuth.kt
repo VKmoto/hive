@@ -23,7 +23,9 @@ fun interface PluginCallerResolver {
 fun pluginRequiresRiskWarning(
     hostCertSha256: String?,
     actualCertSha256: String,
+    developerTrustedByUser: Boolean = false,
 ): Boolean {
+    if (developerTrustedByUser) return false
     if (hostCertSha256 == null) return true
     val host = hostCertSha256.lowercase()
     val actual = actualCertSha256.lowercase()

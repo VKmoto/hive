@@ -21,6 +21,7 @@ class PluginBindingAuthTest {
         assertTrue(pluginRequiresRiskWarning("cd".repeat(32), cert))
         assertTrue(pluginRequiresRiskWarning(null, cert))
         assertTrue(pluginRequiresRiskWarning("not-a-cert", cert))
+        assertFalse(pluginRequiresRiskWarning("cd".repeat(32), cert, developerTrustedByUser = true))
     }
 
     @Test
