@@ -136,7 +136,9 @@ private fun CharacterScreen() {
             label = { Text(stringResource(R.string.name)) },
             modifier = Modifier.fillMaxWidth(),
         )
-        StepperRow(stringResource(R.string.level), sheet.level) { sheet = sheet.withLevel(sheet.level + it) }
+        StepperRow(stringResource(R.string.level), sheet.level.toString()) {
+            sheet = sheet.withLevel(sheet.level + it)
+        }
         StepperRow(stringResource(R.string.hp), "${sheet.hp}/${sheet.maxHp}") { sheet = sheet.adjustHp(it) }
         StepperRow(stringResource(R.string.max_hp), sheet.maxHp.toString()) {
             sheet = sheet.withMaxHp(sheet.maxHp + it)
