@@ -870,6 +870,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   источник правил/лицензия, первый AI-провайдер и согласие на внешние
   запросы, путь голосовых capability; по умолчанию ничего из этого не
   выбирается молча.
+- Пользователь выбрал: SRD 5.2 (D&D 2024), OpenAI-compatible endpoint с
+  пользовательскими Base URL/моделью/ключом, стандартный массив
+  15,14,13,12,10,8 с рекомендациями по классу. Голос требует подробного
+  обсуждения: целевой вариант — host-owned запись/проигрывание с тем же UI
+  Roy через новые plugin voice capabilities; детали в DND_ASSISTANT_PLUGIN.md
+  §8. Код APK ещё не создан.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
