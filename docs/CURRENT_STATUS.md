@@ -1090,6 +1090,9 @@ Infinix X6837 A; копия для второго телефона лежит в
   файла нет — прежняя пустая ручная форма (автогенерации по умолчанию нет).
   LaunchedEffect(sheet) автосохраняет изменения; load валидирует/clamps
   диапазоны и hp≤maxHp. Изменения ожидают CI.
+- CI `52811897385` на `4063599`: Android debug и signed release — success.
+  CharacterLocalStore/load/autosave подтверждены сборкой/JUnit (Rust/relay/
+  wreq уже были success до Android). Устройство всё ещё не подключено.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
