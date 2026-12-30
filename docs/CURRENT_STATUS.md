@@ -1078,6 +1078,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   вкладку «Правила» в горизонтально прокручиваемую строку вкладок. Тексты
   статей пока только английские; полного импорта SRD 5.2/русской локализации
   ещё нет. Ожидает CI.
+- Полный CI `52807882493` на `2f4ba9f` completed success: Rust/relay/supply
+  chain/Docker/wreq, Android debug/release. CompendiumSearch/Test,
+  CompendiumRepository/Screen, SRD starter JSON и вкладка Правила подтверждены
+  сборкой/тестами. Это только 6 английских стартовых выдержек SRD 5.2 с
+  атрибуцией; полного SRD/русской локализации текстов ещё нет. Устройство
+  не подключено, e2e не выполнялся.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
