@@ -21,7 +21,7 @@ class CharacterSheetTest {
         assertEquals(0, abilityModifier(10))
         assertEquals(5, abilityModifier(20))
         val sheet = CharacterSheet(hp = 5, maxHp = 5, level = 5)
-        assertEquals(7, sheet.adjustHp(10).hp)
+        assertEquals(5, sheet.adjustHp(10).hp)
         assertEquals(0, sheet.adjustHp(-10).hp)
         assertEquals(0, sheet.adjustTempHp(-1).tempHp)
         assertEquals(3, sheet.adjustTempHp(3).tempHp)
