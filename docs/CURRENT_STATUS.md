@@ -1001,6 +1001,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   + D&D APK, открытия Настройки→Игры, регистрации, предупреждения, запуска и
   Binder `connected/ping` НЕ выполнялся. Это следующий обязательный шаг
   перед любыми заявлениями о device/e2e.
+- Начат визуальный MapScreen в D&D APK (третья вкладка «Карта»): системный
+  GetContent image picker, копия выбранного фото в app filesDir, BitmapFactory
+  → ImageBitmap, Compose Canvas рисует изображение в квадратной области и
+  GM-решётку с настраиваемыми размером клетки/opacity (Slider). GM Switch;
+  кнопки добавляют локальные метки/героя/монстра в центр через MapOperation.
+  Это начальный UI: нет перетаскивания/касания для размещения, нормального
+  масштабирования/пан, avatar-картинок, персистентности карты, синхронизации
+  ходов и i18n строк карты (hardcoded RU). Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

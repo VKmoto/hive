@@ -1,0 +1,171 @@
+package com.hive.plugins.dnd
+
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.hive.plugins.dnd.domain.GridCalibration
+import com.hive.plugins.dnd.domain.MapActor
+import com.hive.plugins.dnd.domain.MapEditResult
+import com.hive.plugins.dnd.domain.MapOperation
+import com.hive.plugins.dnd.domain.MapState
+import com.hive.plugins.dnd.domain.MapToken
+import com.hive.plugins.dnd.domain.TokenKind
+import java.io.File
+import kotlin.math.min
+
+@Composable
+fun MapScreen() {
+    val context = LocalContext.current
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    var state by remember { mutableStateOf(MapState()) }
+    var gmMode by remember { mutableStateOf(true) }
+    var nextToken by remember { mutableStateOf(1) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            try {
+                val file = File(context.filesDir, "dnd_map_${System.currentTimeMillis()}.img")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                val decoded = BitmapFactory.decodeFile(file.absolutePath)
+                if (decoded != null) {
+                    image = decoded.asImageBitmap()
+                    state = state.copy(imageAssetId = file.name, revision = state.revision + 1)
+                }
+            } catch (_: Exception) {
+                // Неподходящий/недоступный файл: текущая карта остаётся.
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { picker.launch("image/*") }) { Text("Загрузить фото карты") }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("GM", modifier = Modifier.weight(1f))
+            Switch(checked = gmMode, onCheckedChange = { gmMode = it })
+        }
+        val drawn = image
+        if (drawn != null) {
+            Canvas(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                val square = min(size.width, size.height)
+                val dx = (size.width - square) / 2f
+                val dy = (size.height - square) / 2f
+                drawImage(
+                    image = drawn,
+                    dstOffset = IntOffset(dx.toInt(), dy.toInt()),
+                    dstSize = IntSize(square.toInt(), square.toInt()),
+                )
+                val grid = state.grid
+                if (grid != null) {
+                    val color = Color(0xFFD4A24C).copy(alpha = grid.opacity)
+                    val startX = dx + grid.originX.toFloat() * square
+                    var x = startX
+                    while (x <= dx + square) {
+                        drawLine(color, Offset(x, dy), Offset(x, dy + square), strokeWidth = 1.5f)
+                        x += grid.cellWidth.toFloat() * square
+                    }
+                    val startY = dy + grid.originY.toFloat() * square
+                    var y = startY
+                    while (y <= dy + square) {
+                        drawLine(color, Offset(dx, y), Offset(dx + square, y), strokeWidth = 1.5f)
+                        y += grid.cellHeight.toFloat() * square
+                    }
+                }
+                for (token in state.tokens.values) {
+                    val color = when (token.kind) {
+                        TokenKind.CHARACTER -> Color(0xFF8FB8BC)
+                        TokenKind.MONSTER -> Color(0xFFE07A5F)
+                        TokenKind.MARKER -> Color(0xFFD4A24C)
+                    }
+                    drawCircle(
+                        color = color,
+                        radius = 10.dp.toPx(),
+                        center = Offset(
+                            dx + token.x.toFloat() * square,
+                            dy + token.y.toFloat() * square,
+                        ),
+                    )
+                }
+            }
+        } else {
+            Text("Фото карты ещё не загружено")
+        }
+        val grid = state.grid
+        if (gmMode) {
+            if (grid == null) {
+                Button(onClick = {
+                    state = state.copy(grid = GridCalibration(), revision = state.revision + 1)
+                }) { Text("Включить GM-решётку") }
+            } else {
+                Text("Размер клетки: ${"%.3f".format(grid.cellWidth)}")
+                Slider(
+                    value = grid.cellWidth.toFloat(),
+                    onValueChange = {
+                        val v = it.coerceIn(0.02f, 0.25f).toDouble()
+                        state = state.copy(
+                            grid = grid.copy(cellWidth = v, cellHeight = v),
+                            revision = state.revision + 1,
+                        )
+                    },
+                    valueRange = 0.02f..0.25f,
+                    enabled = image != null,
+                )
+                Text("Прозрачность: ${"%.2f".format(grid.opacity)}")
+                Slider(
+                    value = grid.opacity,
+                    onValueChange = {
+                        state = state.copy(
+                            grid = grid.copy(opacity = it.coerceIn(0.05f, 0.9f)),
+                            revision = state.revision + 1,
+                        )
+                    },
+                    valueRange = 0.05f..0.9f,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, kind) in listOf("Метка" to TokenKind.MARKER, "Герой" to TokenKind.CHARACTER, "Монстр" to TokenKind.MONSTER)) {
+                    Button(onClick = {
+                        val id = "local-${nextToken++}"
+                        val token = MapToken(
+                            id = id,
+                            label = "$label $nextToken",
+                            kind = kind,
+                            ownerPeerId = if (kind == TokenKind.CHARACTER) "local" else null,
+                            x = 0.5,
+                            y = 0.5,
+                        )
+                        val result = state.apply(
+                            MapActor("local", isGm = gmMode),
+                            MapOperation.UpsertToken(token, state.revision),
+                        )
+                        if (result is MapEditResult.Applied) state = result.state
+                    }) { Text(label) }
+                }
+            }
+        }
+        Text("Токенов: ${state.tokens.size}. Перетаскивание и синхронизация ходов — следующий срез.")
+    }
+}
