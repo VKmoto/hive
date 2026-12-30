@@ -963,6 +963,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   APK всё ещё placeholder; host UI выдачи токена отсутствует; реального
   plugin↔host Binder сеанса, device-проверки и остальных D&D функций (map UI,
   SRD, avatars, voice, AI bot bridge, install/private dir) ещё нет.
+- Динамический паспорт D&D: assets/plugin.json теперь генерируется Gradle-
+  задачей generateDndDebugManifest/releaseManifest из plugin.json.template и
+  фактического SHA-256 signing certificate (java.security.KeyStore →
+  X509Certificate). Debug подписывается debug-ключом, release — общим
+  royRelease, если android/keystore.properties восстановлен из secrets;
+  unsigned release теперь падает с явной ошибкой, а не пакует placeholder.
+  Debug считается сторонним (debug cert) и требует предупреждения/локального
+  доверия; release с тем же ключом Roy — собственный/системный. Старый
+  статический assets/plugin.json удалён. Нужен следующий CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

@@ -265,8 +265,10 @@ Qwen4-аудит `qwen-dnd-spec-audit` (30.12.2026) сверил spec-v2.9 §9/�
    плана как отдельный провайдер, остаётся тонкий `ai_gm_bridge`.
 7. **§12.2/§9.6**: установка в список «Игры», private directory, mesh APK,
    screenshot/validate-contract/static scan и подписанный release-APK D&D —
-   пока не сделаны; debug artifact и placeholder signing_cert не считать
-   готовой поставкой.
+   пока не сделаны. Fingerprint исправлен: Gradle генерирует assets/plugin.json
+   на вариант сборки из фактического signing-сертификата (debug — debug-ключ,
+   release — royRelease из secrets); статического placeholder в APK нет.
+   Debug artifact всё равно не считать release-поставкой.
 8. **i18n/лог/мёртвые capability**: убрать hardcoded строки и либо
    реализовать onMessage/onPeerState, либо не объявлять их.
 
