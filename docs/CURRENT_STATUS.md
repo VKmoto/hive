@@ -935,6 +935,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   game_move); реализации бота в Roy пока нет — отдельный долг хоста,
   плагин его не дублирует. Qwen-аудит также указал i18n hardcode и
   отсутствие release pipeline/mesh APK/static scan.
+- По Qwen-аудиту исправлены доступные без новых решений пункты: MainActivity
+  strings defaultClass/maxHp/status/diceResult/diceTotal вынесены в RU/EN;
+  Android PluginCapabilityPolicy.HOST_SUPPORTED больше не объявляет мёртвые
+  onMessage/onPeerState до реализации EventSink. Сам core parser всё ещё
+  принимает эти engine-типы как разрешённые манифестом, но фактический
+  effective grants хоста их исключает. Остальные противоречия (§17.4,
+  group game_invite vs DM sessions, §18.4 warning, API30+ vs minSdk26,
+  реализация Roy-бота) требуют решения/отдельного хостового среза и
+  задокументированы в DND_ASSISTANT_PLUGIN §12.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

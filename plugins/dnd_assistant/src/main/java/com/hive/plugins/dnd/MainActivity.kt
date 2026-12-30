@@ -99,7 +99,7 @@ private fun DndAssistantApp(hostStatus: String) {
             if (hostStatus == "disconnected") {
                 stringResource(R.string.connection_offline)
             } else {
-                "Roy: $hostStatus"
+                stringResource(R.string.connection_status, hostStatus)
             },
             style = MaterialTheme.typography.labelMedium,
         )
@@ -119,12 +119,13 @@ private fun CharacterScreen() {
     var sheet by remember {
         mutableStateOf(CharacterSheet(name = "", className = "", hp = 0, maxHp = 0))
     }
+    val defaultClass = stringResource(R.string.default_class)
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Button(onClick = {
-            val hint = sheet.className.ifBlank { "Fighter" }
+            val hint = sheet.className.ifBlank { defaultClass }
             sheet = CharacterGenerator.generate(hint).copy(name = sheet.name)
         }) {
             Text(stringResource(R.string.generate))
@@ -137,7 +138,9 @@ private fun CharacterScreen() {
         )
         StepperRow(stringResource(R.string.level), sheet.level) { sheet = sheet.withLevel(sheet.level + it) }
         StepperRow(stringResource(R.string.hp), "${sheet.hp}/${sheet.maxHp}") { sheet = sheet.adjustHp(it) }
-        StepperRow("Max HP", sheet.maxHp.toString()) { sheet = sheet.withMaxHp(sheet.maxHp + it) }
+        StepperRow(stringResource(R.string.max_hp), sheet.maxHp.toString()) {
+            sheet = sheet.withMaxHp(sheet.maxHp + it)
+        }
         StepperRow(stringResource(R.string.temp_hp), sheet.tempHp.toString()) {
             sheet = sheet.adjustTempHp(it)
         }
@@ -192,9 +195,18 @@ private fun DiceScreen() {
             }
         }
         Text(
-            text = if (rolling) stringResource(R.string.rolling) else result?.let {
-                "${it.die.label}: ${it.allDice.joinToString(" + ")} = ${it.total}"
-            } ?: die.label,
+            text = if (rolling) {
+                stringResource(R.string.rolling)
+            } else {
+                result?.let {
+                    stringResource(
+                        R.string.dice_result,
+                        it.die.label,
+                        it.allDice.joinToString(" + "),
+                        it.total,
+                    )
+                } ?: die.label
+            },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.rotate(if (rolling) angle % 360f else 0f),
@@ -214,6 +226,10 @@ private fun DiceScreen() {
             enabled = !rolling,
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.roll)) }
-        Text(result?.let { "d${it.die.sides} total: ${it.total}" } ?: "")
+        Text(
+            result?.let {
+                stringResource(R.string.dice_total, it.die.label, it.total)
+            } ?: ""
+        )
     }
 }

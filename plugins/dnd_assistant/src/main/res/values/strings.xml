@@ -10,4 +10,9 @@
     <string name="roll">Roll</string>
     <string name="rolling">Rolling…</string>
     <string name="connection_offline">Roy host: not connected</string>
+    <string name="connection_status">Roy: %1$s</string>
+    <string name="default_class">Fighter</string>
+    <string name="max_hp">Max HP</string>
+    <string name="dice_result">%1$s: %2$s = %3$d</string>
+    <string name="dice_total">%1$s total: %2$d</string>
 </resources>

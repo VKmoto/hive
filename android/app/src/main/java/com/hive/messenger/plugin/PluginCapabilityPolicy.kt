@@ -12,8 +12,6 @@ object PluginCapabilityPolicy {
         "send",
         "sendDm",
         "getHistory",
-        "onMessage",
-        "onPeerState",
     )
 
     fun effective(declared: Collection<String>, userGranted: Collection<String>): Set<String> =

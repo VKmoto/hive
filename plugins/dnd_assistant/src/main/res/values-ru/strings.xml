@@ -10,4 +10,9 @@
     <string name="roll">Бросить</string>
     <string name="rolling">Бросок…</string>
     <string name="connection_offline">Хост Roy: нет подключения</string>
+    <string name="connection_status">Roy: %1$s</string>
+    <string name="default_class">Воин</string>
+    <string name="max_hp">Макс. HP</string>
+    <string name="dice_result">%1$s: %2$s = %3$d</string>
+    <string name="dice_total">%1$s, итог: %2$d</string>
 </resources>
