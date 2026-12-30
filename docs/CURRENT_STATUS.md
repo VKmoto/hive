@@ -1043,6 +1043,10 @@ Infinix X6837 A; копия для второго телефона лежит в
   только локальный CHARACTER. nextToken продолжает нумерацию после reload.
   Это шаговые локальные ходы, не drag; синхронизации с другими участниками
   всё ещё нет. Ожидает CI.
+- Полный CI `52796090580` на `51853d0` completed success: все jobs, Android
+  debug/release. MapLocalStore/load/save и arrow-step MoveToken подтверждены
+  сборкой/JUnit. Это локальные ходы/персистентность только на одном
+  устройстве; сетевой синхронизации карты нет. Устройство не подключено.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
