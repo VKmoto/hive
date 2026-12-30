@@ -395,6 +395,7 @@ fun RoyApp() {
     var showCreateGroup by remember { mutableStateOf(false) }
     var showJoinGroup by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showGames by remember { mutableStateOf(false) }
     val requestCameraForJoin: () -> Unit = {
         pendingJoinAfterCamera = true
         runtimePermissionLauncher.launch(arrayOf(android.Manifest.permission.CAMERA))
@@ -767,7 +768,10 @@ fun RoyApp() {
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-            SettingsScreen(settingsState, identityKeyPair)
+            SettingsScreen(settingsState, identityKeyPair) { showGames = true }
+            if (showGames) {
+                com.hive.messenger.plugin.PluginGamesDialog(context) { showGames = false }
+            }
         } else if (currentChatId == null) {
             ChatsScreen(
                 state = chatsState,

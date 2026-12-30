@@ -145,7 +145,11 @@ fun rememberSettingsState(
  * спецификации; пользователь может только уменьшить.
  */
 @Composable
-fun SettingsScreen(state: SettingsState, identityKeyPair: IdentityKeyPair? = null) {
+fun SettingsScreen(
+    state: SettingsState,
+    identityKeyPair: IdentityKeyPair? = null,
+    onOpenGames: () -> Unit = {},
+) {
     var showDiagnostics by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
@@ -154,6 +158,9 @@ fun SettingsScreen(state: SettingsState, identityKeyPair: IdentityKeyPair? = nul
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Button(onClick = onOpenGames, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.games_title))
+        }
         OutlinedTextField(
             value = state.displayNameText,
             onValueChange = {

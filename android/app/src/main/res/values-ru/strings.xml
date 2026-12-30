@@ -141,6 +141,7 @@
     <string name="plugin_invite_decline">Отклонить</string>
     <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
     <string name="settings_title">Настройки</string>
+    <string name="games_title">Игры</string>
     <string name="settings_queue_limits_title">Лимиты очереди отправки</string>
     <string name="settings_queue_limits_hint">При уменьшении лимита самые старые сообщения очереди удаляются.</string>
     <string name="settings_max_messages">Максимум сообщений на устройство</string>

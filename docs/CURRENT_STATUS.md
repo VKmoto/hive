@@ -981,6 +981,18 @@ Infinix X6837 A; копия для второго телефона лежит в
   roy-dnd-release-apk (workflow upload); статический placeholder удалён.
   APK не устанавливался/не проверялся на устройстве; host UI выдачи launch
   token и реальный Binder session всё ещё отсутствуют.
+- Начата host UI «Игры»: SettingsScreen получил кнопку (RU/EN games_title),
+  MainActivity открывает PluginGamesDialog. Диалог читает PluginRegistry и
+  TrustedDeveloperStore/PluginLaunchCoordinator, показывает записи, запускает
+  D&D Activity с одноразовым launch_token через Intent extra; для
+  недоверенного сертификата показывает предупреждение, при согласии снова
+  готовит токен. Кнопка «Найти установленный D&D Assistant» читает
+  PackageManager info и assets/plugin.json установленного
+  com.hive.plugins.dnd, регистрирует через VerifyAndRegister (TOFU
+  confirmedFirstUse=true как явное действие тестового импорта). Host manifest
+  queries com.hive.plugins.dnd. Это минимальный тестовый UI; большинство его
+  строк пока hardcoded RU (нужна локализация), полноценного установщика/
+  списка grants/trust UI ещё нет. Код ожидает CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

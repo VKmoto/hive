@@ -141,6 +141,7 @@
     <string name="plugin_invite_decline">Decline</string>
     <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
     <string name="settings_title">Settings</string>
+    <string name="games_title">Games</string>
     <string name="settings_queue_limits_title">Send queue limits</string>
     <string name="settings_queue_limits_hint">Lowering a limit discards the oldest queued messages.</string>
     <string name="settings_max_messages">Max messages on device</string>
