@@ -71,10 +71,11 @@ dependencies {
 // исходном шаблоне никогда не попадает в упакованный APK.
 afterEvaluate {
     for (variantName in listOf("debug", "release")) {
+        val variantCap = variantName.replaceFirstChar { it.uppercaseChar() }
         val signing = android.buildTypes.getByName(variantName).signingConfig
             ?: android.signingConfigs.findByName(variantName)
         val generatedDir = layout.buildDirectory.dir("generated/dndPluginManifest/$variantName")
-        val taskName = "generateDnd${variantName.replaceFirstChar { it.uppercaseChar() }}Manifest"
+        val taskName = "generateDnd${variantCap}Manifest"
         val generateTask = tasks.register(taskName) {
             outputs.file(generatedDir.map { it.file("plugin.json") })
             doLast {
@@ -99,8 +100,8 @@ afterEvaluate {
         }
         android.sourceSets.getByName(variantName).assets.srcDir(generatedDir)
         tasks.configureEach {
-            if (name == "merge${variantName.replaceFirstChar { it.uppercaseChar() }}Assets" ||
-                name.contains("Lint")
+            if (name == "merge${variantCap}Assets" ||
+                name.contains("${variantCap}Lint")
             ) {
                 dependsOn(generateTask)
             }
