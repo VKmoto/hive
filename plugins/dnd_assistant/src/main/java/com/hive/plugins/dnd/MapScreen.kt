@@ -157,7 +157,7 @@ fun MapScreen() {
                             x = 0.5,
                             y = 0.5,
                         )
-                        val result = state.apply(
+                        val result = state.applyMapOperation(
                             MapActor("local", isGm = gmMode),
                             MapOperation.UpsertToken(token, state.revision),
                         )

@@ -66,7 +66,7 @@ private fun validToken(token: MapToken): Boolean =
         token.sizeCells.isFinite() && token.sizeCells in 0.25..20.0 &&
         (token.kind == TokenKind.MARKER || !token.ownerPeerId.isNullOrBlank())
 
-fun MapState.apply(actor: MapActor, operation: MapOperation): MapEditResult {
+fun MapState.applyMapOperation(actor: MapActor, operation: MapOperation): MapEditResult {
     if (operation.expectedRevision != revision) {
         return MapEditResult.Rejected("stale_map_revision")
     }
