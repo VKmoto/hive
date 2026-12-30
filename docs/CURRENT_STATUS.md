@@ -972,6 +972,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   Debug считается сторонним (debug cert) и требует предупреждения/локального
   доверия; release с тем же ключом Roy — собственный/системный. Старый
   статический assets/plugin.json удалён. Нужен следующий CI.
+- Полный CI `52758919651` на `a2f750f` completed success: Rust/relay/
+  supply chain/Docker/wreq, Android debug и signed release. Динамический
+  паспорт подтверждён для обеих сборок. Скачан артефакт roy-dnd-debug-apk:
+  внутри assets/plugin.json signing_cert_sha256 = d78193fdeebde66f49256c0060558e97ee933c9403b457f877a7aac84edf19b2
+  (64 hex, не placeholder). Release использует royRelease из CI secrets и
+  классифицируется как собственный/Roy-signed. Добавлен артефакт
+  roy-dnd-release-apk (workflow upload); статический placeholder удалён.
+  APK не устанавливался/не проверялся на устройстве; host UI выдачи launch
+  token и реальный Binder session всё ещё отсутствуют.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
