@@ -1056,6 +1056,13 @@ Infinix X6837 A; копия для второго телефона лежит в
   MapLocalStore. Менять аватар через UI пока может только GM. Аватар
   персонажа в самой карточке/личный аватар вне карты ещё не реализован.
   Ожидает CI.
+- Полный CI `52799843883` на `651b474` completed success: Rust/relay/supply
+  chain/Docker/wreq, Android debug/release. Аватары токенов карты подтверждены
+  сборкой/JUnit. Далее добавлен локальный CharacterScreen avatar: GetContent
+  image/* копирует filesDir/dnd_character_avatar.img, ImageBitmap
+  декодируется и показывается 96dp, повторно загружается при открытии экрана.
+  Кнопка RU/EN character_avatar_choose. Это локальный аватар карточки; ещё
+  нет камеры напрямую, UI аватаров монстров вне карты и синхронизации. Ждёт CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
