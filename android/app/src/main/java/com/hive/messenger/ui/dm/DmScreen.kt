@@ -470,6 +470,19 @@ class DmState(
         }
     }
 
+    /** Только открытые сессии, где local peer явно accepted и pluginId совпал. */
+    fun pluginSessionIds(pluginId: String): Array<String> {
+        val sessions = pluginSessionStore ?: return emptyArray()
+        return try {
+            sessions.sessionsForPeer(selfPeerId)
+                .filter { it.pluginId == pluginId }
+                .map { it.sessionId }
+                .toTypedArray()
+        } catch (_: Exception) {
+            emptyArray()
+        }
+    }
+
     /** Входящий Data: только участник открытой сессии; доставка плагину
      *  разрешена живым grant onPluginMessage внутри PluginHostRuntime. */
     fun handleIncomingPluginSessionData(

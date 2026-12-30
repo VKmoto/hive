@@ -136,6 +136,15 @@ class PluginHostService : Service() {
             return effectiveGrants().sorted().toTypedArray()
         }
 
+        override fun getPluginSessions(): Array<String> {
+            if (!authorized()) throw SecurityException("plugin session is not authorized")
+            val grants = effectiveGrants()
+            if (grants.none { it in setOf("sendPlugin", "onPluginMessage", "getHistory") }) {
+                throw SecurityException("plugin session access is not granted")
+            }
+            return PluginHostRuntime.pluginSessions(pluginId)
+        }
+
         override fun sendPlugin(
             sessionId: String?,
             applicationType: String?,

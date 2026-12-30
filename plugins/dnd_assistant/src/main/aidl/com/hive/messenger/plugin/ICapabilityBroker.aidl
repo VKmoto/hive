@@ -8,6 +8,7 @@ interface ICapabilityBroker {
     int getHostApiVersion();
     String getPluginId();
     String[] getGrants();
+    String[] getPluginSessions();
     boolean sendPlugin(in String sessionId, in String applicationType, in byte[] payload);
     boolean sendDm(in String peerId, in byte[] payload);
     String getHistory(in String sessionId, in int limit);

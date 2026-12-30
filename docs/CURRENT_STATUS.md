@@ -1102,6 +1102,17 @@ Infinix X6837 A; копия для второго телефона лежит в
   воспроизведение через существующие VoiceRecorder/плеер Roy), пока не
   реализовано; в плагине по-прежнему нет RECORD_AUDIO. Голосовое
   тестирование/реализация не заявляются.
+- Plugin accepted-session discovery: core PluginSessionStore.sessions_for_peer
+  returns only open sessions where peer state accepted (invited/declined/closed
+  omitted), Rust test added. Android AIDL ICapabilityBroker.getPluginSessions()
+  added; PluginHostService требует authorize and at least one grant
+  sendPlugin/onPluginMessage/getHistory; returns IDs from DmState.
+  DmState.pluginSessionIds filters sessionsForPeer(selfDmAddress) by pluginId;
+  PluginHostRuntime sessionsHandler wired Main. AIDL copies synced in plugin;
+  RoyHostClient.getPluginSessions. Это позволяет плагину после accept узнать
+  свой sessionId; сетевой D&D UI/lobby ещё не подключён. Исправлен пропущенный
+  import com.hive.messenger.R в PluginGamesScreen, который уронил CI
+  52817042916; новый CI ожидается.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

@@ -265,6 +265,34 @@ impl PluginSessionStore {
         }
         Self::load_session(&conn, session_id)
     }
+
+    /// Открытые сессии, где peer явно принял участие. Приглашённые без
+    /// accept не появляются. Закрытые сессии также исключены.
+    pub fn sessions_for_peer(
+        &self,
+        peer_id: &str,
+    ) -> Result<Vec<PluginSessionInfo>, PluginSessionError> {
+        let ids = {
+            let conn = self.lock()?;
+            let mut statement = conn.prepare(
+                "SELECT s.session_id FROM plugin_sessions s
+                 JOIN plugin_session_peers p ON p.session_id = s.session_id
+                 WHERE p.peer_id = ?1 AND p.state = 'accepted' AND s.closed = 0
+                 ORDER BY s.created_at ASC, s.session_id ASC",
+            )?;
+            let rows = statement.query_map(params![peer_id], |row| row.get::<_, String>(0))?;
+            let mut ids = Vec::new();
+            for id in rows {
+                ids.push(id?);
+            }
+            ids
+        };
+        let mut sessions = Vec::new();
+        for id in ids {
+            sessions.push(self.session(&id)?);
+        }
+        Ok(sessions)
+    }
 }
 
 impl PluginSessionStore {
@@ -457,5 +485,23 @@ mod tests {
         assert!(store
             .create_session("s", "g", "p", "alice", vec!["carol".into()], 2)
             .is_err());
+    }
+
+    #[test]
+    fn lists_only_open_accepted_sessions_for_peer() {
+        let store = PluginSessionStore::open(":memory:").expect("store");
+        store
+            .create_session("s1", "g", "p", "alice", vec!["bob".into()], 1)
+            .expect("create");
+        assert!(store.sessions_for_peer("bob").expect("bob").is_empty());
+        store
+            .create_session("s2", "g", "p", "alice", vec!["bob".into()], 2)
+            .expect("create");
+        store.accept_invite("s1", "bob").expect("accept");
+        let listed = store.sessions_for_peer("bob").expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].session_id, "s1");
+        store.close_session("s1", "alice").expect("close");
+        assert!(store.sessions_for_peer("bob").expect("after close").is_empty());
     }
 }

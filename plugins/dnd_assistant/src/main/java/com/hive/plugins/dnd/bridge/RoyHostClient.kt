@@ -118,6 +118,13 @@ class RoyHostClient(
         null
     }
 
+    /** Открытые сессии этого pluginId, где пользователь уже принял invite. */
+    fun getPluginSessions(): List<String> = try {
+        broker?.getPluginSessions()?.toList().orEmpty()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     fun sendPlugin(sessionId: String, applicationType: String, payload: ByteArray): Boolean = try {
         broker?.sendPlugin(sessionId, applicationType, payload) == true
     } catch (_: Exception) {

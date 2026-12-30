@@ -520,6 +520,9 @@ fun RoyApp() {
                 pluginId, sessionId, limit ->
             dmState.pluginHistoryJson(pluginId, sessionId, limit)
         }
+        com.hive.messenger.plugin.PluginHostRuntime.setSessionsHandler { pluginId ->
+            dmState.pluginSessionIds(pluginId)
+        }
         com.hive.messenger.plugin.PluginHostRuntime.setSendDmHandler {
                 pluginId, peerId, payload ->
             dmState.sendPluginVisibleDm(peerId, payload)

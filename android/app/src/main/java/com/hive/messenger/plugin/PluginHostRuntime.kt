@@ -25,6 +25,9 @@ object PluginHostRuntime {
     @Volatile
     private var sendDmHandler: ((String, String, ByteArray) -> Boolean)? = null
 
+    @Volatile
+    private var sessionsHandler: ((String) -> Array<String>)? = null
+
     private data class Connection(
         val sessionToken: String,
         val callback: IPluginService,
@@ -151,6 +154,13 @@ object PluginHostRuntime {
 
     fun sendDm(pluginId: String, peerId: String, payload: ByteArray): Boolean =
         sendDmHandler?.invoke(pluginId, peerId, payload) == true
+
+    fun setSessionsHandler(handler: (String) -> Array<String>) {
+        sessionsHandler = handler
+    }
+
+    fun pluginSessions(pluginId: String): Array<String> =
+        sessionsHandler?.invoke(pluginId) ?: emptyArray()
 
     /**
      * Для стороннего сертификата требует thirdPartyWarningAccepted=true
