@@ -1047,6 +1047,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   debug/release. MapLocalStore/load/save и arrow-step MoveToken подтверждены
   сборкой/JUnit. Это локальные ходы/персистентность только на одном
   устройстве; сетевой синхронизации карты нет. Устройство не подключено.
+- Map avatars: для GM у каждого токена кнопка «Выбрать аватар» (RU/EN
+  map_avatar_photo) открывает GetContent image/*, копирует в filesDir как
+  dnd_avatar_<time>.img и через MapOperation.UpsertToken устанавливает
+  MapToken.avatarAssetId. MapScreen декодирует avatarBitmaps (remember по
+  tokens) и рисует ImageBitmap на Canvas вместо цветного кружка; при
+  отсутствии файла остаётся цветной кружок. avatarAssetId уже сохраняется
+  MapLocalStore. Менять аватар через UI пока может только GM. Аватар
+  персонажа в самой карточке/личный аватар вне карты ещё не реализован.
+  Ожидает CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

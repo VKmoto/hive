@@ -26,4 +26,5 @@
     <string name="map_monster">Монстр</string>
     <string name="map_token_footer">Токенов: %1$d. Перетаскивание и синхронизация ходов — следующий срез.</string>
     <string name="map_reset_zoom">Сбросить масштаб</string>
+    <string name="map_avatar_photo">Выбрать аватар</string>
 </resources>

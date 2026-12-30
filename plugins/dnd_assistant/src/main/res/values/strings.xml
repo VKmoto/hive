@@ -26,4 +26,5 @@
     <string name="map_monster">Monster</string>
     <string name="map_token_footer">Tokens: %1$d. Dragging and turn sync come next.</string>
     <string name="map_reset_zoom">Reset zoom</string>
+    <string name="map_avatar_photo">Choose avatar photo</string>
 </resources>

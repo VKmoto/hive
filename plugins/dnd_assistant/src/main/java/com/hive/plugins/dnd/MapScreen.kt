@@ -41,6 +41,7 @@ import com.hive.plugins.dnd.domain.MapActor
 import com.hive.plugins.dnd.domain.MapEditResult
 import com.hive.plugins.dnd.domain.MapOperation
 import com.hive.plugins.dnd.domain.MapOperation.MoveToken
+import com.hive.plugins.dnd.domain.MapOperation.UpsertToken
 import com.hive.plugins.dnd.domain.MapState
 import com.hive.plugins.dnd.domain.MapToken
 import com.hive.plugins.dnd.domain.TokenKind
@@ -71,6 +72,7 @@ fun MapScreen() {
     }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    var avatarTarget by remember { mutableStateOf<String?>(null) }
     val tokenRadius = with(LocalDensity.current) { 10.dp.toPx() }
     LaunchedEffect(state) { MapLocalStore.save(context, state) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -89,6 +91,36 @@ fun MapScreen() {
                 // Неподходящий/недоступный файл: текущая карта остаётся.
             }
         }
+    }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val targetId = avatarTarget
+        if (uri != null && targetId != null) {
+            try {
+                val file = File(context.filesDir, "dnd_avatar_${System.currentTimeMillis()}.img")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                val target = state.tokens[targetId]
+                if (target != null) {
+                    val result = state.applyMapOperation(
+                        MapActor("local", isGm = gmMode),
+                        UpsertToken(target.copy(avatarAssetId = file.name), state.revision),
+                    )
+                    if (result is MapEditResult.Applied) state = result.state
+                }
+            } catch (_: Exception) {
+                // Файл недоступен: оставляем прежний аватар/кружок.
+            }
+        }
+        avatarTarget = null
+    }
+    val avatarBitmaps = remember(state.tokens) {
+        state.tokens.values.mapNotNull { token ->
+            val asset = token.avatarAssetId ?: return@mapNotNull null
+            val bitmap = BitmapFactory.decodeFile(File(context.filesDir, asset).absolutePath)
+                ?.asImageBitmap() ?: return@mapNotNull null
+            token.id to bitmap
+        }.toMap()
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { picker.launch("image/*") }) { Text(stringResource(R.string.map_load_photo)) }
@@ -164,14 +196,23 @@ fun MapScreen() {
                         TokenKind.MONSTER -> MapCoral
                         TokenKind.MARKER -> MapGold
                     }
-                    drawCircle(
-                        color = color,
-                        radius = tokenRadius,
-                        center = Offset(
-                            dx + token.x.toFloat() * square,
-                            dy + token.y.toFloat() * square,
-                        ),
-                    )
+                    val centerX = dx + token.x.toFloat() * square
+                    val centerY = dy + token.y.toFloat() * square
+                    val avatar = avatarBitmaps[token.id]
+                    if (avatar != null) {
+                        val radius = tokenRadius * 2f
+                        drawImage(
+                            image = avatar,
+                            dstOffset = IntOffset((centerX - radius).toInt(), (centerY - radius).toInt()),
+                            dstSize = IntSize((radius * 2).toInt(), (radius * 2).toInt()),
+                        )
+                    } else {
+                        drawCircle(
+                            color = color,
+                            radius = tokenRadius,
+                            center = Offset(centerX, centerY),
+                        )
+                    }
                 }
             }
         } else {
@@ -280,6 +321,12 @@ fun MapScreen() {
                     Button(onClick = { moveToken(token, 0.0, 0.025) }) { Text("↓") }
                     Button(onClick = { moveToken(token, -0.025, 0.0) }) { Text("←") }
                     Button(onClick = { moveToken(token, 0.025, 0.0) }) { Text("→") }
+                }
+                if (gmMode) {
+                    Button(onClick = {
+                        avatarTarget = token.id
+                        avatarPicker.launch("image/*")
+                    }) { Text(stringResource(R.string.map_avatar_photo)) }
                 }
             }
         }
