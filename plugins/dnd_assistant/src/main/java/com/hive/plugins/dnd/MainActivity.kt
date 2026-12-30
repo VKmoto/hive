@@ -7,6 +7,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +22,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,21 +45,64 @@ import com.hive.plugins.dnd.domain.CharacterSheet
 import com.hive.plugins.dnd.domain.DiceRoll
 import com.hive.plugins.dnd.domain.DiceRoller
 import com.hive.plugins.dnd.domain.DieType
+import com.hive.plugins.dnd.bridge.RoyHostClient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private lateinit var hostClient: RoyHostClient
+    private val hostStatus = mutableStateOf("disconnected")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { DndAssistantApp() } }
+        hostClient = RoyHostClient(applicationContext, "com.hive.plugins.dnd") { status, _ ->
+            hostStatus.value = status
+        }
+        intent.getStringExtra("launch_token")?.let { hostClient.connect(it) }
+        setContent {
+            MaterialTheme(colorScheme = dndColors) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) { DndAssistantApp(hostStatus.value) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        hostClient.disconnect()
+        super.onDestroy()
     }
 }
 
+private val dndColors = darkColorScheme(
+    primary = Color(0xFFD4A24C),
+    onPrimary = Color(0xFF1A1205),
+    secondary = Color(0xFF8FB8BC),
+    onSecondary = Color(0xFF0D2427),
+    background = Color(0xFF0F172A),
+    onBackground = Color(0xFFF5EFE3),
+    surface = Color(0xFF192134),
+    onSurface = Color(0xFFF5EFE3),
+    surfaceVariant = Color(0xFF263247),
+    onSurfaceVariant = Color(0xFFCFD8E3),
+    error = Color(0xFFFFB4AB),
+)
+
 @Composable
-private fun DndAssistantApp() {
+private fun DndAssistantApp(hostStatus: String) {
     var tab by remember { mutableStateOf(0) }
-    Column(Modifier.padding(16.dp)) {
-        Text(stringResource(R.string.connection_offline), style = MaterialTheme.typography.labelMedium)
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)
+    ) {
+        Text(
+            if (hostStatus == "disconnected") {
+                stringResource(R.string.connection_offline)
+            } else {
+                "Roy: $hostStatus"
+            },
+            style = MaterialTheme.typography.labelMedium,
+        )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { tab = 0 }) { Text(stringResource(R.string.tab_character)) }
@@ -64,12 +115,18 @@ private fun DndAssistantApp() {
 
 @Composable
 private fun CharacterScreen() {
-    var sheet by remember { mutableStateOf(CharacterGenerator.generate("Fighter")) }
+    // Никакой автогенерации: до явного нажатия «Сгенерировать» — пустая ручная форма.
+    var sheet by remember {
+        mutableStateOf(CharacterSheet(name = "", className = "", hp = 0, maxHp = 0))
+    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Button(onClick = { sheet = CharacterGenerator.generate(sheet.className) }) {
+        Button(onClick = {
+            val hint = sheet.className.ifBlank { "Fighter" }
+            sheet = CharacterGenerator.generate(hint).copy(name = sheet.name)
+        }) {
             Text(stringResource(R.string.generate))
         }
         OutlinedTextField(
@@ -80,6 +137,7 @@ private fun CharacterScreen() {
         )
         StepperRow(stringResource(R.string.level), sheet.level) { sheet = sheet.withLevel(sheet.level + it) }
         StepperRow(stringResource(R.string.hp), "${sheet.hp}/${sheet.maxHp}") { sheet = sheet.adjustHp(it) }
+        StepperRow("Max HP", sheet.maxHp.toString()) { sheet = sheet.withMaxHp(sheet.maxHp + it) }
         StepperRow(stringResource(R.string.temp_hp), sheet.tempHp.toString()) {
             sheet = sheet.adjustTempHp(it)
         }
@@ -96,9 +154,9 @@ private fun CharacterScreen() {
 private fun StepperRow(label: String, value: String, onDelta: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, modifier = Modifier.weight(1f))
-        Button(onClick = { onDelta(-1) }) { Text("−") }
+        Button(onClick = { onDelta(-1) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("−") }
         Text(value, fontWeight = FontWeight.Bold)
-        Button(onClick = { onDelta(1) }) { Text("+") }
+        Button(onClick = { onDelta(1) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("+") }
     }
 }
 
@@ -123,11 +181,12 @@ private fun DiceScreen() {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         for (row in DieType.entries.chunked(5)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (candidate in row) {
                     Button(
                         onClick = { if (!rolling) die = candidate },
                         enabled = !rolling,
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(candidate.label) }
                 }
             }
@@ -153,6 +212,7 @@ private fun DiceScreen() {
                 }
             },
             enabled = !rolling,
+            modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.roll)) }
         Text(result?.let { "d${it.die.sides} total: ${it.total}" } ?: "")
     }

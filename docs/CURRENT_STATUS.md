@@ -892,6 +892,24 @@ Infinix X6837 A; копия для второго телефона лежит в
 - JUnit CharacterSheetTest/DiceRollerTest добавлены. CI android job теперь
   загружает roy-dnd-debug-apk artifact. Код ещё не проверен CI; host_bridge
   AIDL-клиент, карта, справочник, аватары, голос, AI-GM пока не реализованы.
+- Добавлен plugin host_bridge: копии AIDL IPluginHostService/ICapabilityBroker/
+  IPluginService в module, `<queries><package com.hive.messenger>` и
+  RoyHostClient. connect(token) биндит action com.hive.messenger.plugin.
+  ACTION_HOST к пакету com.hive.messenger, передаёт callback, хранит broker
+  только в памяти; токен из Intent extra launch_token не логируется/не
+  пишется, очищается после connect. Методы ping/getGrants/getHistory/
+  sendPlugin/disconnect. MainActivity подключает его при наличии extra и
+  показывает статус Roy. Реальный launch flow хоста, который доставит token,
+  ещё отсутствует; signing_cert placeholder не изменён. Код ожидает CI.
+- Дизайн-правка по замечанию пользователя: карточка больше НЕ генерируется
+  автоматически при открытии (старт — пустая ручная форма name="", hp0/max0,
+  класс не выбран); CharacterGenerator вызывается только по кнопке
+  «Сгенерировать». Добавлен ручной max HP +/−. Тёмная семантическая
+  Material3-палитра deep slate + antique gold, safe drawing insets, кнопки
+  ≥48dp, зазор 8dp. Использован skill ui-ux-pro-max/design_recommend/
+  design_search: recommend ошибочно принял продукт за banking/GSAP web —
+  финансовые советы отклонены, применены только общие a11y/touch правила и
+  релевантная тёмная палитра. Требуется CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

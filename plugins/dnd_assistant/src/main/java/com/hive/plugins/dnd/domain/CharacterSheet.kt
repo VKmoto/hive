@@ -55,6 +55,11 @@ data class CharacterSheet(
     fun adjustTempHp(delta: Int): CharacterSheet =
         copy(tempHp = (tempHp + delta).coerceIn(0, 999))
 
+    fun withMaxHp(value: Int): CharacterSheet {
+        val bounded = value.coerceIn(1, 9999)
+        return copy(maxHp = bounded, hp = hp.coerceAtMost(bounded))
+    }
+
     companion object {
         fun normalizeMaxHp(current: Int): Int = current.coerceIn(1, 9999)
     }

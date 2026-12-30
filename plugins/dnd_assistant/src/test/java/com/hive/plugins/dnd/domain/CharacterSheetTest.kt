@@ -27,5 +27,8 @@ class CharacterSheetTest {
         assertEquals(3, sheet.adjustTempHp(3).tempHp)
         assertEquals(20, sheet.withLevel(99).level)
         assertEquals(1, sheet.withLevel(-2).level)
+        assertEquals(3, sheet.withMaxHp(3).hp)
+        assertEquals(3, sheet.withMaxHp(3).maxHp)
+        assertEquals(1, sheet.withMaxHp(0).maxHp)
     }
 }
