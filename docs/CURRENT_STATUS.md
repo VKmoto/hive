@@ -1063,6 +1063,11 @@ Infinix X6837 A; копия для второго телефона лежит в
   декодируется и показывается 96dp, повторно загружается при открытии экрана.
   Кнопка RU/EN character_avatar_choose. Это локальный аватар карточки; ещё
   нет камеры напрямую, UI аватаров монстров вне карты и синхронизации. Ждёт CI.
+- Полный CI `52803866260` на `68146bb` completed success: Rust/relay/supply
+  chain/Docker/wreq, Android debug/release. Подтверждён CharacterScreen
+  avatar picker/сохранение/показ, а также удаление статического
+  placeholder assets/plugin.json из git. Устройство не подключено, e2e не
+  выполнялся.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
