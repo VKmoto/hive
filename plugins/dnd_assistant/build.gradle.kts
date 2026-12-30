@@ -99,7 +99,9 @@ afterEvaluate {
         }
         android.sourceSets.getByName(variantName).assets.srcDir(generatedDir)
         tasks.configureEach {
-            if (name == "merge${variantName.replaceFirstChar { it.uppercaseChar() }}Assets") {
+            if (name == "merge${variantName.replaceFirstChar { it.uppercaseChar() }}Assets" ||
+                name.contains("Lint")
+            ) {
                 dependsOn(generateTask)
             }
         }
