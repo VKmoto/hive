@@ -1009,6 +1009,15 @@ Infinix X6837 A; копия для второго телефона лежит в
   Это начальный UI: нет перетаскивания/касания для размещения, нормального
   масштабирования/пан, avatar-картинок, персистентности карты, синхронизации
   ходов и i18n строк карты (hardcoded RU). Изменения ожидают CI.
+- Полный CI `52779316647` на `d0d81c1` completed success: Rust/relay/supply
+  chain/Docker/wreq, Android debug и signed release. Подтверждён MapScreen:
+  GetContent picker/private copy/BitmapFactory/ImageBitmap, Canvas drawImage
+  и grid-линии, Slider размера/прозрачности, GM Switch, добавление локальных
+  меток/героя/монстра через applyMapOperation, MapModelTest. Визуальный UI
+  компилируется/проходит unit, но НЕ проверялся на устройстве и остаётся
+  неполным: нет перетаскивания/персистентности/синхронизации/локализации;
+  Compose Canvas пока имеет аллокации Color/Offset внутри draw-лямбды —
+  оптимизировать по §22.2.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
