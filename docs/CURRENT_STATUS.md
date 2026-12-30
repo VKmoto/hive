@@ -918,6 +918,23 @@ Infinix X6837 A; копия для второго телефона лежит в
   rejected), координаты/размеры; решётку/метки/монстров меняет только GM,
   игрок — только своего CHARACTER. JUnit: GM grid, owner move, protection,
   stale, NaN. Это модель без UI/загрузки изображения/сетевой синхронизации.
+- По требованию пользователя сверка кода с полной plugin-спекой и Qwen4
+  аудит: docs/DND_ASSISTANT_PLUGIN.md §12. Главные развилки для решения:
+  наш строгий паспорт с hostApiVersion/capabilities расширяет §17.4;
+  DM-only plugin-session заменяет исходный group game_invite §9.4 (это
+  более новое пользовательское требование); предупреждение
+  «Запустить/Отменить» заменяет §18.4 экран доверенных разработчиков;
+  SurfaceControlViewHost API30+ конфликтует с minSdk26. Контракт §3
+  отстаёт от фактического AIDL v1 (нет части lifecycle/onInvite/send/
+  requestInvitePicker/lastError).
+- AI-GM: пользователь запретил дублировать агента в плагине. Архитектура
+  изменена: плагин только приглашает существующего Roy-бота/агента как
+  участника с peer_id по §9.9/§12.3/§13.2, без своего OpenAI-клиента,
+  ключей и INTERNET. INTERNET permission из DND manifest удалён. В текущем
+  репозитории исполняемый LLM/GameAgent не найден (есть только серено-тест
+  game_move); реализации бота в Roy пока нет — отдельный долг хоста,
+  плагин его не дублирует. Qwen-аудит также указал i18n hardcode и
+  отсутствие release pipeline/mesh APK/static scan.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
