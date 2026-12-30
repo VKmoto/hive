@@ -1029,6 +1029,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   ограничивается (zoom−1)*size/2. graphicsLayer(scaleX/Y,translationX/Y)
   применён к единому Canvas, содержащему фото, GM-решётку и токены: они
   используют одну систему координат и масштабируются/сдвигаются синхронно.
+- Полный CI `52791809804` на `88900d3` completed success: Rust/relay/supply
+  chain/Docker/wreq, Android debug и signed release. Map pinch/pan/zoom
+  controls компилируются и JUnit проходит. Zoom 1..6x и pan ограничен;
+  graphicsLayer применяется к одному Canvas с фото+решёткой+токенами, значит
+  сетка масштабируется вместе с картой. На устройстве жесты/карта ещё не
+  проверялись (adb devices пуст).
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
