@@ -993,6 +993,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   queries com.hive.plugins.dnd. Это минимальный тестовый UI; большинство его
   строк пока hardcoded RU (нужна локализация), полноценного установщика/
   списка grants/trust UI ещё нет. Код ожидает CI.
+- Полный CI `52766808027` на `a3e3d41` completed success: все Rust/relay/
+  supply-chain/wreq jobs, Android debug и signed release. Подтверждены
+  PluginGamesDialog, null-safe PackageInfo.applicationInfo, импорт установленного
+  D&D APK, warning/launch_token и сборка. `adb devices` на машине пуст:
+  устройство/эмулятор не подключены, поэтому реальный сценарий установки Roy
+  + D&D APK, открытия Настройки→Игры, регистрации, предупреждения, запуска и
+  Binder `connected/ping` НЕ выполнялся. Это следующий обязательный шаг
+  перед любыми заявлениями о device/e2e.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
