@@ -953,6 +953,16 @@ Infinix X6837 A; копия для второго телефона лежит в
   trustedDevelopers, но UI добавления в доверенные ещё нужно сделать.
   Смена cert не переносит доверие; новые capability всё равно требуют
   отдельного grant. Контракт §2 и DND docs исправлены.
+- Полный CI `52743382678` на `6dea9a6` completed success: Rust core/relay,
+  supply chain, Relay Docker, wreq JNI all ABI, Android debug/release.
+  Подтверждён первый D&D plugin APK scaffold: Compose UI (ручная карточка,
+  генерация только по кнопке, max HP/HP/tempHP/характеристики +/−, все
+  DieType, анимация), AIDL host_bridge RoyHostClient, доменная модель карты,
+  JUnit (CharacterSheet/DiceRoller/MapModel) и TrustedDeveloperStore/launch
+  policy. Debug artifact: roy-dnd-debug-apk. ВАЖНО: signing_cert_sha256 в
+  APK всё ещё placeholder; host UI выдачи токена отсутствует; реального
+  plugin↔host Binder сеанса, device-проверки и остальных D&D функций (map UI,
+  SRD, avatars, voice, AI bot bridge, install/private dir) ещё нет.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
