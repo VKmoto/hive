@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,10 @@ import com.hive.plugins.dnd.domain.applyMapOperation
 import java.io.File
 import kotlin.math.min
 
+private val MapGold = Color(0xFFD4A24C)
+private val MapTeal = Color(0xFF8FB8BC)
+private val MapCoral = Color(0xFFE07A5F)
+
 @Composable
 fun MapScreen() {
     val context = LocalContext.current
@@ -45,6 +51,7 @@ fun MapScreen() {
     var state by remember { mutableStateOf(MapState()) }
     var gmMode by remember { mutableStateOf(true) }
     var nextToken by remember { mutableStateOf(1) }
+    val tokenRadius = with(LocalDensity.current) { 10.dp.toPx() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             try {
@@ -63,7 +70,7 @@ fun MapScreen() {
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { picker.launch("image/*") }) { Text("Загрузить фото карты") }
+        Button(onClick = { picker.launch("image/*") }) { Text(stringResource(R.string.map_load_photo)) }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("GM", modifier = Modifier.weight(1f))
             Switch(checked = gmMode, onCheckedChange = { gmMode = it })
@@ -81,29 +88,40 @@ fun MapScreen() {
                 )
                 val grid = state.grid
                 if (grid != null) {
-                    val color = Color(0xFFD4A24C).copy(alpha = grid.opacity)
                     val startX = dx + grid.originX.toFloat() * square
                     var x = startX
                     while (x <= dx + square) {
-                        drawLine(color, Offset(x, dy), Offset(x, dy + square), strokeWidth = 1.5f)
+                        drawLine(
+                            color = MapGold,
+                            start = Offset(x, dy),
+                            end = Offset(x, dy + square),
+                            strokeWidth = 1.5f,
+                            alpha = grid.opacity,
+                        )
                         x += grid.cellWidth.toFloat() * square
                     }
                     val startY = dy + grid.originY.toFloat() * square
                     var y = startY
                     while (y <= dy + square) {
-                        drawLine(color, Offset(dx, y), Offset(dx + square, y), strokeWidth = 1.5f)
+                        drawLine(
+                            color = MapGold,
+                            start = Offset(dx, y),
+                            end = Offset(dx + square, y),
+                            strokeWidth = 1.5f,
+                            alpha = grid.opacity,
+                        )
                         y += grid.cellHeight.toFloat() * square
                     }
                 }
                 for (token in state.tokens.values) {
                     val color = when (token.kind) {
-                        TokenKind.CHARACTER -> Color(0xFF8FB8BC)
-                        TokenKind.MONSTER -> Color(0xFFE07A5F)
-                        TokenKind.MARKER -> Color(0xFFD4A24C)
+                        TokenKind.CHARACTER -> MapTeal
+                        TokenKind.MONSTER -> MapCoral
+                        TokenKind.MARKER -> MapGold
                     }
                     drawCircle(
                         color = color,
-                        radius = 10.dp.toPx(),
+                        radius = tokenRadius,
                         center = Offset(
                             dx + token.x.toFloat() * square,
                             dy + token.y.toFloat() * square,
@@ -112,16 +130,16 @@ fun MapScreen() {
                 }
             }
         } else {
-            Text("Фото карты ещё не загружено")
+            Text(stringResource(R.string.map_not_loaded))
         }
         val grid = state.grid
         if (gmMode) {
             if (grid == null) {
                 Button(onClick = {
                     state = state.copy(grid = GridCalibration(), revision = state.revision + 1)
-                }) { Text("Включить GM-решётку") }
+                }) { Text(stringResource(R.string.map_enable_grid)) }
             } else {
-                Text("Размер клетки: ${"%.3f".format(grid.cellWidth)}")
+                Text(stringResource(R.string.map_cell_size, "%.3f".format(grid.cellWidth)))
                 Slider(
                     value = grid.cellWidth.toFloat(),
                     onValueChange = {
@@ -134,7 +152,7 @@ fun MapScreen() {
                     valueRange = 0.02f..0.25f,
                     enabled = image != null,
                 )
-                Text("Прозрачность: ${"%.2f".format(grid.opacity)}")
+                Text(stringResource(R.string.map_opacity, "%.2f".format(grid.opacity)))
                 Slider(
                     value = grid.opacity,
                     onValueChange = {
@@ -147,7 +165,11 @@ fun MapScreen() {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((label, kind) in listOf("Метка" to TokenKind.MARKER, "Герой" to TokenKind.CHARACTER, "Монстр" to TokenKind.MONSTER)) {
+                for ((label, kind) in listOf(
+                    stringResource(R.string.map_marker) to TokenKind.MARKER,
+                    stringResource(R.string.map_hero) to TokenKind.CHARACTER,
+                    stringResource(R.string.map_monster) to TokenKind.MONSTER,
+                )) {
                     Button(onClick = {
                         val id = "local-${nextToken++}"
                         val token = MapToken(
@@ -167,6 +189,6 @@ fun MapScreen() {
                 }
             }
         }
-        Text("Токенов: ${state.tokens.size}. Перетаскивание и синхронизация ходов — следующий срез.")
+        Text(stringResource(R.string.map_token_footer, state.tokens.size))
     }
 }

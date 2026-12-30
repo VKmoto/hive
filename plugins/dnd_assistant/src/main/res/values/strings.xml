@@ -15,4 +15,14 @@
     <string name="max_hp">Max HP</string>
     <string name="dice_result">%1$s: %2$s = %3$d</string>
     <string name="dice_total">%1$s total: %2$d</string>
+    <string name="map_tab">Map</string>
+    <string name="map_load_photo">Load map photo</string>
+    <string name="map_not_loaded">Map photo is not loaded yet</string>
+    <string name="map_enable_grid">Enable GM grid</string>
+    <string name="map_cell_size">Cell size: %1$s</string>
+    <string name="map_opacity">Opacity: %1$s</string>
+    <string name="map_marker">Marker</string>
+    <string name="map_hero">Hero</string>
+    <string name="map_monster">Monster</string>
+    <string name="map_token_footer">Tokens: %1$d. Dragging and turn sync come next.</string>
 </resources>

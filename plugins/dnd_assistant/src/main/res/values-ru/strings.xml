@@ -15,4 +15,14 @@
     <string name="max_hp">Макс. HP</string>
     <string name="dice_result">%1$s: %2$s = %3$d</string>
     <string name="dice_total">%1$s, итог: %2$d</string>
+    <string name="map_tab">Карта</string>
+    <string name="map_load_photo">Загрузить фото карты</string>
+    <string name="map_not_loaded">Фото карты ещё не загружено</string>
+    <string name="map_enable_grid">Включить GM-решётку</string>
+    <string name="map_cell_size">Размер клетки: %1$s</string>
+    <string name="map_opacity">Прозрачность: %1$s</string>
+    <string name="map_marker">Метка</string>
+    <string name="map_hero">Герой</string>
+    <string name="map_monster">Монстр</string>
+    <string name="map_token_footer">Токенов: %1$d. Перетаскивание и синхронизация ходов — следующий срез.</string>
 </resources>

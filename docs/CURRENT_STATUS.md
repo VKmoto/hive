@@ -1018,6 +1018,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   неполным: нет перетаскивания/персистентности/синхронизации/локализации;
   Compose Canvas пока имеет аллокации Color/Offset внутри draw-лямбды —
   оптимизировать по §22.2.
+- MapScreen cleanup: все строки вкладки/карты вынесены в RU/EN ресурсы
+  (map_tab/load_photo/not_loaded/enable_grid/cell_size/opacity/marker/hero/
+  monster/token_footer); цвета жетонов и радиус 10dp вынесены из draw-
+  лямбды (top-level Color constants/remembered px). Сетка рисует MapGold с
+  alpha параметром без .copy внутри draw. Остаются Offset-аллокации в
+  циклах draw — следующий perf-долг. Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

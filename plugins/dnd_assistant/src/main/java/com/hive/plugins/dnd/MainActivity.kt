@@ -107,7 +107,7 @@ private fun DndAssistantApp(hostStatus: String) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { tab = 0 }) { Text(stringResource(R.string.tab_character)) }
             Button(onClick = { tab = 1 }) { Text(stringResource(R.string.tab_dice)) }
-            Button(onClick = { tab = 2 }) { Text("Карта") }
+            Button(onClick = { tab = 2 }) { Text(stringResource(R.string.map_tab)) }
         }
         Spacer(Modifier.height(12.dp))
         if (tab == 0) CharacterScreen() else if (tab == 1) DiceScreen() else MapScreen()
