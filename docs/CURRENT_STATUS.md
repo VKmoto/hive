@@ -1024,6 +1024,11 @@ Infinix X6837 A; копия для второго телефона лежит в
   лямбды (top-level Color constants/remembered px). Сетка рисует MapGold с
   alpha параметром без .copy внутри draw. Остаются Offset-аллокации в
   циклах draw — следующий perf-долг. Изменения ожидают CI.
+- Map zoom: локальный коммит 620d85b (ожидает пуша после CI e5a1b8a).
+  Pinch detectTransformGestures + кнопки −/+/reset, zoom 1..6x, pan
+  ограничивается (zoom−1)*size/2. graphicsLayer(scaleX/Y,translationX/Y)
+  применён к единому Canvas, содержащему фото, GM-решётку и токены: они
+  используют одну систему координат и масштабируются/сдвигаются синхронно.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

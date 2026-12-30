@@ -4,11 +4,14 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clipToBounds
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -16,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -23,6 +27,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -51,6 +57,8 @@ fun MapScreen() {
     var state by remember { mutableStateOf(MapState()) }
     var gmMode by remember { mutableStateOf(true) }
     var nextToken by remember { mutableStateOf(1) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
     val tokenRadius = with(LocalDensity.current) { 10.dp.toPx() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -77,7 +85,31 @@ fun MapScreen() {
         }
         val drawn = image
         if (drawn != null) {
-            Canvas(Modifier.fillMaxWidth().aspectRatio(1f)) {
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clipToBounds()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            val nextZoom = (zoom * zoomChange).coerceIn(1f, 6f)
+                            val nextPan = pan + panChange
+                            val maxX = (nextZoom - 1f) * size.width / 2f
+                            val maxY = (nextZoom - 1f) * size.height / 2f
+                            pan = Offset(
+                                nextPan.x.coerceIn(-maxX, maxX),
+                                nextPan.y.coerceIn(-maxY, maxY),
+                            )
+                            zoom = nextZoom
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                    }
+            ) {
                 val square = min(size.width, size.height)
                 val dx = (size.width - square) / 2f
                 val dy = (size.height - square) / 2f
@@ -131,6 +163,29 @@ fun MapScreen() {
             }
         } else {
             Text(stringResource(R.string.map_not_loaded))
+        }
+        if (drawn != null) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Button(
+                    onClick = {
+                        zoom = (zoom - 0.5f).coerceAtLeast(1f)
+                        if (zoom == 1f) pan = Offset.Zero
+                    },
+                    enabled = zoom > 1f,
+                ) { Text("−") }
+                Text(
+                    text = "${"%.1f".format(zoom)}×",
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                Button(
+                    onClick = { zoom = (zoom + 0.5f).coerceAtMost(6f) },
+                    enabled = zoom < 6f,
+                ) { Text("+") }
+                Button(onClick = {
+                    zoom = 1f
+                    pan = Offset.Zero
+                }) { Text(stringResource(R.string.map_reset_zoom)) }
+            }
         }
         val grid = state.grid
         if (gmMode) {
