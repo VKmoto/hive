@@ -1084,6 +1084,12 @@ Infinix X6837 A; копия для второго телефона лежит в
   сборкой/тестами. Это только 6 английских стартовых выдержек SRD 5.2 с
   атрибуцией; полного SRD/русской локализации текстов ещё нет. Устройство
   не подключено, e2e не выполнялся.
+- CharacterLocalStore: приватный filesDir/dnd_character_sheet.json version1
+  сохраняет name/className/level/шесть характеристик/hp/maxHp/tempHp.
+  CharacterScreen при открытии восстанавливает сохранённую карточку; если
+  файла нет — прежняя пустая ручная форма (автогенерации по умолчанию нет).
+  LaunchedEffect(sheet) автосохраняет изменения; load валидирует/clamps
+  диапазоны и hp≤maxHp. Изменения ожидают CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

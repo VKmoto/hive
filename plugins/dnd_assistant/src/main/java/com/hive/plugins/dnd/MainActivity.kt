@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,8 +150,12 @@ private fun CharacterScreen() {
     }
     // Никакой автогенерации: до явного нажатия «Сгенерировать» — пустая ручная форма.
     var sheet by remember {
-        mutableStateOf(CharacterSheet(name = "", className = "", hp = 0, maxHp = 0))
+        mutableStateOf(
+            CharacterLocalStore.load(context)
+                ?: CharacterSheet(name = "", className = "", hp = 0, maxHp = 0)
+        )
     }
+    LaunchedEffect(sheet) { CharacterLocalStore.save(context, sheet) }
     val defaultClass = stringResource(R.string.default_class)
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
