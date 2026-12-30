@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -112,13 +113,18 @@ private fun DndAssistantApp(hostStatus: String) {
             style = MaterialTheme.typography.labelMedium,
         )
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Button(onClick = { tab = 0 }) { Text(stringResource(R.string.tab_character)) }
             Button(onClick = { tab = 1 }) { Text(stringResource(R.string.tab_dice)) }
             Button(onClick = { tab = 2 }) { Text(stringResource(R.string.map_tab)) }
+            Button(onClick = { tab = 3 }) { Text(stringResource(R.string.compendium_tab)) }
         }
         Spacer(Modifier.height(12.dp))
-        if (tab == 0) CharacterScreen() else if (tab == 1) DiceScreen() else MapScreen()
+        if (tab == 0) CharacterScreen() else if (tab == 1) DiceScreen()
+        else if (tab == 2) MapScreen() else CompendiumScreen()
     }
 }
 

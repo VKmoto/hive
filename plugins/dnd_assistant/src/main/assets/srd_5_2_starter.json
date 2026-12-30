@@ -1,0 +1,43 @@
+{
+  "source": "System Reference Document 5.2 (D&D 2024), starter excerpts",
+  "license": "CC-BY-4.0; Wizards of the Coast",
+  "complete": false,
+  "entries": [
+    {
+      "id": "d20-tests",
+      "title": "D20 Tests",
+      "category": "Playing the Game",
+      "text": "When an outcome is uncertain, roll a d20, add applicable modifiers, and compare the total with a Difficulty Class (DC). A total equal to or greater than the DC succeeds. Ability checks, attack rolls, and saving throws are D20 Tests."
+    },
+    {
+      "id": "advantage",
+      "title": "Advantage and Disadvantage",
+      "category": "Playing the Game",
+      "text": "Advantage: roll two d20s and use the higher. Disadvantage: roll two d20s and use the lower. If both apply, roll two d20s and use neither advantage nor disadvantage; use the one die normally."
+    },
+    {
+      "id": "proficiency-bonus",
+      "title": "Proficiency Bonus",
+      "category": "Character Creation",
+      "text": "By character level: levels 1–4 +2; levels 5–8 +3; levels 9–12 +4; levels 13–16 +5; levels 17–20 +6. Add the bonus when the character has proficiency in the roll or when a rule says to add it."
+    },
+    {
+      "id": "ability-modifiers",
+      "title": "Ability Modifiers",
+      "category": "Character Creation",
+      "text": "An ability score's modifier is (score − 10) divided by 2, rounded down. For example, 8 gives −1, 10 gives +0, and 20 gives +5."
+    },
+    {
+      "id": "bonus-actions",
+      "title": "Bonus Actions",
+      "category": "Playing the Game",
+      "text": "A feature that grants a Bonus Action can be used only on your turn, and you can take at most one Bonus Action per turn. You choose when to use it during the turn."
+    },
+    {
+      "id": "reactions",
+      "title": "Reactions",
+      "category": "Playing the Game",
+      "text": "A Reaction is an instant response to a trigger defined by the ability. You can take only one Reaction until the start of your next turn. After using it, you cannot use another until your turn starts again."
+    }
+  ]
+}

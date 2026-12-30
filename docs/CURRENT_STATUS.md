@@ -1068,6 +1068,16 @@ Infinix X6837 A; копия для второго телефона лежит в
   avatar picker/сохранение/показ, а также удаление статического
   placeholder assets/plugin.json из git. Устройство не подключено, e2e не
   выполнялся.
+- Начат SRD 5.2 справочник: доменная модель CompendiumEntry(id,title,category,
+  text,source,license) и CompendiumSearch (мульти-слово, title/category/body
+  ranking, предел); JUnit CompendiumSearchTest. Добавлен assets/
+  srd_5_2_starter.json с CC-BY attribution и только 6 стартовыми выдержками
+  (d20 tests, advantage, proficiency bonus, ability modifiers, bonus actions,
+  reactions) — это явно НЕ полный SRD. CompendiumScreen: загрузка JSON,
+  поиск, вывод source/license, empty state; RU/EN UI. MainActivity добавляет
+  вкладку «Правила» в горизонтально прокручиваемую строку вкладок. Тексты
+  статей пока только английские; полного импорта SRD 5.2/русской локализации
+  ещё нет. Ожидает CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

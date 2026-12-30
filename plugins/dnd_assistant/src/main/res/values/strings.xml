@@ -28,4 +28,9 @@
     <string name="map_reset_zoom">Reset zoom</string>
     <string name="map_avatar_photo">Choose avatar photo</string>
     <string name="character_avatar_choose">Choose character avatar</string>
+    <string name="compendium_tab">Rules</string>
+    <string name="compendium_search">Search SRD 5.2</string>
+    <string name="compendium_starter_notice">Starter excerpts from SRD 5.2 (CC-BY-4.0, Wizards of the Coast). This is not the complete reference yet.</string>
+    <string name="compendium_found">Entries found: %1$d</string>
+    <string name="compendium_empty">No matching entries</string>
 </resources>

@@ -28,4 +28,9 @@
     <string name="map_reset_zoom">Сбросить масштаб</string>
     <string name="map_avatar_photo">Выбрать аватар</string>
     <string name="character_avatar_choose">Выбрать аватар персонажа</string>
+    <string name="compendium_tab">Правила</string>
+    <string name="compendium_search">Поиск по SRD 5.2</string>
+    <string name="compendium_starter_notice">Стартовые выдержки SRD 5.2 (CC-BY-4.0, Wizards of the Coast). Это ещё не полный справочник.</string>
+    <string name="compendium_found">Найдено записей: %1$d</string>
+    <string name="compendium_empty">Совпадений нет</string>
 </resources>
