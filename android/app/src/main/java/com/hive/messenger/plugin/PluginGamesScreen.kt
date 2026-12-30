@@ -105,15 +105,16 @@ private fun inspectInstalledDnd(context: Context, registry: PluginRegistry): Str
             DND_PACKAGE,
             PackageManager.GET_SIGNING_CERTIFICATES,
         )
-        val uid = info.applicationInfo.uid
+        val appInfo = info.applicationInfo ?: return "missing_application_info"
+        val uid = appInfo.uid
         val actual = PluginPackageResolver(context).resolve(uid)?.certSha256
             ?: return "cert_unavailable"
         val host = PluginPackageResolver(context)
             .resolve(android.os.Process.myUid())?.certSha256
-        val manifest = readAsset(info.applicationInfo.sourceDir, "assets/plugin.json")
+        val manifest = readAsset(appInfo.sourceDir, "assets/plugin.json")
         val registration = registry.verifyAndRegister(
             manifestJson = manifest,
-            apkPath = info.applicationInfo.sourceDir,
+            apkPath = appInfo.sourceDir,
             actualCertSha256 = actual,
             hostCertSha256 = host,
             confirmedFirstUse = true,
