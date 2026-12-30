@@ -16,6 +16,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -39,6 +40,7 @@ import com.hive.plugins.dnd.domain.GridCalibration
 import com.hive.plugins.dnd.domain.MapActor
 import com.hive.plugins.dnd.domain.MapEditResult
 import com.hive.plugins.dnd.domain.MapOperation
+import com.hive.plugins.dnd.domain.MapOperation.MoveToken
 import com.hive.plugins.dnd.domain.MapState
 import com.hive.plugins.dnd.domain.MapToken
 import com.hive.plugins.dnd.domain.TokenKind
@@ -53,13 +55,24 @@ private val MapCoral = Color(0xFFE07A5F)
 @Composable
 fun MapScreen() {
     val context = LocalContext.current
-    var image by remember { mutableStateOf<ImageBitmap?>(null) }
-    var state by remember { mutableStateOf(MapState()) }
+    var state by remember { mutableStateOf(MapLocalStore.load(context) ?: MapState()) }
+    var image by remember {
+        mutableStateOf<ImageBitmap?>(
+            state.imageAssetId?.let { id ->
+                BitmapFactory.decodeFile(File(context.filesDir, id).absolutePath)?.asImageBitmap()
+            }
+        )
+    }
     var gmMode by remember { mutableStateOf(true) }
-    var nextToken by remember { mutableStateOf(1) }
+    var nextToken by remember {
+        mutableStateOf(
+            (state.tokens.keys.mapNotNull { it.removePrefix("local-").toIntOrNull() }.maxOrNull() ?: 0) + 1
+        )
+    }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val tokenRadius = with(LocalDensity.current) { 10.dp.toPx() }
+    LaunchedEffect(state) { MapLocalStore.save(context, state) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             try {
@@ -245,5 +258,30 @@ fun MapScreen() {
             }
         }
         Text(stringResource(R.string.map_token_footer, state.tokens.size))
+        val moveToken: (MapToken, Double, Double) -> Unit = { token, dx, dy ->
+            val result = state.applyMapOperation(
+                MapActor("local", isGm = gmMode),
+                MoveToken(
+                    token.id,
+                    (token.x + dx).coerceIn(0.0, 1.0),
+                    (token.y + dy).coerceIn(0.0, 1.0),
+                    state.revision,
+                ),
+            )
+            if (result is MapEditResult.Applied) state = result.state
+        }
+        for (token in state.tokens.values) {
+            val canMove = gmMode ||
+                (token.kind == TokenKind.CHARACTER && token.ownerPeerId == "local")
+            if (canMove) {
+                Text("${token.label}: ${"%.2f".format(token.x)}, ${"%.2f".format(token.y)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { moveToken(token, 0.0, -0.025) }) { Text("↑") }
+                    Button(onClick = { moveToken(token, 0.0, 0.025) }) { Text("↓") }
+                    Button(onClick = { moveToken(token, -0.025, 0.0) }) { Text("←") }
+                    Button(onClick = { moveToken(token, 0.025, 0.0) }) { Text("→") }
+                }
+            }
+        }
     }
 }

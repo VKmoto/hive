@@ -1035,6 +1035,14 @@ Infinix X6837 A; копия для второго телефона лежит в
   graphicsLayer применяется к одному Canvas с фото+решёткой+токенами, значит
   сетка масштабируется вместе с картой. На устройстве жесты/карта ещё не
   проверялись (adb devices пуст).
+- Map persistence/moves: добавлен MapLocalStore (filesDir/dnd_map_state.json
+  version1: imageAssetId,revision,grid,tokens). MapScreen загружает состояние
+  и Bitmap при старте, сохраняет через LaunchedEffect(state). Для каждого
+  доступного токена показываются кнопки ↑↓←→ с шагом 0.025 нормализованной
+  координаты через MoveToken и MapActor(local,gmMode); вне GM двигается
+  только локальный CHARACTER. nextToken продолжает нумерацию после reload.
+  Это шаговые локальные ходы, не drag; синхронизации с другими участниками
+  всё ещё нет. Ожидает CI.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
