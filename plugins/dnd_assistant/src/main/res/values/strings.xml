@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">D&amp;D Assistant</string>
+    <string name="tab_character">Character</string>
+    <string name="tab_dice">Dice</string>
+    <string name="generate">Generate</string>
+    <string name="name">Name</string>
+    <string name="level">Level</string>
+    <string name="hp">HP</string>
+    <string name="temp_hp">Temporary HP</string>
+    <string name="roll">Roll</string>
+    <string name="rolling">Rolling…</string>
+    <string name="connection_offline">Roy host: not connected</string>
+</resources>

@@ -229,6 +229,11 @@ jobs:
         with:
           name: roy-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      - name: Upload D&D plugin debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: roy-dnd-debug-apk
+          path: plugins/dnd_assistant/build/outputs/apk/debug/*.apk
 
   android-release:
     name: Android release APK (signed)

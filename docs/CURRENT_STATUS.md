@@ -876,6 +876,22 @@ Infinix X6837 A; копия для второго телефона лежит в
   обсуждения: целевой вариант — host-owned запись/проигрывание с тем же UI
   Roy через новые plugin voice capabilities; детали в DND_ASSISTANT_PLUGIN.md
   §8. Код APK ещё не создан.
+- Создан отдельный Gradle application module `:dnd-assistant`
+  (plugins/dnd_assistant, applicationId com.hive.plugins.dnd, minSdk26,
+  без MAIN/LAUNCHER). Manifest assets/plugin.json объявляет API1,
+  sendPlugin/onPluginMessage/getHistory и будущие message_types dnd.*.
+  signing_cert_sha256 пока placeholder 64 нулей: для реальной регистрации
+  хостом нужен build-time fingerprint фактического ключа; сейчас APK
+  собирается для автономной проверки UI/домена.
+- Минимальный Kotlin-домен: CharacterSheet + CharacterGenerator (стандартный
+  массив по классу, модификаторы, level/hp/tempHp с границами), DiceRoller
+  всех DieType D2/D3/D4/D6/D8/D10/D12/D20/D100 с SecureRandom по умолчанию,
+  count/modifier/dropLowest. Compose MainActivity: вкладки Персонаж/Кубики,
+  генерация, name/level/HP/temp+/−, характеристики +/−, выбор кубика,
+  анимация вращения и результат. RU/EN строки.
+- JUnit CharacterSheetTest/DiceRollerTest добавлены. CI android job теперь
+  загружает roy-dnd-debug-apk artifact. Код ещё не проверен CI; host_bridge
+  AIDL-клиент, карта, справочник, аватары, голос, AI-GM пока не реализованы.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,

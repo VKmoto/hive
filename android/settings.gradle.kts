@@ -22,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "roy"
 include(":app")
+include(":dnd-assistant")
+project(":dnd-assistant").projectDir = file("../plugins/dnd_assistant")

@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">D&amp;D Помощник</string>
+    <string name="tab_character">Персонаж</string>
+    <string name="tab_dice">Кубики</string>
+    <string name="generate">Сгенерировать</string>
+    <string name="name">Имя</string>
+    <string name="level">Уровень</string>
+    <string name="hp">Хиты</string>
+    <string name="temp_hp">Временные хиты</string>
+    <string name="roll">Бросить</string>
+    <string name="rolling">Бросок…</string>
+    <string name="connection_offline">Хост Roy: нет подключения</string>
+</resources>

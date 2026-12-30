@@ -1,0 +1,18 @@
+{
+  "plugin_id": "com.hive.plugins.dnd",
+  "name": "D&D Assistant",
+  "version": "0.1.0",
+  "minHostVersion": "2.9.0",
+  "hostApiVersion": 1,
+  "developer_id": "roy-first-party",
+  "repo_url": "https://github.com/VKmoto/hive",
+  "signing_cert_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "changelog": "First plugin scaffold: character sheet and dice.",
+  "capabilities": {
+    "engine": ["sendPlugin", "onPluginMessage", "getHistory"],
+    "message_types": ["dnd.character", "dnd.dice", "dnd.map", "dnd.voice"],
+    "runtime_permissions": [],
+    "notifications": false,
+    "camera": false
+  }
+}
