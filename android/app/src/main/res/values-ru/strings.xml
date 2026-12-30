@@ -142,6 +142,17 @@
     <!-- Настройки очереди (этап 2, spec §5.1): пользователь может уменьшить лимиты. -->
     <string name="settings_title">Настройки</string>
     <string name="games_title">Игры</string>
+    <string name="games_empty">Плагины ещё не зарегистрированы</string>
+    <string name="games_registered_title">Установленные плагины</string>
+    <string name="games_launch_plugin">Запустить %1$s %2$s</string>
+    <string name="games_find_dnd">Найти установленный D&amp;D Assistant</string>
+    <string name="games_records">Записей: %1$d</string>
+    <string name="games_close">Закрыть</string>
+    <string name="games_third_party_title">Плагин стороннего разработчика</string>
+    <string name="games_risk_warning">Вы запускаете плагин на свой страх и риск. Запустить?</string>
+    <string name="games_launch">Запустить</string>
+    <string name="games_cancel">Отменить</string>
+    <string name="games_status">Статус: %1$s</string>
     <string name="settings_queue_limits_title">Лимиты очереди отправки</string>
     <string name="settings_queue_limits_hint">При уменьшении лимита самые старые сообщения очереди удаляются.</string>
     <string name="settings_max_messages">Максимум сообщений на устройство</string>

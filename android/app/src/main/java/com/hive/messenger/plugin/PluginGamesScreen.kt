@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 import java.util.zip.ZipFile
@@ -56,14 +57,19 @@ fun PluginGamesDialog(context: Context, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Игры") },
+        title = { Text(stringResource(R.string.games_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (entries.isEmpty()) "Плагины ещё не зарегистрированы" else "Установленные плагины")
-                if (status.isNotEmpty()) Text(status)
+                Text(
+                    if (entries.isEmpty()) stringResource(R.string.games_empty)
+                    else stringResource(R.string.games_registered_title)
+                )
+                if (status.isNotEmpty()) {
+                    Text(stringResource(R.string.games_status, status))
+                }
                 for (entry in entries) {
                     Button(onClick = { launch(entry, false) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Запустить ${entry.name} ${entry.version}")
+                        Text(stringResource(R.string.games_launch_plugin, entry.name, entry.version))
                     }
                 }
                 TextButton(onClick = {
@@ -72,22 +78,22 @@ fun PluginGamesDialog(context: Context, onDismiss: () -> Unit) {
                     status = result
                     entries = registry.installed()
                     refresh += 1
-                }) { Text("Найти установленный D&D Assistant") }
-                if (refresh > 0) Text("Записей: ${entries.size}")
+                }) { Text(stringResource(R.string.games_find_dnd)) }
+                if (refresh > 0) Text(stringResource(R.string.games_records, entries.size))
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.games_close)) } },
     )
 
     warningFor?.let { entry ->
         AlertDialog(
             onDismissRequest = { warningFor = null },
-            title = { Text("Плагин стороннего разработчика") },
+            title = { Text(stringResource(R.string.games_third_party_title)) },
             text = {
-                Text("Вы запускаете плагин на свой страх и риск. Запустить?")
+                Text(stringResource(R.string.games_risk_warning))
             },
-            confirmButton = { TextButton(onClick = { launch(entry, true) }) { Text("Запустить") } },
-            dismissButton = { TextButton(onClick = { warningFor = null }) { Text("Отменить") } },
+            confirmButton = { TextButton(onClick = { launch(entry, true) }) { Text(stringResource(R.string.games_launch)) } },
+            dismissButton = { TextButton(onClick = { warningFor = null }) { Text(stringResource(R.string.games_cancel)) } },
         )
     }
 }

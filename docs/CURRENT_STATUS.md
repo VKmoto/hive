@@ -1093,6 +1093,15 @@ Infinix X6837 A; копия для второго телефона лежит в
 - CI `52811897385` на `4063599`: Android debug и signed release — success.
   CharacterLocalStore/load/autosave подтверждены сборкой/JUnit (Rust/relay/
   wreq уже были success до Android). Устройство всё ещё не подключено.
+- Host Games dialog i18n cleanup: hardcoded RU строки заменены RU/EN
+  ресурсами games_empty/registered_title/launch_plugin/find_dnd/records/
+  close/third_party_title/risk_warning/launch/cancel/status. Пока коды
+  статусов (launched/registered/error codes) выводятся как техническое
+  значение после «Статус:». Логика не изменена. Ожидает CI.
+- Голос: следующий крупный срез требует host-owned API/UI (запись/хранение/
+  воспроизведение через существующие VoiceRecorder/плеер Roy), пока не
+  реализовано; в плагине по-прежнему нет RECORD_AUDIO. Голосовое
+  тестирование/реализация не заявляются.
 
 ### Этап 7: capability gate и блокировка DM
 - Ledger: UniFFI enum `ModerationCapability { Read, SendMessage, SendMedia,
